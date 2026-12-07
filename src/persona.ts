@@ -215,9 +215,6 @@ export default class Persona {
       footsteps?.reset()
     }
 
-    if (controls.flying && m.hz > WALK_HZ) this.audio?.flySound?.start()
-    else this.audio?.flySound?.stop()
-
     //Directly call move avatar function to move current user avatar
     if (this.avatar?.isLoaded()) {
       this.avatar?.move({

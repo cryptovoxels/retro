@@ -8,7 +8,6 @@ import { Animations } from '../src/avatar-animations'
 
 vi.mock('../web/src/state', () => ({ app: {} }))
 vi.mock('../src/attachment-manager', () => ({ AvatarAttachmentManager: class {} }))
-vi.mock('../src/audio/fly-sound', () => ({ RemoteFlySound: class {} }))
 vi.mock('../src/utils/emote', () => ({ emote: () => {} }))
 vi.mock('../src/utils/helpers', () => ({ resolveUgc: (s: string) => s }))
 
