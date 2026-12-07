@@ -4,7 +4,6 @@ import { stringEllipsisInCanvas } from '../web/src/utils'
 import { AvatarAttachmentManager } from './attachment-manager'
 import { AudioEngine } from './audio/audio-engine'
 import { Footsteps } from './audio/footsteps'
-import { RemoteFlySound } from './audio/fly-sound'
 import { Animations, AvatarAnimations, loadAnimation } from './avatar-animations'
 import type Connector from './connector'
 import { AVATAR_VIEW_DISTANCE } from './constants'
@@ -68,7 +67,6 @@ export default class Avatar extends Entity {
   private _vehicleMesh: BABYLON.AbstractMesh | null = null
   private _vehicleLoadKey: string | null = null
   private _vehicleLoadGen = 0
-  private remoteFly?: RemoteFlySound
   private footsteps?: Footsteps
 
   constructor(scene: BABYLON.Scene, joined: number, uuid: string, description: AvatarRecord, isUser = false) {
@@ -682,8 +680,6 @@ export default class Avatar extends Entity {
 
     this.footsteps?.dispose()
     this.footsteps = undefined
-    this.remoteFly?.dispose()
-    this.remoteFly = undefined
 
     this.clearVehicleMesh()
 
@@ -748,17 +744,14 @@ export default class Avatar extends Entity {
   private updateRemoteLocomotionAudio(previous: Readonly<Transform>) {
     if (this.distanceFromCamera >= SOUND_DISTANCE) {
       this.footsteps?.reset()
-      this.remoteFly?.stop()
       return
     }
 
     const dx = this.position.x - previous.position.x
     const dz = this.position.z - previous.position.z
-    const moving = dx * dx + dz * dz > 0.05 * 0.05
     const anim = this.animation?.state
 
     if (this.grounded && (anim === Animations.Walk || anim === Animations.Run) && !this._vehicle) {
-      this.remoteFly?.stop()
       const audio = Avatar.audio
       const buffer = audio?.soundFx['avatar.step'].getAudioBuffer()
       if (!this.footsteps && audio && buffer) {
@@ -775,22 +768,6 @@ export default class Avatar extends Entity {
     }
 
     this.footsteps?.reset()
-
-    if (anim === Animations.Floating && moving) {
-      const audio = Avatar.audio
-      if (!audio) return
-      if (!this.remoteFly) {
-        this.remoteFly = new RemoteFlySound(this.scene, audio.soundEffectsOut, audio.flySound.buffer)
-      }
-      if (this.remoteFly.playing) {
-        this.remoteFly.setPosition(this.absolutePosition)
-      } else {
-        this.remoteFly.start(this.absolutePosition)
-      }
-      return
-    }
-
-    this.remoteFly?.stop()
   }
 
   private useTeleportEffects(position: BABYLON.Vector3) {

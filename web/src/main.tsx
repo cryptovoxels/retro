@@ -13,7 +13,6 @@ import EditAccount from '../account/edit'
 import { Login } from './auth/login'
 import RadioPage from './components/radio-page'
 import ParcelPage from './parcel'
-import { Art } from './components/art'
 import Home from './home'
 import Explore from './explore'
 import Grant from './account-grant'
@@ -29,7 +28,7 @@ import { ensureRadio } from './radio/global'
 import { app, AppEvent } from './state'
 import { AppRoutes } from './app-routes'
 import { applyTheme } from '../../common/helpers/theme'
-import { clearPageTool, isPageTool, pageToolEl, hoveredNft, currentOrNearestParcel, currentParcel, street, uiPane, worldUi } from '../../src/store'
+import { clearPageTool, isPageTool, pageToolEl, currentOrNearestParcel, currentParcel, uiPane, worldUi } from '../../src/store'
 
 applyTheme()
 
@@ -163,24 +162,10 @@ const Main = () => {
   )
 }
 
-// collapsed .page content. only this re-renders on hover / parcel change
+// collapsed .page content, updated on parcel change
 function PageMini() {
   const parcel = currentOrNearestParcel.value
-  const road = street.value
-  return (
-    <div class="page-mini">
-      {hoveredNft.value ? (
-        <Art mini src={hoveredNft.value} />
-      ) : road ? (
-        <div class="street-mini mini">
-          <strong>{road.name}</strong>
-          <span>{road.suburb}</span>
-        </div>
-      ) : parcel ? (
-        <ParcelPage mini parcel={parcel as any} />
-      ) : null}
-    </div>
-  )
+  return <div class="page-mini">{parcel ? <ParcelPage mini parcel={parcel as any} /> : null}</div>
 }
 
 // Popped-out radio window (window.open('/radio'))

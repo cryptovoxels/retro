@@ -1,7 +1,6 @@
 import { wantsAudio } from '../../common/helpers/detector'
 import type Persona from '../persona'
 import { Footsteps } from './footsteps'
-import { FlySound } from './fly-sound'
 import { soundFx, SoundName } from './soundfx'
 import { SpatialAudio } from './spatial-audio'
 
@@ -69,7 +68,6 @@ export class AudioEngine {
   audioContext: AudioContext
 
   footsteps: Footsteps
-  flySound: FlySound
   soundFx: Record<SoundName, BABYLON.Sound>
 
   avatarOut: GainNode
@@ -111,7 +109,6 @@ export class AudioEngine {
     // avatar audio
     this.avatarOut = this.audioContext.createGain()
     this.avatarOut.gain.value = 1
-    this.flySound = new FlySound(this.avatarOut)
 
     // connect it up
     this.avatarOut.connect(this.soundEffectsOut)
