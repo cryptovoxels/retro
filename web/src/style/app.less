@@ -1068,7 +1068,17 @@ body.locked main > .page {
   display: none;
 }
 
-body.locked main > .page:has(.street-mini) {
+main > .page.mini,
+body.locked main > .page:has(.parcel-page.mini) {
+  position: fixed;
+  top: 0;
+  left: 0;
+  max-width: calc(100vw - 2rem);
+  padding: 1rem;
+  background: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  text-shadow: 0 1px 3px var(--bg);
   display: block;
   height: fit-content;
   visibility: visible;
@@ -1102,40 +1112,6 @@ body.locked main > .page:has(.street-mini) {
   }
   span {
     color: var(--muted);
-  }
-  .art {
-    display: grid;
-    grid-template-columns: 4rem minmax(0, 1fr) 4rem;
-    gap: 1rem;
-    align-items: start;
-  }
-  img {
-    width: 4rem;
-    aspect-ratio: 1;
-    object-fit: cover;
-  }
-  .heart {
-    color: var(--accent);
-    font-size: 3rem;
-    line-height: 4rem;
-    text-align: center;
-  }
-  .nft-tags {
-    display: flex;
-    gap: 0.5rem;
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    li {
-      border: var(--border);
-      padding: 0 0.5rem;
-      text-transform: uppercase;
-      font-size: x-small;
-      opacity: 0.6;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
   }
 }
 

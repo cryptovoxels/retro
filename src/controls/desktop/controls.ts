@@ -7,7 +7,7 @@ import { render } from 'preact'
 import { createFirstPersonCamera } from '../utils/fps-camera'
 import { decodeCoordsFromURL } from '../../utils/helpers'
 import { hasPointerLock, isFastviewBlocking } from '../../../common/helpers/ui-helpers'
-import { hoveredNft, uiPane } from '../../store'
+import { uiPane } from '../../store'
 import { app, AppEvent, likedArt, toggleLike } from '../../../web/src/state'
 import { CAMERA_HEIGHT, encodeCoords } from '../../../common/helpers/utils'
 import { pointerOverGizmo } from '../../tools/gizmos'
@@ -19,7 +19,6 @@ export default class DesktopControls extends Controls {
   private lockListener?: () => void
   private nerfClick = false
   private hoverFrame = -1
-  private hoverFeature: Feature | null = null
   private mouseLookAttached = false
   private rising = false
   private locked?: boolean
@@ -298,10 +297,6 @@ export default class DesktopControls extends Controls {
         const pick = hasPointerLock() ? this.pickAtView(undefined, undefined, false, (m) => this.reticuleHighlightPredicate(m)) : eventData.pickInfo
         const feature = featureFromPick(pick)
         const distance = pick?.distance || Infinity
-        if (feature !== this.hoverFeature) {
-          this.hoverFeature = feature
-          hoveredNft.value = this.caipOf(feature)
-        }
         this.setActiveReticule(!!feature?.isInteract && distance < this.MAX_PICK_DISTANCE)
     }
   }
