@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import * as detector from '../common/helpers/detector'
 import { featureLOD } from '../src/utils'
 
 let engine: BABYLON.NullEngine
@@ -10,6 +11,7 @@ beforeEach(() => {
   camera = new BABYLON.FreeCamera('camera', new BABYLON.Vector3(0, 0, -10), scene)
 })
 afterEach(() => {
+  vi.restoreAllMocks()
   scene.dispose()
   engine.dispose()
 })
@@ -27,11 +29,11 @@ function distance(value: number) {
   camera.getViewMatrix(true)
 }
 
-test('small vox models switch to cube LOD0 only beyond 16 metres', () => {
+test('small vox models switch to cube LOD0 only beyond 64 metres', () => {
   const mesh = model()
-  distance(16)
+  distance(64)
   expect(mesh.getLOD(camera)).toBe(mesh)
-  distance(16.01)
+  distance(64.01)
   const cube = mesh.getLOD(camera)!
   expect(cube.metadata.lod).toBe(0)
   expect(cube.getTotalIndices()).toBe(36)
@@ -65,4 +67,13 @@ test('instance bounds choose their own LOD; repeats reuse it and disposing remov
   expect(mesh.getLODLevels()).toHaveLength(1)
   mesh.dispose()
   expect(cube.isDisposed()).toBe(true)
+})
+
+test('mobile keeps the 16 metre cube distance', () => {
+  vi.spyOn(detector, 'isDesktop').mockReturnValue(false)
+  const mesh = model()
+  distance(16)
+  expect(mesh.getLOD(camera)).toBe(mesh)
+  distance(16.01)
+  expect(mesh.getLOD(camera)!.metadata.lod).toBe(0)
 })

@@ -205,6 +205,8 @@ export default class Selector implements Tool {
     this.setTextureOffset(this.texture)
   }
 
+  requiresPicking = true
+
   activate() {
     if (this.pointerObs) return
 
@@ -218,6 +220,7 @@ export default class Selector implements Tool {
     this.selection.start = undefined
     this.selection.end = undefined
 
+    this.scene.skipPointerMovePicking = !this.requiresPicking
     this.enabled.value = true
 
     this.pointerObs = this.scene.onPointerObservable.add(this.onPointerObservable)
@@ -247,6 +250,7 @@ export default class Selector implements Tool {
     }
     this.scene.pointerMovePredicate = this.controls.defaultPointerMovePredicate
 
+    this.scene.skipPointerMovePicking = true
     this.enabled.value = false
     this.mousedown = false
     this.box.visibility = 0
@@ -280,10 +284,12 @@ export default class Selector implements Tool {
   }
 
   onPointerObservable(eventData: BABYLON.PointerInfo) {
-    if (eventData.type === BABYLON.PointerEventTypes.POINTERMOVE) return
     const pickInfo = this.controls.pickForPointer(eventData.pickInfo)
     if (!pickInfo) return
     switch (eventData.type) {
+      case BABYLON.PointerEventTypes.POINTERMOVE:
+        this.onMove(pickInfo)
+        break
       case BABYLON.PointerEventTypes.POINTERDOWN:
         // Left-click only
         if (eventData.event.button === 0) {
@@ -308,6 +314,8 @@ export default class Selector implements Tool {
       if (this.controls.firstPersonView) this.box.visibility = 0
       return
     }
+    const pick = this.controls.pickForPointer(null)
+    if (pick) this.onMove(pick)
   }
 
   async onLeftPointerDown(e: BABYLON.IMouseEvent, pickResult: BABYLON.PickingInfo) {

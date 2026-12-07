@@ -100,6 +100,7 @@ export enum Mode {
 export type UIPanes = 'costume' | 'add' | 'edit' | 'voxels' | 'debugTool' | 'nfts' | 'settings' | 'avatar' | 'womp' | 'takeWomp' | 'help' | 'login' | 'parcelSnapshots' | 'broadcast'
 
 export interface Tool {
+  requiresPicking?: boolean
   activate: () => void
   deactivate: () => void
   enabled: Signal<boolean>

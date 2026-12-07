@@ -1,5 +1,6 @@
 import { FEATURE_LOD_DISTANCE } from './graphic/draw-distance'
 import type Feature from './features/feature'
+import { isDesktop } from '../common/helpers/detector'
 
 const frozenTransforms = new WeakSet<BABYLON.TransformNode>()
 const cubeMaterials = new WeakMap<BABYLON.Scene, BABYLON.StandardMaterial>()
@@ -30,7 +31,7 @@ export function featureLOD(feature: Feature) {
       cube.material = material
       cube.isPickable = false
       cube.metadata = { lod: heavy ? 1 : 0 }
-      mesh.addLODLevel(heavy ? -1 : 16, cube)
+      mesh.addLODLevel(heavy ? -1 : isDesktop() ? 64 : 16, cube)
       mesh.metadata = { ...mesh.metadata, voxLOD: true }
       mesh.onDisposeObservable.addOnce(() => cube.dispose())
     } else mesh.addLODLevel(FEATURE_LOD_DISTANCE, null)
