@@ -274,15 +274,15 @@ export default class FeatureTool implements Tool {
 
     const pick = this.controls.pickForPointer(eventData.pickInfo) ?? null
     switch (eventData.type) {
+      case BABYLON.PointerEventTypes.POINTERMOVE:
+        this.onMove(eventData.event, pick)
+        break
       case BABYLON.PointerEventTypes.POINTERTAP:
         // Left-click only
         if (eventData.event.button === 0) {
           this.onLeftClick(eventData.event, pick)
         }
         break
-
-      case BABYLON.PointerEventTypes.POINTERMOVE:
-        this.onMove(eventData.event, pick)
     }
   }
 
@@ -291,6 +291,8 @@ export default class FeatureTool implements Tool {
     const pick = this.controls.pickForPointer(null)
     if (pick) this.onMove(null!, pick)
   }
+
+  requiresPicking = true
 
   activate() {
     if (this.pointerObs) return
@@ -302,6 +304,7 @@ export default class FeatureTool implements Tool {
       this.scene.pointerMovePredicate = (mesh: BABYLON.AbstractMesh) => !!this.meshParcel(mesh) || mesh.name === 'avatar/collider'
     }
 
+    this.scene.skipPointerMovePicking = !this.requiresPicking
     this.enabled.value = true
 
     this.pointerObs = this.scene.onPointerObservable.add(this.onPointerObservable)
@@ -310,9 +313,10 @@ export default class FeatureTool implements Tool {
   }
 
   deactivate() {
+    document.removeEventListener('pointerlockchange', this.lockListener)
+    this.scene.skipPointerMovePicking = true
     this.enabled.value = false
 
-    document.removeEventListener('pointerlockchange', this.lockListener)
     if (this.pointerObs) {
       this.scene.onPointerObservable.remove(this.pointerObs)
       this.pointerObs = null
