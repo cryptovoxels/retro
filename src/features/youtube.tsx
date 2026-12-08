@@ -119,7 +119,7 @@ export default class Youtube extends Feature2D<YoutubeRecord> {
     let texture: BABYLON.Texture
     try {
       if (this.description.previewUrl) {
-        texture = await fetchTexture(this.scene, this.previewUrl, this.abortController.signal, { transparent: false, stretch: true })
+        texture = await fetchTexture(this.scene, this.previewUrl, this.abortController.signal, { size: this.parcel.textureSize, transparent: false, stretch: true })
       } else {
         texture = await loadYoutubeThumbnail(this.scene, this.videoId, this.abortController.signal)
       }

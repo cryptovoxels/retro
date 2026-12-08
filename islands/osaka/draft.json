@@ -1,0 +1,14 @@
+{
+  "name": "\u5927\u962a\u5e02",
+  "other_name": "Osaka",
+  "center": [17, -12],
+  "count": 56,
+  "reroll": 0,
+  "artpack": "osaka",
+  "atlas": "/textures/osaka-timber.png",
+  "streets": "\u5ddd\u7aef\u901a\u308a\n\u8336\u5c4b\u753a\n\u5546\u4eba\u901a\u308a\n\u6a4b\u672c\u753a",
+  "area": 60,
+  "areaSpread": 0.4,
+  "height": 7,
+  "heightSpread": 0.2
+}

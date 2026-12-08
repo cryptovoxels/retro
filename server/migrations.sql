@@ -474,3 +474,9 @@ SELECT apply_migration('refresh-recent-parcel-hashes', $$
   WHERE updated_at >= now() - interval '1 month'
     AND memoized_hash IS DISTINCT FROM md5(content::text);
 $$);
+
+SELECT apply_migration('island-english-names', $$
+  UPDATE islands SET other_name = name WHERE nullif(trim(other_name), '') IS NULL;
+  UPDATE islands SET other_name = 'Chongqing' WHERE name = U&'\91CD\5E86';
+  UPDATE islands SET other_name = 'Osaka' WHERE name = U&'\5927\962A\5E02';
+$$);

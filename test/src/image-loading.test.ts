@@ -19,7 +19,7 @@ it.each([
   const image = new (Image as any)()
   const texture = { hasAlpha: true }
   vi.mocked(fetchTexture).mockResolvedValue(texture as any)
-  Object.assign(image, { url, description: {}, abortController: new AbortController(), generateDraft: vi.fn(), renderImage: vi.fn() })
+  Object.assign(image, { parcel: {}, url, description: {}, abortController: new AbortController(), generateDraft: vi.fn(), renderImage: vi.fn() })
   await image.generate()
   await image.loading
   expect(fetchTexture).toHaveBeenLastCalledWith(undefined, url || null, expect.any(AbortSignal), expect.objectContaining({ retry }))

@@ -7,7 +7,7 @@ export type Face = 'n' | 's' | 'e' | 'w'
 export type VillageParcel = ParcelMeta & {
   suburb?: string
   is_common?: boolean
-  common?: 'mesa' | 'campfire'
+  common?: 'mesa' | 'campfire' | 'temple' | 'market'
   address: string
   door: Face
   material: number

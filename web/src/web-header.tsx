@@ -38,6 +38,7 @@ let chatSeen = 0
 // /api/search type -> [folder, page], in display order
 const GROUPS: [string, string, string][] = [
   ['parcel', 'Parcels', 'parcels'],
+  ['island', 'Islands', 'islands'],
   ['avatar', 'Avatars', 'u'],
   ['space', 'Spaces', 'spaces'],
   ['wearable', 'Wearables', 'assets'],

@@ -11,7 +11,7 @@ Add `&textureFunction=0` and reload to disable the Function trial.
 Input: `key=parcel/6822/YfJx2r.jpg&width=256&height=256&fit=cover&format=astc`.
 Only UGC parcel image keys are accepted; no arbitrary URLs.
 Resize parameter names follow KeyCDN: `width`, `height`, `fit`.
-Supported widths/heights: 128, 256, 512. Fits: cover, contain, fill.
+Supported widths/heights: 128, 256, 512, 1024. Fits: cover, contain, fill.
 Format: astc (ASTC 4x4 KTX with a full mip chain).
 Pixels are flipped for Babylon's compressed texture upload convention.
 

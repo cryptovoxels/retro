@@ -1,3 +1,4 @@
+import { encodeMedia } from './encode-media'
 import { app } from '../../web/src/state'
 import { generateFileName, parcelUgcKey, parcelUgcUrl, UGC_CACHE, ugcKey, UploadMediaType } from './ugc-upload-keys'
 
@@ -23,8 +24,9 @@ const uploaded = new Set<string>()
 async function prepare(file: File, mediaType: UploadMediaType) {
   const wallet = app.state.wallet
   if (!wallet) throw new Error('cant upload missing wallet')
+  if (mediaType === 'parcel-content' || mediaType === 'assetlibrary') file = await encodeMedia(file)
   const name = await generateFileName(file, mediaType, wallet)
-  return { key: ugcKey(wallet, mediaType, name), name }
+  return { key: ugcKey(wallet, mediaType, name), name, file }
 }
 
 async function requestPresign(name: string, file: File, mediaType: UploadMediaType, parcelId?: number) {
@@ -55,7 +57,7 @@ async function requestPresign(name: string, file: File, mediaType: UploadMediaTy
 export async function uploadMedia(file: File, mediaType: UploadMediaType = 'parcel-content'): Promise<UploadMediaResult> {
   onBeginUpload.notifyObservers(file)
   try {
-    const { name, key } = await prepare(file, mediaType)
+    const { name, key, file: body } = await prepare(file, mediaType)
     const location = `ugc://${key}`
 
     if (uploaded.has(key)) {
@@ -63,7 +65,7 @@ export async function uploadMedia(file: File, mediaType: UploadMediaType = 'parc
       return { success: true, location }
     }
 
-    const presigned = await requestPresign(name, file, mediaType)
+    const presigned = await requestPresign(name, body, mediaType)
     if (!presigned.success) {
       onFailUpload.notifyObservers(file)
       return presigned
@@ -78,11 +80,11 @@ export async function uploadMedia(file: File, mediaType: UploadMediaType = 'parc
     const put = await fetch(presigned.uploadUrl!, {
       method: 'PUT',
       headers: {
-        'Content-Type': file.type || 'application/octet-stream',
+        'Content-Type': body.type || 'application/octet-stream',
         'Cache-Control': UGC_CACHE,
         'x-amz-acl': 'public-read',
       },
-      body: file,
+      body,
     })
 
     if (!put.ok) {
@@ -152,7 +154,7 @@ export async function uploadWithProgress(file: File, onProgress: (pct: number) =
   onBeginUpload.notifyObservers(file)
 
   try {
-    const { name, key } = await prepare(file, mediaType)
+    const { name, key, file: body } = await prepare(file, mediaType)
     const location = `ugc://${key}`
 
     if (uploaded.has(key)) {
@@ -161,7 +163,7 @@ export async function uploadWithProgress(file: File, onProgress: (pct: number) =
       return { success: true, location }
     }
 
-    const presigned = await requestPresign(name, file, mediaType)
+    const presigned = await requestPresign(name, body, mediaType)
     if (!presigned.success) {
       onFailUpload.notifyObservers(file)
       return presigned
@@ -177,7 +179,7 @@ export async function uploadWithProgress(file: File, onProgress: (pct: number) =
     return new Promise((resolve) => {
       const xhr = new XMLHttpRequest()
       xhr.open('PUT', presigned.uploadUrl!)
-      xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
+      xhr.setRequestHeader('Content-Type', body.type || 'application/octet-stream')
       xhr.setRequestHeader('Cache-Control', UGC_CACHE)
       xhr.setRequestHeader('x-amz-acl', 'public-read')
       xhr.upload.onprogress = (e) => {
@@ -197,7 +199,7 @@ export async function uploadWithProgress(file: File, onProgress: (pct: number) =
         onFailUpload.notifyObservers(file)
         resolve({ success: false, error: 'upload failed' })
       }
-      xhr.send(file)
+      xhr.send(body)
     })
   } catch (ex) {
     onFailUpload.notifyObservers(file)

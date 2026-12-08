@@ -1,0 +1,14 @@
+{
+  "name": "\u91cd\u5e86",
+  "other_name": "Chongqing",
+  "center": [14, -12],
+  "count": 68,
+  "reroll": 0,
+  "artpack": "chongqing",
+  "atlas": "/textures/chongqing-timber.png",
+  "streets": "\u5c71\u57ce\u5df7\n\u8336\u9986\u8857\n\u6cb3\u8fb9\u8857\n\u706f\u7b3c\u5df7",
+  "area": 60,
+  "areaSpread": 0.4,
+  "height": 8,
+  "heightSpread": 0.2
+}

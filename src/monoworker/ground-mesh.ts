@@ -8,7 +8,7 @@ export function groundMesh(bytes: Uint8Array) {
   const field = bytes.subarray(16)
   const layers = field.length / (w * d)
   const legacy = layers === 1
-  if (w <= 0 || d <= 0 || ![1, 8, 16].includes(layers)) throw new Error('invalid terrain dimensions')
+  if (w <= 0 || d <= 0 || ![1, 8, 16, 64].includes(layers)) throw new Error('invalid terrain dimensions')
   const shape = [w, layers, d]
   const stride = [1, w * d, w]
   const scale = legacy ? 1 : 0.5

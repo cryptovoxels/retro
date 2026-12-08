@@ -62,7 +62,7 @@ export const getImageInfo = async (file: File): Promise<ImageInfo> => {
           aspectRatio: image.naturalWidth / image.naturalHeight,
           width: image.naturalWidth,
           height: image.naturalHeight,
-          hasAlpha: type === 'png' || type === 'gif',
+          hasAlpha: type === 'png' || type === 'gif' || type === 'webp',
           size: file.size,
           type,
         })

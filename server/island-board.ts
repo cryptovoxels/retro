@@ -1,7 +1,7 @@
 import db from './pg'
 
-// same normalization the island slug routes use (get-island.sql): lowercase, trim, spaces -> hyphens.
-export const islandSlug = (col: string) => `regexp_replace(lower(trim(coalesce(${col}, ''))), '\\s+', '-', 'g')`
+// Resolve the stored native parcel island to its English alias before slugging.
+export const islandSlug = (col: string) => `regexp_replace(lower(trim(coalesce((select nullif(s.other_name, '') from islands s where s.name = ${col} limit 1), ${col}, ''))), '\\s+', '-', 'g')`
 
 export type IslandParcel = { id: number; name: string | null; address: string }
 

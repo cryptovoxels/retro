@@ -1,5 +1,5 @@
 import { runCompute } from '../mono-pool'
-import texas from '../../islands/texas/artpack.json'
+import { artpacks } from '../../islands/timber/utils'
 import { unpackGround } from '../../common/voxels/ground-bytes'
 import type { IslandRecord } from '../../common/messages/api-islands'
 
@@ -22,7 +22,8 @@ export async function islandGround(mesh: BABYLON.Mesh, island: IslandRecord & { 
   mesh.position.y = 0
   mesh.computeWorldMatrix(true)
   const scene = mesh.getScene()
-  const pages = texas.groundPages
+  const pack = artpacks[(island as any).content?.artpack] || artpacks['texas-thrift']
+  const pages = pack.groundPages
   const samplers = pages.map((_, i) => 'color' + i)
   const sample = pages.map((_, i) => (i < pages.length - 1 ? 'if (page < ' + (i + 0.5) + ') { ' : '') + 'return textureSampleLevel(color' + i + ',color' + i + 'Sampler,pos,lod);' + (i < pages.length - 1 ? ' }' : '')).join('\n')
 
@@ -87,7 +88,7 @@ export async function islandGround(mesh: BABYLON.Mesh, island: IslandRecord & { 
     material.setTexture('color' + i, color)
     return color
   })
-  const parcelAtlas = new BABYLON.Texture(texas.atlas, scene, false, false)
+  const parcelAtlas = new BABYLON.Texture(pack.atlas, scene, false, false)
   material.setTexture('parcelAtlas', parcelAtlas)
   textures.push(parcelAtlas)
   const localCamera = new BABYLON.Vector3()

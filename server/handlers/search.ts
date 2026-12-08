@@ -57,14 +57,24 @@ export async function searchAndReturn(req: Request, res: Response) {
     $2;
   `
 
+  const islandQuery = `
+    SELECT regexp_replace(lower(trim(coalesce(nullif(other_name, ''), name))), '\\s+', '-', 'g') AS id,
+           name, 'island' AS type, NULL AS description, NULL AS created_at, 1 AS rank
+    FROM islands WHERE name ILIKE $1 OR other_name ILIKE $1 ORDER BY id LIMIT $2;
+  `
+
   let results = []
 
   try {
-    const [ftsResult, parcelResult] = await Promise.all([db.query<any>({ text: query, name: 'search.sql', values: [q, limit, page * limit] }), db.query<any>({ text: parcelQuery, name: 'search-parcels.sql', values: [like, limit] })])
+    const [ftsResult, parcelResult, islandResult] = await Promise.all([
+      db.query<any>({ text: query, name: 'search.sql', values: [q, limit, page * limit] }),
+      db.query<any>({ text: parcelQuery, name: 'search-parcels.sql', values: [like, limit] }),
+      db.query<any>({ text: islandQuery, name: 'search-islands.sql', values: [like, limit] }),
+    ])
 
     // parcels first, then dedupe fts rows that already matched a parcel
     const seen = new Set(parcelResult.rows.map((r: any) => `${r.type}:${r.id}`))
-    results = [...parcelResult.rows, ...ftsResult.rows.filter((r: any) => !seen.has(`${r.type}:${r.id}`))]
+    results = [...islandResult.rows, ...parcelResult.rows, ...ftsResult.rows.filter((r: any) => !seen.has(`${r.type}:${r.id}`))]
   } catch (err: any) {
     if (err.toString().match(/not been populated/)) {
       pgp.query(`REFRESH MATERIALIZED VIEW search_corpus;`)
