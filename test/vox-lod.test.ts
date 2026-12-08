@@ -42,16 +42,15 @@ test('small vox models switch to cube LOD0 only beyond 64 metres', () => {
   expect(mesh.getLOD(camera)).toBe(mesh)
 })
 
-test('more than 1000 triangle faces uses LOD1 at every distance, including zero', () => {
-  const light = model(1000),
-    heavy = model(1001)
-  for (const at of [0, 10, 17, 1000]) {
+test.each([1000, 1001, 10000])('%i triangle models keep their detail within 64 metres', (faces) => {
+  const mesh = model(faces)
+  for (const at of [0, 2, 10, 17, 64]) {
     distance(at)
-    expect(heavy.getLOD(camera)!.metadata.lod).toBe(1)
-    expect(heavy.getLOD(camera)!.getTotalIndices()).toBe(36)
+    expect(mesh.getLOD(camera)).toBe(mesh)
   }
-  distance(0)
-  expect(light.getLOD(camera)).toBe(light)
+  distance(64.01)
+  expect(mesh.getLOD(camera)!.metadata.lod).toBe(0)
+  expect(mesh.getLOD(camera)!.getTotalIndices()).toBe(36)
 })
 
 test('instance bounds choose their own LOD; repeats reuse it and disposing removes it', () => {
@@ -69,9 +68,9 @@ test('instance bounds choose their own LOD; repeats reuse it and disposing remov
   expect(cube.isDisposed()).toBe(true)
 })
 
-test('mobile keeps the 16 metre cube distance', () => {
+test.each([12, 1001])('mobile keeps the 16 metre cube distance for %i triangles', (faces) => {
   vi.spyOn(detector, 'isDesktop').mockReturnValue(false)
-  const mesh = model()
+  const mesh = model(faces)
   distance(16)
   expect(mesh.getLOD(camera)).toBe(mesh)
   distance(16.01)

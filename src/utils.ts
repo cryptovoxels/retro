@@ -23,15 +23,13 @@ export function featureLOD(feature: Feature) {
         cubeMaterials.set(scene, material)
       }
       const size = bounds.extendSize.scale(2)
-      // A face is an indexed triangle. Heavy models stay on LOD1 at every distance.
-      const heavy = mesh.getTotalIndices() / 3 > 1000
-      const cube = BABYLON.MeshBuilder.CreateBox(heavy ? 'vox-lod1' : 'vox-lod0', { width: size.x, height: size.y, depth: size.z }, scene)
+      const cube = BABYLON.MeshBuilder.CreateBox('vox-lod0', { width: size.x, height: size.y, depth: size.z }, scene)
       cube.position.copyFrom(bounds.center)
       cube.bakeCurrentTransformIntoVertices()
       cube.material = material
       cube.isPickable = false
-      cube.metadata = { lod: heavy ? 1 : 0 }
-      mesh.addLODLevel(heavy ? -1 : isDesktop() ? 64 : 16, cube)
+      cube.metadata = { lod: 0 }
+      mesh.addLODLevel(isDesktop() ? 64 : 16, cube)
       mesh.metadata = { ...mesh.metadata, voxLOD: true }
       mesh.onDisposeObservable.addOnce(() => cube.dispose())
     } else mesh.addLODLevel(FEATURE_LOD_DISTANCE, null)
