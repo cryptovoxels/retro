@@ -2,10 +2,9 @@ import { FeatureType } from '../../common/messages/feature'
 import { app } from '../../web/src/state'
 import { getImageInfo, getURlImageInfo, getVoxInfo } from '../../web/src/utils'
 
+import { audioName, imageName, videoName } from '../../common/helpers/encode-media'
 import { uploadMedia, UploadMediaResult } from '../../common/helpers/upload-media'
 import { PanelType } from '../../web/src/components/panel'
-
-const MB = 1024 * 1024
 
 function preventDefaults(e: any) {
   e.preventDefault()
@@ -134,12 +133,7 @@ export class DragDrop {
     const i = file.name.lastIndexOf('.')
     const ext = (i >= 0 ? file.name.slice(i) : '').toLowerCase()
 
-    if (file.size > 50 * MB) {
-      alert('File must be less than 50 MB. Please resize and then try again.')
-      return
-    }
-
-    if (ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.gif') {
+    if (imageName(file.name)) {
       const imageInfo = await getImageInfo(file)
       await this.uploadAndSpawn(file, {
         type: 'image',
@@ -148,18 +142,19 @@ export class DragDrop {
         blendMode: 'Combine',
         scale: [imageInfo.aspectRatio, 1, 0],
       })
-    } else if (ext === '.mp3') {
+    } else if (audioName(file.name)) {
       await this.uploadAndSpawn(file, {
         type: 'audio',
         scale: [2, 0.5, 0],
       })
     } else if (ext === '.vox') {
+      if (file.size > 50 * 1024 * 1024) return alert('File must be under 50 MB.')
       const voxInfo = await getVoxInfo(file)
       await this.uploadAndSpawn(file, {
         type: voxInfo.megavox ? 'megavox' : 'vox-model',
         scale: voxInfo.megavox ? [1, 1, 1] : [0.5, 0.5, 0.5],
       })
-    } else if (ext === '.mov' || ext === '.mp4') {
+    } else if (videoName(file.name)) {
       await this.uploadAndSpawn(file, {
         type: 'video',
         blendMode: 'Combine',
@@ -247,13 +242,14 @@ export class DragDrop {
       return
     }
 
+    const pick = this.pickInfo
     let result: UploadMediaResult
     try {
       result = await uploadMedia(file)
     } catch (ex) {
       result = {
         success: false,
-        error: 'An error occurred while uploading. Please try again. If problem persists, please report on discord!',
+        error: ex instanceof Error ? ex.message : 'An error occurred while uploading. Please try again. If problem persists, please report on discord!',
       }
       console.error(ex)
     }
@@ -271,6 +267,6 @@ export class DragDrop {
       return
     }
     this.ui.setTool(this.ui.featureTool)
-    this.ui.featureTool.spawn(this.pickInfo, featureTemplate)
+    this.ui.featureTool.spawn(pick, featureTemplate)
   }
 }

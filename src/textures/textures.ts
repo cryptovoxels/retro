@@ -19,6 +19,7 @@ export interface TextureOptions {
   pixelated?: boolean
   flipY?: boolean
   mipmaps?: boolean
+  size?: 1024
   retry?: boolean
 }
 
@@ -39,6 +40,7 @@ const TEXTURE_BYTES = Math.ceil((256 * 256 * 4 * 4) / 3)
 const MOBILE_BYTES = 64 * 1024 * 1024
 
 export async function fetchTexture(scene: BABYLON.Scene, srcURL: string | null, signal: AbortSignal, options: TextureOptions = {}): Promise<BABYLON.Texture> {
+  if (options.size && /\.gif(?:$|[?#])/i.test(srcURL || '')) options = { ...options, size: undefined }
   while (true) {
     signal.throwIfAborted()
     try {
@@ -74,7 +76,10 @@ export async function fetchTexture(scene: BABYLON.Scene, srcURL: string | null, 
 async function textureAttempt(scene: BABYLON.Scene, srcURL: string | null, signal: AbortSignal, options: TextureOptions): Promise<BABYLON.Texture> {
   if (!isMobile()) return loadTexture(scene, srcURL, signal, options)
   const used = mobileBytes.get(scene) || 0
-  const bytes = /\.gif(?:$|[?#])/i.test(srcURL || '') ? TEXTURE_BYTES * 4 : TEXTURE_BYTES
+  // The 1024px route always requests GPU block compression (at most one byte per texel).
+  const highBytes = Math.ceil((1024 * 1024 * 4) / 3)
+  if (options.size && used + highBytes > MOBILE_BYTES) options = { ...options, size: undefined }
+  const bytes = options.size ? highBytes : /\.gif(?:$|[?#])/i.test(srcURL || '') ? TEXTURE_BYTES * 4 : TEXTURE_BYTES
   if (used + bytes > MOBILE_BYTES) {
     if (options.retry) throw new Error('Mobile texture budget full')
     return fetchNoImageTexture(scene)
@@ -92,18 +97,18 @@ async function textureAttempt(scene: BABYLON.Scene, srcURL: string | null, signa
 }
 
 async function loadTexture(scene: BABYLON.Scene, srcURL: string | null, signal: AbortSignal, options: TextureOptions): Promise<BABYLON.Texture> {
-  const { transparent = false, stretch = true, pixelated = false, flipY = true, mipmaps = true } = options
+  const { transparent = false, stretch = true, pixelated = false } = options
 
   if (srcURL?.startsWith('ugc://')) srcURL = 'https://ugc.voxels.com/' + srcURL.slice(6)
 
   if (functionTrial !== '0' && srcURL && /^https:\/\/ugc\.voxels\.com\/parcel\/\d+\/[\w-]+\.(png|jpe?g|webp|avif|gif)(?:$|[?#])/i.test(srcURL) && getGpuTextureFormat() === '.astc.ktx') {
-    const size = isMobile() && !/\.gif(?:$|[?#])/i.test(srcURL) ? 256 : 512
+    const size = options.size ?? (isMobile() && !/\.gif(?:$|[?#])/i.test(srcURL) ? 256 : 512)
     const key = new URL(srcURL).pathname.slice(1)
     const fit = stretch ? 'fill' : 'cover'
     const url = `${functionUrl}?key=${encodeURIComponent(key)}&width=${size}&height=${size}&fit=${fit}&format=astc&hint=.astc.ktx`
     try {
       const attempt = AbortSignal.any([signal, AbortSignal.timeout(10000)])
-      const texture = await fetchAndCreateTexture(scene, url, undefined, attempt, { flipY, mipmaps })
+      const texture = await fetchAndCreateTexture(scene, url, undefined, attempt, options)
       if (pixelated) texture.updateSamplingMode(1)
       return texture
     } catch {
@@ -113,11 +118,11 @@ async function loadTexture(scene: BABYLON.Scene, srcURL: string | null, signal: 
   }
 
   // Desktop UGC must use the compressed cache too; originals stall texture uploads.
-  if (isMobile() && srcURL && isUgcTextureUrl(srcURL)) {
+  if (!options.size && isMobile() && srcURL && isUgcTextureUrl(srcURL)) {
     try {
       const hint = getGpuTextureFormat() === '.astc.ktx' ? '?hint=.astc.ktx' : ''
       const url = `https://compressed.voxels.com${new URL(srcURL).pathname}${hint}`
-      const texture = await fetchAndCreateTexture(scene, url, undefined, signal, { flipY, mipmaps })
+      const texture = await fetchAndCreateTexture(scene, url, undefined, signal, options)
       if (pixelated) texture.updateSamplingMode(1)
       return texture
     } catch (error) {
@@ -126,14 +131,14 @@ async function loadTexture(scene: BABYLON.Scene, srcURL: string | null, signal: 
     }
   }
 
-  const urls = getTextureUrls(srcURL, transparent, stretch)
+  const urls = getTextureUrls(srcURL, transparent, stretch, options.size)
   if (!urls) {
     if (options.retry) throw new Error('No image URL')
     return await fetchNoImageTexture(scene)
   }
 
   try {
-    const texture = await fetchAndCreateTexture(scene, urls.cachedUrl, isMobile() ? undefined : urls.compressorUrl, signal, { flipY, mipmaps })
+    const texture = await fetchAndCreateTexture(scene, urls.cachedUrl, isMobile() ? undefined : urls.compressorUrl, signal, options)
     if (pixelated) {
       texture.updateSamplingMode(1)
     }
@@ -230,7 +235,9 @@ function getTextureUrls(srcURL: string | null, transparent: boolean, stretch: bo
 
   if (isMobile()) {
     if (!process.env.TEXTURE_HOST) return null
-    const url = buildCompressorUrl(srcURL, transparent, stretch, 256).replace('&gif=sheet', '').replace('&hint=', '&gif=first&hint=')
+    const url = buildCompressorUrl(srcURL, transparent, stretch, size ?? 256)
+      .replace('&gif=sheet', '')
+      .replace('&hint=', '&gif=first&hint=')
     return { cachedUrl: url, compressorUrl: url }
   }
 
@@ -238,12 +245,12 @@ function getTextureUrls(srcURL: string | null, transparent: boolean, stretch: bo
   return { cachedUrl: compressorUrl, compressorUrl: '' }
 }
 
-async function fetchAndCreateTexture(scene: BABYLON.Scene, url: string, backupURL?: string, signal?: AbortSignal, options: Pick<TextureOptions, 'flipY' | 'mipmaps'> = {}): Promise<BABYLON.Texture> {
+async function fetchAndCreateTexture(scene: BABYLON.Scene, url: string, backupURL?: string, signal?: AbortSignal, options: Pick<TextureOptions, 'flipY' | 'mipmaps' | 'size'> = {}): Promise<BABYLON.Texture> {
   const { flipY = true, mipmaps = true } = options
 
   const data = await fetchWithFallback(url, backupURL, signal)
   const sheet = data.metadata.columns === 4 && data.metadata.rows === 4 && data.metadata.frames === 16
-  const texture = await createTexture(scene, url, data.buffer, flipY, mipmaps, sheet ? 512 : 256)
+  const texture = await createTexture(scene, url, data.buffer, flipY, mipmaps, sheet ? 512 : (options.size ?? 256))
 
   if (data?.metadata?.frames > 1) {
     registerAnimation(data.metadata, texture)

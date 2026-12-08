@@ -2141,7 +2141,7 @@ paths:
       operationId: getIslandGround
       tags: [islands]
       summary: Island terrain voxels
-      description: Four little-endian signed int32 values (world x, world z, width, depth) followed by sixteen layers of 50 cm voxels, starting at world y = -1.26 m. Each layer contains width times depth bytes in z-major rows. Byte 255 is air. Values 0 through 63 index the ground atlas. The byte length also identifies older eight-layer volumes and single-layer maps with one-metre cells.
+      description: Four little-endian signed int32 values (world x, world z, width, depth) followed by sixteen or sixty-four layers of 50 cm voxels, starting at world y = -1.26 m. Each layer contains width times depth bytes in z-major rows. Byte 255 is air. Values 0 through 63 index the ground atlas. The byte length also identifies older eight-layer volumes and single-layer maps with one-metre cells.
       parameters:
         - name: id
           in: path
@@ -2183,7 +2183,7 @@ paths:
       operationId: listIslandsMetadata
       tags: [islands]
       summary: Island names and positions
-      description: Uncached.
+      description: Uncached. Native display names and English aliases for slugs and search.
       responses:
         '200':
           $ref: '#/components/responses/IslandDirectory'
@@ -2214,8 +2214,9 @@ paths:
       tags: [islands]
       summary: One island and every parcel on it
       description: |
-        The slug is the island name lowercased with runs of whitespace turned
-        into single hyphens, so `Origin City` is `origin-city`. `parcels` holds
+        The slug is the English alias (`other_name`) lowercased with runs of
+        whitespace turned into single hyphens, so `Origin City` is `origin-city`.
+        Native-name slugs still resolve for existing links. `parcels` holds
         whole property rows.
       parameters:
         - name: slug
@@ -2240,6 +2241,9 @@ paths:
                         type: integer
                       name:
                         type: string
+                      other_name:
+                        type: string
+                        description: English alias for slugs and search.
                       position:
                         $ref: '#/components/schemas/GeoJsonPoint'
                       parcels:
@@ -2450,8 +2454,10 @@ paths:
       summary: Full text search across the world
       description: |
         Reads a materialised view that mixes parcels, wearables and the rest, so
-        `type` tells you what each hit is. Up to 50 parcel name/address matches
-        are merged with up to 50 full-text matches, with duplicates removed.
+        `type` tells you what each hit is. Up to 50 island matches by native name
+        or English alias, 50 parcel name/address matches and 50 full-text matches
+        are merged, with duplicate parcel hits removed. Island hits use an
+        English slug as `id` and the native display name as `name`.
         No paging: `limit` and `page` are fixed in the handler.
         `q` is lowercased, stripped of percent
         signs and cut to eighty characters. An empty `q` returns an empty list
@@ -3512,6 +3518,10 @@ components:
           type: integer
         name:
           type: string
+          description: Native display name.
+        other_name:
+          type: string
+          description: English alias for slugs and search.
         texture:
           type: [string, 'null']
         geometry:
@@ -3536,6 +3546,7 @@ components:
           type: string
         other_name:
           type: [string, 'null']
+          description: English alias for slugs and search. Display name stays in name.
         position:
           $ref: '#/components/schemas/GeoJsonPoint'
 
@@ -3544,7 +3555,7 @@ components:
       properties:
         id:
           type: string
-          description: A parcel id, a wearable uuid and so on, depending on `type`.
+          description: A parcel id, an English island slug, a wearable uuid and so on, depending on `type`.
         name:
           type: [string, 'null']
         type:

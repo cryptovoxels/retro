@@ -5,14 +5,13 @@ import Feature from '../../features/feature'
 import { isURL, resolveUgc, tidyURL } from '../../utils/helpers'
 import { updateHighlight } from './common'
 
-const MAX_UPLOAD = 50 * 1024 * 1024
 const FANCY_ACCEPTS = new Set(['image', 'vox', 'mp3', 'mp4'])
 
 const fileAccept = (accept?: string) => {
   if (accept === 'image') return 'image/*'
   if (accept === 'vox') return '.vox'
-  if (accept === 'mp3') return 'audio/mpeg,.mp3'
-  if (accept === 'mp4') return 'video/mp4,.mp4'
+  if (accept === 'mp3') return 'audio/mpeg,audio/wav,audio/mp4,.mp3,.wav,.m4a'
+  if (accept === 'mp4') return 'video/mp4,video/quicktime,.mp4,.mov'
   return undefined
 }
 
@@ -107,13 +106,11 @@ export class SourceInput extends Component<SourceInputProps, SourceInputState> {
   onFile = async (files: FileList | null) => {
     const file = files?.[0]
     if (!file) return
-    if (file.size > MAX_UPLOAD) {
-      this.setState({ error: 'File must be under 50MB' })
-      return
-    }
-
     this.setState({ error: undefined, progress: 0, size: undefined })
-    const result = await uploadWithProgress(file, (pct) => this.setState({ progress: pct }))
+    const result = await uploadWithProgress(file, (pct) => this.setState({ progress: pct })).catch((ex) => ({
+      success: false as const,
+      error: ex instanceof Error ? ex.message : 'Upload failed',
+    }))
     if (result.success) {
       this.setState({ url: result.location, editing: false, progress: null })
     } else {

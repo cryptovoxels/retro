@@ -6,7 +6,8 @@ import { Express } from 'express'
 import rateLimit from 'express-rate-limit'
 import { centroid } from '@turf/turf'
 
-import texas from '../../islands/texas/artpack.json'
+import { artpacks } from '../../islands/timber/utils'
+import { englishName } from '../../common/helpers/utils'
 import cache from '../cache'
 import config from '../../common/config'
 import { SUPPORTED_CHAINS } from '../../common/helpers/chain-helpers'
@@ -43,7 +44,7 @@ async function unmintedFromDb(db: Db, page: number, address: string) {
      from properties
      where minted = false
        and ($2 = '' or strpos(lower(address), lower($2)) > 0)
-       and (lower(island) is distinct from 'texas' or is_common is not true)
+       and (lower(island) not in ('texas', U&'\\91CD\\5E86', U&'\\5927\\962A\\5E02') or island is null or is_common is not true)
        and (island is distinct from 'Architect Island' or is_common = true or kind = 'inner')
      order by id desc
      limit 100 offset $1`,
@@ -197,12 +198,14 @@ export default function AdminController(db: Db, passport: PassportStatic, app: E
       areaSpread > 1 ||
       heightSpread < 0 ||
       heightSpread > 1 ||
+      (typeof req.body.other_name !== 'undefined' && typeof req.body.other_name !== 'string') ||
+      !/^[a-z0-9][a-z0-9 '-]{0,49}$/i.test(englishName(name, req.body.other_name)) ||
       typeof streets !== 'string' ||
       typeof atlas !== 'string' ||
-      !['', 'texas-thrift'].includes(artpack)
+      !(artpack === '' || Object.prototype.hasOwnProperty.call(artpacks, artpack))
     )
       return res.status(400).json({ message: 'invalid draft settings' })
-    const settings = { name, count, center, reroll, area, areaSpread, height, heightSpread, atlas, streets, artpack }
+    const settings = { name, other_name: englishName(name, req.body.other_name), count, center, reroll, area, areaSpread, height, heightSpread, atlas, streets, artpack }
     try {
       await islandTransaction(db, (client) =>
         db.query(
@@ -222,7 +225,7 @@ export default function AdminController(db: Db, passport: PassportStatic, app: E
   app.post('/api/admin/islands', passport.authenticate('jwt', { session: false }), requireAdmin, async (req, res) => {
     const { name, geometry, content } = req.body
     try {
-      await islandTransaction(db, (client) => upsertIsland(db, name, geometry, content, req.body.ground, req.body.lakes, client))
+      await islandTransaction(db, (client) => upsertIsland(db, name, geometry, content, req.body.ground, req.body.lakes, client, req.body.other_name))
     } catch (e: any) {
       console.log(e)
       res.status(500).json({ success: false, message: e.toString() })
@@ -254,7 +257,7 @@ export default function AdminController(db: Db, passport: PassportStatic, app: E
         )
         if (r.rows[0]?.n) return r.rows[0].n as number
 
-        await upsertIsland(db, name, geometry, content, req.body.ground, req.body.lakes, client)
+        await upsertIsland(db, name, geometry, content, req.body.ground, req.body.lakes, client, req.body.other_name)
         const suburbs = new Map<string, number>()
         for (let start = 0; start < parcels.length; start += 32) {
           const rows = villageRows(name, parcels.slice(start, start + 32), atlas, req.body.artpack, start)
@@ -316,10 +319,10 @@ export default function AdminController(db: Db, passport: PassportStatic, app: E
       island: {
         id: 40,
         name,
-        other_name: null,
-        texture: req.body.ground ? texas.ground : '',
+        other_name: englishName(name, req.body.other_name),
+        texture: req.body.ground ? artpacks[req.body.artpack]?.ground || artpacks['texas-thrift'].ground : '',
         ground: req.body.ground,
-        content: { origin: req.body.content?.origin, features: req.body.content?.features, streets: req.body.content?.streets },
+        content: { origin: req.body.content?.origin, features: req.body.content?.features, streets: req.body.content?.streets, artpack: req.body.artpack },
         position,
         geometry,
         holes_geometry_json: none,
@@ -401,16 +404,16 @@ const TREASURY = '0x36F1A7f48f4e7bbda9E2d8aEEfEE639cae2604bc'
 const m = (v: number) => Math.round(v * 100)
 
 function validIslandBody(b: any) {
-  return typeof b?.name === 'string' && b.name && Array.isArray(b.parcels) && b.parcels.length
+  return typeof b?.name === 'string' && b.name && (b.other_name == null || typeof b.other_name === 'string') && /^[a-z0-9][a-z0-9 '-]{0,49}$/i.test(englishName(b.name, b.other_name)) && Array.isArray(b.parcels) && b.parcels.length
 }
 
 // designer parcels -> parcel rows with their village house voxels, all on the one tileset if given
 function villageRows(name: string, parcels: any[], atlas?: string, artpack?: string, start = 0) {
-  const pack = artpack === 'texas-thrift' ? texas : undefined
+  const pack = artpacks[artpack || '']
   const tileset = pack?.atlas || (typeof atlas === 'string' && atlas ? atlas : undefined)
   return parcels.map((p, i) => {
     const shape = { x1: m(p.x1), x2: m(p.x2), z1: m(p.z1), z2: m(p.z2), y1: p.y1, y2: p.y2, height: p.y2 - p.y1, common: p.is_common && p.common }
-    const house = ParcelBuilder.Village(shape, isInteger(p.material) ? p.material : ground, p.door, !!pack, start + i)
+    const house = ParcelBuilder.Village(shape, isInteger(p.material) ? p.material : ground, p.door, artpack === 'chongqing' || artpack === 'osaka' ? artpack : !!pack, start + i)
     return { ...p, island: name, content: { ...house, tileset } }
   })
 }
@@ -457,11 +460,11 @@ function floorBytes(value: unknown) {
   if (bytes.length < 16) throw new Error('invalid ground header')
   const width = bytes.readInt32LE(8),
     depth = bytes.readInt32LE(12)
-  if (width < 1 || depth < 1 || ![width * depth, width * depth * 8, width * depth * 16].includes(bytes.length - 16)) throw new Error('invalid ground dimensions')
+  if (width < 1 || depth < 1 || ![width * depth, width * depth * 8, width * depth * 16, width * depth * 64].includes(bytes.length - 16)) throw new Error('invalid ground dimensions')
   return bytes
 }
 
-async function upsertIsland(db: Db, name: string, geometry: any, content: any, ground: string | undefined, lakes: any, client: PoolClient) {
+async function upsertIsland(db: Db, name: string, geometry: any, content: any, ground: string | undefined, lakes: any, client: PoolClient, otherName?: string) {
   const geomStr = JSON.stringify(geometry)
   let position_json = '{}'
   try {
@@ -473,14 +476,14 @@ async function upsertIsland(db: Db, name: string, geometry: any, content: any, g
     'sql/upsert-island',
     `
       WITH upsert AS (
-        UPDATE islands SET geometry_json = $2::jsonb, position_json = $4::jsonb, content = $3, ground = $5, lakes_geometry_json = coalesce($7, lakes_geometry_json), texture = coalesce($6, texture) WHERE name = $1 RETURNING id
+        UPDATE islands SET other_name = $8, geometry_json = $2::jsonb, position_json = $4::jsonb, content = $3, ground = $5, lakes_geometry_json = coalesce($7, lakes_geometry_json), texture = coalesce($6, texture) WHERE name = $1 RETURNING id
       ), created AS (
-        INSERT INTO islands (name, geometry_json, content, position_json, ground, texture, lakes_geometry_json)
-        SELECT $1, $2::jsonb, $3, $4::jsonb, $5, coalesce($6, ''), $7 WHERE NOT EXISTS (SELECT 1 FROM upsert) RETURNING id
+        INSERT INTO islands (name, geometry_json, content, position_json, ground, texture, lakes_geometry_json, other_name)
+        SELECT $1, $2::jsonb, $3, $4::jsonb, $5, coalesce($6, ''), $7, $8 WHERE NOT EXISTS (SELECT 1 FROM upsert) RETURNING id
       )
       SELECT pg_notify('island_published', id::text) FROM (SELECT id FROM upsert UNION ALL SELECT id FROM created) published;
     `,
-    [name, geomStr, content, position_json, floorBytes(ground), ground ? texas.ground : null, lakes ? JSON.stringify(lakes) : null],
+    [name, geomStr, content, position_json, floorBytes(ground), ground ? artpacks[content?.artpack]?.ground || artpacks['texas-thrift'].ground : null, lakes ? JSON.stringify(lakes) : null, englishName(name, otherName)],
     client,
   )
 }

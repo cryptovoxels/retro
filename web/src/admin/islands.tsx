@@ -3,7 +3,8 @@ import type { ParcelMeta } from '../../../common/types'
 import type { MapMarker, VoxelsMap } from '../helpers/load-voxels-map'
 import { loadVoxelsMap } from '../helpers/load-voxels-map'
 import { runCompute } from '../../../src/mono-pool'
-import { CAMERA_HEIGHT, decodeCoords } from '../../../common/helpers/utils'
+import { drafts, timberHeight } from '../../../islands/timber/utils'
+import { CAMERA_HEIGHT, decodeCoords, englishName, islandSlug } from '../../../common/helpers/utils'
 import { app } from '../state'
 import { worldBoot } from '../client'
 import type { Road } from '../../../islands/texas/layout'
@@ -22,6 +23,7 @@ export interface State {
   showParcels: boolean
   start: number
   name: string
+  other_name: string
   streets: string
   // tileset png for every house, ugc bucket or any url
   atlas: string
@@ -54,6 +56,7 @@ export default class IslandsAdmin extends Component<{}, State> {
     showParcels: false,
     start: 1,
     name: '',
+    other_name: '',
     streets: '',
     atlas: 'https://ugc.voxels.com/tilesets/concrete-v1.png',
     center: [11.14, -5.61],
@@ -89,8 +92,8 @@ export default class IslandsAdmin extends Component<{}, State> {
     if (!slug) return this.setState({ start: id, status: 'ready' })
     try {
       const res = await fetch('/api/admin/island-drafts/' + encodeURIComponent(slug), { cache: 'no-store' })
-      if (!res.ok && !(res.status === 404 && slug === 'texas')) throw new Error()
-      const { settings, ground, content } = res.ok ? await res.json() : { settings: (await import('../../../islands/texas/draft.json')).default }
+      if (!res.ok && !(res.status === 404 && (slug === 'texas' || drafts[slug]))) throw new Error()
+      const { settings, ground, content } = res.ok ? await res.json() : { settings: drafts[slug] || (await import('../../../islands/texas/draft.json')).default }
       if (!this.mapRef.current) return
       this.setState({ ...settings, start: id }, () => this.build(settings.reroll, ground, settings.artpack !== 'texas-thrift' || content?.furnitureVersion === 8 ? content?.features : undefined))
     } catch {
@@ -169,13 +172,19 @@ export default class IslandsAdmin extends Component<{}, State> {
     const [cx, cz] = this.state.center,
       [sx, sz] = this.state.spawn
     const creek = !!this.state.parcels[0]?.suburb
-    window.persona?.teleport({ position: new BABYLON.Vector3(cx * 100 + sx, CAMERA_HEIGHT + (this.state.parcels[0]?.y1 || 0) + 1, cz * 100 + sz), rotation: new BABYLON.Vector3(creek ? 0.15 : 0, creek ? Math.PI / 2 : 0, 0) }, false)
+    window.persona?.teleport(
+      {
+        position: new BABYLON.Vector3(cx * 100 + sx, CAMERA_HEIGHT + (this.state.artpack === 'chongqing' ? timberHeight(sx, sz, this.state.artpack) : this.state.parcels[0]?.y1 || 0) + 1, cz * 100 + sz),
+        rotation: new BABYLON.Vector3(creek ? 0.15 : 0, creek ? Math.PI / 2 : 0, 0),
+      },
+      false,
+    )
   }
 
   async islandBody({ parcels, roads }: Pick<State, 'parcels' | 'roads'> = this.state) {
     const { artpack, center, reroll } = this.state
     const surface = await runCompute((worker) => worker.islandSurface(parcels, roads, artpack, center, reroll))
-    return { name: this.state.name, ...surface }
+    return { name: this.state.name, other_name: englishName(this.state.name, this.state.other_name), ...surface }
   }
 
   async buildBody() {
@@ -196,12 +205,8 @@ export default class IslandsAdmin extends Component<{}, State> {
   }
 
   saveDraft = async () => {
-    const { name, count, center, reroll, area, areaSpread, height, heightSpread, atlas, streets, artpack } = this.state
-    const slug = name
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
+    const { name, count, center, reroll, area, areaSpread, height, heightSpread, atlas, streets, artpack, other_name } = this.state
+    const slug = islandSlug(name, other_name)
     if (!slug) return app.showSnackbar('draft needs a name')
     try {
       this.stage('preparing draft ground', 2)
@@ -211,7 +216,7 @@ export default class IslandsAdmin extends Component<{}, State> {
       const res = await fetch('/api/admin/island-drafts/' + slug, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, count, center, reroll, area, areaSpread, height, heightSpread, atlas, streets, artpack, ground: surface?.ground, content: surface?.content }),
+        body: JSON.stringify({ name, other_name: englishName(name, other_name), count, center, reroll, area, areaSpread, height, heightSpread, atlas, streets, artpack, ground: surface?.ground, content: surface?.content }),
       })
       if (res.status === 401) return this.stage('sign in again to save this draft', 0)
       if (!res.ok) throw new Error()
@@ -350,6 +355,11 @@ export default class IslandsAdmin extends Component<{}, State> {
               <input type="text" value={this.state.name} onChange={(e: any) => this.setState({ name: e.target.value }, this.syncMap)} />
             </div>
 
+            <div class="f">
+              <label>English name (slug and search)</label>
+              <input type="text" value={this.state.other_name} onChange={(e: any) => this.setState({ other_name: e.target.value })} />
+            </div>
+
             <details>
               <summary>parameters</summary>
               <div class="f">
@@ -362,6 +372,8 @@ export default class IslandsAdmin extends Component<{}, State> {
                 <select id="island-artpack" value={this.state.artpack} onChange={(e) => this.setState({ artpack: e.currentTarget.value })}>
                   <option value="">custom atlas</option>
                   <option value="texas-thrift">Texas thrift</option>
+                  <option value="chongqing">Chongqing timber</option>
+                  <option value="osaka">Osaka timber</option>
                 </select>
               </div>
               {!this.state.artpack && (

@@ -46,7 +46,7 @@ export default class Cube extends Feature3D<CubeRecord> {
     }
 
     // load texture and create material
-    const texture = await fetchTexture(this.scene, this.textureURL, this.abortController.signal)
+    const texture = await fetchTexture(this.scene, this.textureURL, this.abortController.signal, { size: this.parcel.textureSize })
     texture.hasAlpha = false
     this.createMaterial(texture)
 

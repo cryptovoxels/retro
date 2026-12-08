@@ -47,12 +47,12 @@ async function compress({ key, width = 256, height = 256, fit = 'cover', format 
   if (
     typeof key !== 'string' ||
     !/^parcel\/\d+\/[A-Za-z0-9_-]+\.(png|jpe?g|webp|avif|gif)$/i.test(key) ||
-    ![128, 256, 512].includes(width) ||
-    ![128, 256, 512].includes(height) ||
+    ![128, 256, 512, 1024].includes(width) ||
+    ![128, 256, 512, 1024].includes(height) ||
     !['cover', 'contain', 'fill'].includes(fit) ||
     format !== 'astc'
   ) {
-    return { statusCode: 400, headers, body: 'Expected a UGC image key, width/height 128, 256 or 512, fit cover/contain/fill, format astc' }
+    return { statusCode: 400, headers, body: 'Expected a UGC image key, width/height 128, 256, 512 or 1024, fit cover/contain/fill, format astc' }
   }
   const gif = /\.gif$/i.test(key)
   if (gif) width = height = 512

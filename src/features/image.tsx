@@ -97,6 +97,7 @@ export default class Image extends Feature2D<ImageRecord> {
   private async loadContent() {
     try {
       const texture = await fetchTexture(this.scene, this.textureURL, this.abortController.signal, {
+        size: this.parcel.textureSize,
         transparent: !!this.description.transparent,
         stretch: !!this.description.stretch,
         pixelated: this.description.pixelated,

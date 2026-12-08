@@ -447,3 +447,12 @@ export async function renderFrame(scene: BABYLON.Scene) {
   scene.render()
   engine.endFrame()
 }
+
+// Native names stay on screen; the English alias is for URLs and matching.
+export function englishName(name: string, otherName?: string | null) {
+  return otherName?.trim() || ({ '\u91cd\u5e86': 'Chongqing', '\u5927\u962a\u5e02': 'Osaka' } as Record<string, string>)[name] || name
+}
+
+export function islandSlug(name: string, otherName?: string | null) {
+  return englishName(name, otherName).trim().toLowerCase().replace(/\s+/g, '-')
+}
