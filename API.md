@@ -1287,7 +1287,7 @@ Same handler as `/w/{hash}/{format}`. `token_id` is read as hex when it looks li
 
 Island terrain voxels
 
-Four little-endian signed int32 values (world x, world z, width, depth) followed by sixteen layers of 50 cm voxels, starting at world y = -1.26 m. Each layer contains width times depth bytes in z-major rows. Byte 255 is air. Values 0 through 63 index the ground atlas. The byte length also identifies older eight-layer volumes and single-layer maps with one-metre cells.
+Four little-endian signed int32 values (world x, world z, width, depth) followed by sixteen or sixty-four layers of 50 cm voxels, starting at world y = -1.26 m. Each layer contains width times depth bytes in z-major rows. Byte 255 is air. Values 0 through 63 index the ground atlas. The byte length also identifies older eight-layer volumes and single-layer maps with one-metre cells.
 
 **parameters**
 
@@ -1314,7 +1314,7 @@ Uncached. Includes shore polygons, holes, lakes and island content. Use `/api/wo
 
 Island names and positions
 
-Uncached.
+Uncached. Native display names and English aliases for slugs and search.
 
 **answers**
 
@@ -1344,7 +1344,7 @@ Returns the same uncached response as `/api/world/islands-metadata.json`.
 
 One island and every parcel on it
 
-The slug is the island name lowercased with runs of whitespace turned into single hyphens, so `Origin City` is `origin-city`. `parcels` holds whole property rows.
+The slug is the English alias (`other_name`) lowercased with runs of whitespace turned into single hyphens, so `Origin City` is `origin-city`. Native-name slugs still resolve for existing links. `parcels` holds whole property rows.
 
 **parameters**
 
@@ -1357,6 +1357,7 @@ The slug is the island name lowercased with runs of whitespace turned into singl
   - `island` object
     - `id` integer
     - `name` string
+    - `other_name` string: English alias for slugs and search.
     - `position` [`GeoJsonPoint`](#geojsonpoint)
     - `parcels` array of object
 - `400` The lookup did not land. Some handlers send this with status 200.
@@ -1492,7 +1493,7 @@ Events a parcel has already held
 
 Full text search across the world
 
-Reads a materialised view that mixes parcels, wearables and the rest, so `type` tells you what each hit is. Up to 50 parcel name/address matches are merged with up to 50 full-text matches, with duplicates removed. No paging: `limit` and `page` are fixed in the handler. `q` is lowercased, stripped of percent signs and cut to eighty characters. An empty `q` returns an empty list with `success: true`.
+Reads a materialised view that mixes parcels, wearables and the rest, so `type` tells you what each hit is. Up to 50 island matches by native name or English alias, 50 parcel name/address matches and 50 full-text matches are merged, with duplicate parcel hits removed. Island hits use an English slug as `id` and the native display name as `name`. No paging: `limit` and `page` are fixed in the handler. `q` is lowercased, stripped of percent signs and cut to eighty characters. An empty `q` returns an empty list with `success: true`.
 
 **parameters**
 
@@ -2007,7 +2008,8 @@ A wearable collection.
 ### Island
 
 - `id` integer
-- `name` string
+- `name` string: Native display name.
+- `other_name` string: English alias for slugs and search.
 - `texture` string or null
 - `geometry` object: The shoreline, as GeoJSON.
 - `holes_geometry_json` object or null: Land cut out of the island.
@@ -2019,12 +2021,12 @@ A wearable collection.
 
 - `id` integer
 - `name` string
-- `other_name` string or null
+- `other_name` string or null: English alias for slugs and search. Display name stays in name.
 - `position` [`GeoJsonPoint`](#geojsonpoint)
 
 ### SearchResult
 
-- `id` string: A parcel id, a wearable uuid and so on, depending on `type`.
+- `id` string: A parcel id, an English island slug, a wearable uuid and so on, depending on `type`.
 - `name` string or null
 - `type` string: What kind of thing this is, for example `wearable`.
 - `description` string or null

@@ -5,7 +5,7 @@ import type { VillageOpts, VillageParcel } from '../../web/src/admin/village'
 import cities from './streets.json'
 import pack from './artpack.json'
 
-export type Road = { x1: number; x2: number; z1: number; z2: number; dirt?: boolean; name?: string; suburb?: string; deadEnd?: boolean; maskSize?: number }
+export type Road = { x1: number; x2: number; z1: number; z2: number; dirt?: boolean; bridge?: boolean; name?: string; suburb?: string; deadEnd?: boolean; maskSize?: number }
 
 // Relative district centres steer placement within the supplied Texas outline.
 const places: Record<keyof typeof cities, [number, number]> = {

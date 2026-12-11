@@ -113,7 +113,7 @@ export default class Portal extends Feature3D<PortalRecord> {
     m.specularColor.set(0, 0, 0)
     m.blockDirtyMechanism = true
     this.mesh.material = m
-    const texture = await fetchTexture(this.scene, this.textureURL, this.abortController.signal)
+    const texture = await fetchTexture(this.scene, this.textureURL, this.abortController.signal, { size: this.parcel.textureSize })
     this.renderImage(texture)
 
     this.addEvents()

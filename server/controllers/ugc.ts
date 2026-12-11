@@ -7,7 +7,7 @@ import Parcel from '../parcel'
 import { VoxelsUserRequest } from '../user'
 
 const MAX_UPLOAD = 50 * 1024 * 1024
-const ALLOWED_EXT = /\.(jpe?g|gif|png|webp|vox|mp3|mp4|vrm|ktx)$/i
+const ALLOWED_EXT = /\.(jpe?g|gif|png|webp|vox|mp3|m4a|mp4|vrm|ktx)$/i
 
 function allowedName(name: string) {
   if (!name || name.length > 512) return false

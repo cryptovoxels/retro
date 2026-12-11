@@ -43,7 +43,7 @@ export default class VoxModel<Description extends VoxModelRecord | MegavoxRecord
     const d = this.description
     if (d.type !== 'vox-model') return ''
     if (seated(this)) return 'stand'
-    return d.interactHint || (d.pose ? (d.pose.animation === Animations.Sitting ? 'sit' : 'pose') : '')
+    return d.interactHint || (d.pose ? (d.pose.animation === Animations.Sitting ? 'sit' : 'pose') : this.isLink ? 'open link' : '')
   }
 
   get isInteract() {

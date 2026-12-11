@@ -95,6 +95,27 @@ test.each(['ugc://parcel/1/large.jpg', 'https://ugc.voxels.com/parcel/1/large.jp
   expect(url.searchParams.get('hint')).toBe('.astc.ktx')
 })
 
+test.each([true, false])('1024px artwork requests a separate compressor variant (mobile=%s)', async (mobile) => {
+  vi.mocked(isMobile).mockReturnValue(mobile)
+  textureSize = 1024
+  const texture = await fetchTexture(scene, 'ugc://parcel/1/art.png', new AbortController().signal, { size: 1024 })
+  expect(new URL(fetchMock.mock.calls[0][0]).searchParams.get('size')).toBe('1024')
+  expect(texture.getSize().width).toBe(1024)
+})
+
+test('mobile ASTC requests and accepts 1024px artwork', async () => {
+  vi.resetModules()
+  vi.stubGlobal('window', { location: { search: '' } })
+  vi.mocked(getGpuTextureFormat).mockReturnValue('.astc.ktx')
+  textureSize = 1024
+  const { fetchTexture } = await import('../src/textures/textures')
+  await fetchTexture(scene, 'ugc://parcel/1/art.png', new AbortController().signal, { size: 1024 })
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  const url = new URL(fetchMock.mock.calls[0][0])
+  expect(url.searchParams.get('width')).toBe('1024')
+  expect(url.searchParams.get('height')).toBe('1024')
+})
+
 test('other images request 256px and one GIF frame', async () => {
   await fetchTexture(scene, 'https://example.com/animated.gif', new AbortController().signal)
   const url = new URL(fetchMock.mock.calls[0][0])

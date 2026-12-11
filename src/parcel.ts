@@ -475,6 +475,11 @@ export default class Parcel extends TypedEventTarget<ParcelEventMap> {
     Object.assign(this.summary, { features })
   }
 
+  get textureSize(): 1024 | undefined {
+    // James_Alec_Hardy's galleries use 1024px artwork.
+    return this.owner.toLowerCase() === '0x27641a64101ff152539dc88c24e09ff36dc671c0' ? 1024 : undefined
+  }
+
   updateMeta(meta: ParcelRef) {
     this.name = meta.name || undefined
     this.description = meta.description || undefined

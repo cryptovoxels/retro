@@ -1,3 +1,5 @@
+import { islandSlug } from '../../common/helpers/utils'
+import cachedFetch from './helpers/cached-fetch'
 import { Component } from 'preact'
 import Head from './components/head'
 import { fetchOptions } from './utils'
@@ -40,7 +42,7 @@ export default class Islands extends Component<Props, State> {
   }
 
   fetch() {
-    fetch(`${process.env.API}/world/islands-metadata.json`, { ...fetchOptions(), cache: 'no-store' })
+    cachedFetch(`${process.env.API}/world/islands-metadata.json`, { ...fetchOptions(), cache: 'no-store' })
       .then((r) => r.json())
       .then((r) => {
         const islands = r.islands
@@ -69,7 +71,7 @@ export default class Islands extends Component<Props, State> {
     })
 
     const n = islands.map((n: any) => {
-      const slug = n.name.toLowerCase().replace(/\s+/g, '-')
+      const slug = islandSlug(n.name, n.other_name)
       const coords = () => {
         return <a href={`/map?coords=${this.centerLocation(n.position.coordinates)}`}>{n.position.coordinates.map((c: any) => c.toFixed(2)).join(', ')}</a>
       }

@@ -52,7 +52,7 @@ export const mediaAspect = (setAr: (ar: number) => void) => (e: Event) => {
 }
 
 type Props = {
-  feature: NftImage
+  feature: Partial<Pick<NftImage, 'scale'>>
   asset: ProxyAssetOpensea
   onClose: () => void
   dialogEl: HTMLElement
@@ -127,7 +127,7 @@ export function NftView({ asset, onClose, feature, dialogEl }: Props) {
           {contract?.name && <span class="nft-collection">{contract.name}</span>}
           {asset.permalink && (
             <a class="nft-open" href={asset.permalink} target="_blank" rel="noopener">
-              View on OpenSea
+              View on {/^https?:\/\/(www\.)?objkt\.com(?:\/|$)/i.test(asset.permalink) ? 'objkt' : 'OpenSea'}
             </a>
           )}
         </div>
@@ -146,7 +146,7 @@ export function NftView({ asset, onClose, feature, dialogEl }: Props) {
 
 let node: any = null
 
-export default function showNftView(feature: NftImage) {
+export default function showNftView(feature: Pick<NftImage, 'asset'> & Partial<Pick<NftImage, 'scale'>>) {
   const asset = feature.asset
   if (!asset) {
     return

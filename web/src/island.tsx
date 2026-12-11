@@ -4,6 +4,7 @@ import { loadVoxelsMap } from './helpers/load-voxels-map'
 import Head from './components/head'
 import Loading from './components/loading'
 import { mapParcelPopup } from './map-parcel-popup'
+import cachedFetch from './helpers/cached-fetch'
 import { fetchOptions } from './utils'
 
 export interface Props {
@@ -54,7 +55,7 @@ export default class Parcels extends Component<Props, State> {
 
     this.setState({ slug })
 
-    fetch(`${process.env.API}/islands/${slug}.json`, fetchOptions())
+    cachedFetch(`${process.env.API}/islands/${slug}.json`, fetchOptions())
       .then((r) => r.json())
       .then((r) => {
         this.setState({ island: r.island }, () => void this.addMap())

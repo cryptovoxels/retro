@@ -1,3 +1,4 @@
+import { islandSlug as slugIsland } from '../../common/helpers/utils'
 import { Component, Fragment, createRef } from 'preact'
 import { format } from 'timeago.js'
 import ParcelHelper from '../../common/helpers/parcel-helper'
@@ -551,7 +552,7 @@ export default class Parcel extends Component<Props, State> {
       return null
     }
 
-    const islandSlug = this.state.parcel.island?.toLowerCase().replace(/\s+/, '-')
+    const islandSlug = this.state.parcel.island ? slugIsland(this.state.parcel.island) : ''
     const parcelName = this.state.parcel.name || this.state.parcel.address || `Parcel #${this.state.parcelId}`
     const p: any = this.state.parcel
     const description = p.description || [p.address, p.suburb, p.island].filter(Boolean).join(', ') + (p.owner ? `, owned by ${avatarName(p.owner)}` : '')

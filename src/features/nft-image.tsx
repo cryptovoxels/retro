@@ -223,6 +223,7 @@ export default class NftImage extends Feature2D<NftImageRecord> {
   private async paintTexture(url: string) {
     try {
       const texture = await fetchTexture(this.scene, url, this.abortController.signal, {
+        size: this.parcel.textureSize,
         transparent: !!this.description.transparent,
         stretch: !!this.description.stretch,
         pixelated: this.description.pixelated,

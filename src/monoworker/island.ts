@@ -10,10 +10,15 @@ import { v5 as uuid } from 'uuid'
 import ndarray, { type NdArray } from 'ndarray'
 import { getVoxelsFromBuffer } from '../../common/voxels/helpers'
 import { texas, terrace, creekBeds, type Road } from '../../islands/texas/layout'
+import { timber } from '../../islands/timber/layout'
+import { timberHeight, canalCenter } from '../../islands/timber/utils'
+import { islandSlug } from '../../common/helpers/utils'
 import { village, type VillageOpts } from '../../web/src/admin/village'
 
 export function islandLayout(opts: VillageOpts) {
-  return opts.name.trim().toLowerCase() === 'texas' ? texas(opts) : village(opts)
+  const name = islandSlug(opts.name)
+  if (name === 'chongqing' || name === 'osaka') return timber(opts, name)
+  return name === 'texas' ? texas(opts) : village(opts)
 }
 
 export function islandSurface(parcels: (Road & { y1?: number; suburb?: string })[], roads: Road[], artpack: string, center: vec2, reroll: number) {
@@ -41,14 +46,15 @@ export function islandSurface(parcels: (Road & { y1?: number; suburb?: string })
   }
 }
 
-// Four little-endian int32s (world x, z, cell width, depth), then sixteen 50cm layers.
+// Four little-endian int32s (world x, z, cell width, depth), then 50cm layers.
 // Within a layer x runs fastest. 255 is air; other bytes index the artpack's 8x8 atlas.
 function groundMap(field: NdArray<Uint16Array>, x: number, z: number, cx: number, cz: number, roads: Road[], seed: number, parcels: (Road & { y1?: number; common?: string; door?: string })[], texas: boolean, artpack: string) {
   const [w, , h] = field.shape
   const width = w * 2,
     depth = h * 2,
     plane = width * depth
-  const bytes = new Uint8Array(16 + plane * 16).fill(255)
+  const layers = artpack === 'chongqing' ? 64 : 16
+  const bytes = new Uint8Array(16 + plane * layers).fill(255)
   const head = new DataView(bytes.buffer)
   ;[Math.round(cx * 100) + x, Math.round(cz * 100) + z, width, depth].forEach((v, i) => head.setInt32(i * 4, v, true))
   const types = new Uint8Array(w * h)
@@ -61,6 +67,20 @@ function groundMap(field: NdArray<Uint16Array>, x: number, z: number, cx: number
   for (const p of parcels) {
     for (let j = p.z1 - z; j < p.z2 - z; j++) pads.fill(4 + 2 * (p.y1 || 0), j * w + p.x1 - x, j * w + p.x2 - x)
   }
+  if (artpack === 'chongqing' || artpack === 'osaka') {
+    for (const p of parcels) {
+      const mx = Math.floor((p.x1 + p.x2) / 2),
+        mz = Math.floor((p.z1 + p.z2) / 2)
+      const sx = p.door === 'w' ? p.x1 - 1 : p.door === 'e' ? p.x2 : mx - 1
+      const sz = p.door === 's' ? p.z1 - 1 : p.door === 'n' ? p.z2 : mz - 1
+      for (let j = sz; j < sz + (p.door === 's' || p.door === 'n' ? 1 : 2); j++)
+        for (let i = sx; i < sx + (p.door === 'w' || p.door === 'e' ? 1 : 2); i++) {
+          const k = i - x + (j - z) * w
+          if (types[k]) pads[k] = 4 + 2 * (p.y1 || 0)
+        }
+    }
+  }
+  const bridges = roads.filter((r) => r.bridge)
   const beds = texas ? creekBeds(roads, x, w, seed) : []
   const shrubs: any[] = []
   for (let j = 0; j < h; j++) {
@@ -83,8 +103,11 @@ function groundMap(field: NdArray<Uint16Array>, x: number, z: number, cx: number
       if (tile === 255) continue
       const wx = x + i,
         wz = z + j
-      const height = pads[k] || 4 + (texas ? 2 * terrace(wx, wz, seed, !!types[k]) : 0)
-      const channel = texas && !pads[k] && beds[i].some((bed, j) => Math.abs(wz - bed) < (j === 0 ? 3.5 : 2.25))
+      const distance = artpack === 'osaka' ? wz - canalCenter(wx) : 0
+      const bridge = artpack === 'osaka' && bridges.find((r) => wx >= r.x1 && wx < r.x2 && wz >= r.z1 && wz < r.z2)
+      const height = pads[k] || 4 + (bridge ? Math.max(0, 3 - Math.floor(Math.abs(distance) / 3)) : 0) + (texas ? 2 * terrace(wx, wz, seed, !!types[k]) : 2 * timberHeight(wx, wz, artpack))
+      const channel = !pads[k] && (artpack === 'osaka' ? Math.abs(distance) < 6 : texas && beds[i].some((bed, j) => Math.abs(wz - bed) < (j === 0 ? 3.5 : 2.25)))
+      if (bridge) tile = 6
       if (channel) field.set(i, 2, j, 1)
       if (texas && artpack === 'texas-thrift' && !channel && !pads[k] && !types[k] && hash % 7 === 0 && beds[i].some((bed, n) => Math.abs(wz - bed) < (n ? 3.65 : 4.9))) {
         const plant = (hash >>> 8) % 12
@@ -101,7 +124,14 @@ function groundMap(field: NdArray<Uint16Array>, x: number, z: number, cx: number
           scale: [scale, scale, scale],
         })
       }
-      for (let y = 0; y < height; y++) {
+      const rail = bridge && Math.abs(distance) < 9 && (wx === bridge.x1 || wx === bridge.x2 - 1)
+      for (let y = 0; y < height + (bridge ? 3 : 0); y++) {
+        if (y >= height) {
+          if (!rail || (y !== height + 2 && wz % 3 !== 0)) continue
+          const at = 16 + y * plane + j * 2 * width + i * 2 + (wx === bridge.x1 ? 0 : 1)
+          bytes[at] = bytes[at + width] = 6
+          continue
+        }
         // Leave open water under the road deck where a street crosses the creek.
         if (channel && y >= 2 && !(types[k] && y === height - 1)) continue
         const material = channel && y === 1 ? 5 : y === height - 1 ? tile : y < 3 ? 3 : 4

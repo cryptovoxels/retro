@@ -1,5 +1,6 @@
 select id,
        name,
+       coalesce(nullif(other_name, ''), name) as other_name,
        texture,
        holes_geometry_json,
        lakes_geometry_json,
