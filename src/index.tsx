@@ -45,7 +45,6 @@ import { isBatterySaver, isDebug, isInspect, isMobile, isOculusQuest, wantsGatew
 import { DragDrop } from './tools/drag-drop'
 
 import { GraphicEngine } from './graphic/graphic-engine'
-import { AdaptivePerf } from './graphic/adaptive-perf'
 import { extendTabIndexOnClick } from '../common/helpers/ui-helpers'
 import { User } from './user'
 import Persona from './persona'
@@ -79,7 +78,6 @@ type Voxels = {
 declare global {
   interface Window {
     // CV objects
-    adaptivePerf: typeof AdaptivePerf
     main: MainLoop | undefined
     connector: Connector
     user: User
@@ -288,8 +286,6 @@ async function main() {
     window._color = color
     graphic.postProcesses = new PostProcesses(scene, color, graphic)
   }
-  if (new URLSearchParams(location.search).get('render') !== 'ng') new AdaptivePerf(scene, graphic)
-  window.adaptivePerf = AdaptivePerf
   ;(engine as any).setBlur = (on: boolean) => graphic.postProcesses?.setBlur(on)
   ;(engine as any).setUnderwater = (on: boolean) => graphic.postProcesses?.setUnderwater(on)
 

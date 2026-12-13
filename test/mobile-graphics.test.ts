@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { GraphicEngine, GraphicLevels } from '../src/graphic/graphic-engine'
 import { createIslandMaterial } from '../src/materials/island'
 
-vi.mock('../common/helpers/detector', () => ({ isMobile: () => true, isBatterySaver: () => true }))
+vi.mock('../common/helpers/detector', () => ({ isMobile: () => true, isBatterySaver: () => true, isOculusQuest: () => false }))
 
 let engine: BABYLON.NullEngine
 afterEach(() => engine?.dispose())

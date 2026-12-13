@@ -1,8 +1,7 @@
 import { expect, it, vi } from 'vitest'
-import Parcel from '../parcel'
-import db from '../pg'
-
 it.skipIf(!process.env.TEST_POSTGRES)('changes the pack hash only when saved content changes', async () => {
+  const { default: db } = await import('../pg')
+  const { default: Parcel } = await import('../parcel')
   const client = await db.connect()
   try {
     await client.query('CREATE TEMP TABLE properties AS SELECT * FROM public.properties WITH NO DATA')

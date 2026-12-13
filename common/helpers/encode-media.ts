@@ -1,8 +1,6 @@
-import { compressVideo, videoName } from './video-upload'
-export { videoName } from './video-upload'
-
 const MAX_UPLOAD = 50 * 1024 * 1024
 
+export const videoName = (name: string) => /\.(mov|mp4)$/i.test(name)
 export const audioName = (name: string) => /\.(mp3|wav|m4a)$/i.test(name)
 export const imageName = (name: string) => /\.(png|jpe?g|gif|webp)$/i.test(name)
 
@@ -64,13 +62,11 @@ async function encodeClip(file: File, video: boolean) {
     const duration = await input.computeDuration()
     const budget = Math.floor((Math.min(file.size, MAX_UPLOAD) * 7) / duration)
     const bitrate = Math.max(100_000, Math.min(2_000_000, budget - 128_000))
-    const scale = track ? Math.min(1, 1280 / Math.max(track.displayWidth, track.displayHeight)) : 1
-    const width = track ? Math.max(2, 2 * Math.round((track.displayWidth * scale) / 2)) : undefined
     const output = new Output({ format: new Mp4OutputFormat(), target: new BufferTarget() })
     const conversion = await Conversion.init({
       input,
       output,
-      video: video ? { codec: 'avc', width, bitrate } : { discard: true },
+      video: video ? { codec: 'avc', bitrate } : { discard: true },
       audio: { codec: 'aac', bitrate: Math.max(32_000, Math.min(128_000, budget)) },
     })
     if (!conversion.isValid || conversion.discardedTracks.some(({ track }) => track.type === 'audio' || (video && track.type === 'video'))) throw new Error('unsupported codec')
@@ -90,7 +86,7 @@ export async function encodeMedia(file: File) {
     if (video || audioName(file.name)) file = await encodeClip(file, video)
     else if (imageName(file.name)) file = await encodeImage(file)
   } catch {
-    if (video) file = await compressVideo(file)
+    if (video && !/\.mp4$/i.test(file.name)) throw new Error('Could not convert this video. Try exporting an H.264 MP4 under 50 MB.')
     else if (/\.wav$/i.test(file.name)) throw new Error('This browser could not convert the audio. Try an MP3 or M4A.')
   }
   if (file.size > MAX_UPLOAD) throw new Error('File must be under 50 MB after compression.')

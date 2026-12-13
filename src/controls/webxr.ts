@@ -1,7 +1,6 @@
 import Controls from './controls'
 import Snackbar from '../../web/src/components/snackbar'
 import { PanelType } from '../../web/src/components/panel'
-import { AdaptivePerf } from '../graphic/adaptive-perf'
 import { EYE } from './utils/player-body'
 import { xrHeight } from '../utils/camera'
 import { wantsGateway } from '../../common/helpers/detector'
@@ -110,20 +109,6 @@ export default class XROverlay {
     }
 
     const camera = this.webXR.baseExperience.camera
-    const session = this.helper.sessionManager
-    let resolution = 0
-    session.onXRSessionInit.add(() => (resolution = 0))
-    session.onXRFrameObservable.add(() => {
-      if (resolution === AdaptivePerf.resolution.value) return
-      for (let eye = 0; eye < camera.rigCameras.length; eye++) {
-        if (session.isViewportScaleSupported(eye)) {
-          try {
-            session.requestViewportScale(eye, AdaptivePerf.resolution.value)
-          } catch {}
-        }
-      }
-      resolution = AdaptivePerf.resolution.value
-    })
 
     this.helper.onInitialXRPoseSetObservable.add(() => {
       if (!wantsGateway()) camera.position.y = this.controls.body.position.y - EYE

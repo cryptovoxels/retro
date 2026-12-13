@@ -1,4 +1,5 @@
 import { createEvent, TypedEventTarget } from '../utils/EventEmitter'
+import { isBatterySaver, isOculusQuest } from '../../common/helpers/detector'
 import type { PostProcesses } from './post-processes'
 
 let opacitySorting = false
@@ -99,6 +100,10 @@ export class GraphicEngine extends TypedEventTarget<{
   }
 
   private refresh() {
+    if (new URLSearchParams(location.search).get('render') !== 'ng') {
+      const ratio = isOculusQuest() || isBatterySaver() || this.#level <= GraphicLevels.Medium ? 1 : Math.min(2, window.devicePixelRatio || 1)
+      this.engine.setHardwareScalingLevel(1 / ratio)
+    }
     BABYLON.MaterialFlags.ReflectionTextureEnabled = this.reflections
     opacitySorting = this.opacitySorting
   }

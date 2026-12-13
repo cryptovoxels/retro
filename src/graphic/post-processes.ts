@@ -15,7 +15,6 @@ export class PostProcesses {
   private pixels = 1
   private pixelTarget = 1
   private loading = true
-  private antialias = true
   private move: (() => void) | null = null
 
   constructor(scene: BABYLON.Scene, color: ColorGrader, graphics: GraphicEngine) {
@@ -122,11 +121,6 @@ export class PostProcesses {
 
   setUnderwater(_on: boolean) {}
 
-  dropAA() {
-    this.antialias = false
-    this.colorGrader.postProcess.samples = 1
-  }
-
   changeEffects(level: GraphicLevels) {
     if (wantsGateway()) return
     if (isMobile()) level = GraphicLevels.Low
@@ -155,8 +149,6 @@ export class PostProcesses {
         this.colorGrader.postProcess.samples = 0
         level = GraphicLevels.Low
     }
-
-    if (!this.antialias) this.colorGrader.postProcess.samples = 1
 
     Object.values(this.pipelines).forEach((p) => {
       const cam = this.scene.activeCamera

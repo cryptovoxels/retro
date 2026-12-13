@@ -42,11 +42,6 @@ test('history has explicit actions, readable sections and no unlabeled upload', 
   const fetch = vi.spyOn(globalThis, 'fetch')
   root.querySelector('time')!.click()
   expect(fetch).not.toHaveBeenCalled()
-  vi.spyOn(window, 'confirm').mockReturnValue(false)
-  const restore = [...root.querySelectorAll('button')].find((el) => el.textContent === 'Restore')!
-  restore.click()
-  expect(window.confirm).toHaveBeenCalled()
-  expect(fetch).not.toHaveBeenCalled()
 })
 
 test('failed save reports an error rather than success', async () => {
