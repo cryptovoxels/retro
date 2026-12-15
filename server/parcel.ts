@@ -520,9 +520,7 @@ export default class Parcel extends AbstractParcel {
   public override async save(options?: ParcelSaveOptions): Promise<boolean> {
     this.cleanNullFeatures()
 
-    if (this._justGotMinted) {
-      this.sandbox = true
-    }
+    if (this._justGotMinted) this.sandbox = this.island !== 'Texas'
 
     await this.createNewParcelVersion(false, options?.snapshotName)
 

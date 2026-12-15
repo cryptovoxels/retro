@@ -74,7 +74,7 @@ async function unmintedFromDb(db: Db, page: number, address: string) {
       'sql/fix-stale-unminted',
       `update properties
        set minted = true,
-           sandbox = true,
+           sandbox = island is distinct from 'Texas',
            minted_at = coalesce(minted_at, now()),
            updated_at = now()
        where id = any($1::int[])
