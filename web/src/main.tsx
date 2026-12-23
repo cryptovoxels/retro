@@ -17,10 +17,10 @@ import Home from './home'
 import Explore from './explore'
 import Grant from './account-grant'
 import { Client } from './client'
-import { isPlayPath, naviportHere, notifyUrlChange } from './helpers/coords-nav'
+import { isPlayPath, isSpacePlayPath, naviportHere, notifyUrlChange } from './helpers/coords-nav'
 import { track, trackPage } from './helpers/umami'
 import WebHeader from './web-header'
-import { isOculusQuest, wantsNoUI } from '../../common/helpers/detector'
+import { isMobile, isOculusQuest, wantsNoUI } from '../../common/helpers/detector'
 
 import { useEffect, useLayoutEffect, useState } from 'preact/hooks'
 import { JSXInternal } from 'preact/src/jsx'
@@ -85,19 +85,25 @@ const Main = () => {
     trackPage(path)
     if (path === '/shop') track('visit_shop')
 
-    if (path !== currentPath) setClosed(false)
+    // A fresh visit or shared place opens the world. Home still opens Explore.
+    if (mobile && !fallback && path === '/') setClosed(!e.previous || !!new URL(e.url, location.href).searchParams.get('coords'))
+    else if (path !== currentPath) setClosed(false)
     setCurrentPath(path)
 
     app.send({ type: 'navigate', data: e.url })
   }
 
   const [currentPath, setCurrentPath] = useState(window.location.pathname)
-  const [closed, setClosed] = useState(false)
-  const [engaged, setEngaged] = useState(false)
   const quest = isOculusQuest()
+  const mobile = isMobile() && !quest
+  const [closed, setClosed] = useState(mobile && currentPath === '/')
+  const [engaged, setEngaged] = useState(false)
+  const [failed, setFailed] = useState(false)
   const noUI = isPlayPath(currentPath) && wantsNoUI()
+  const fallback = mobile && failed && !noUI
   const lightBroadcast = currentPath.startsWith('/golive/broadcast')
-  const play = isPlayPath(currentPath) && !isPageTool(uiPane.value)
+  const play = !fallback && isPlayPath(currentPath) && !isPageTool(uiPane.value)
+  const floor = mobile && !failed && !noUI && !isPageTool(uiPane.value) && ((currentPath === '/' && closed) || play || isSpacePlayPath(currentPath))
 
   useLayoutEffect(() => {
     const sheet = document.querySelector<HTMLLinkElement>('link[data-showbox]')
@@ -109,9 +115,12 @@ const Main = () => {
   useEffect(() => {
     ensureRadio()
     const playWorld = () => setEngaged(true)
+    const explore = () => setClosed(false)
     app.on(AppEvent.CanvasEngaged, playWorld)
+    if (mobile) app.on(AppEvent.Exploring, explore)
     return () => {
       app.removeListener(AppEvent.CanvasEngaged, playWorld)
+      if (mobile) app.removeListener(AppEvent.Exploring, explore)
     }
   }, [])
 
@@ -128,7 +137,7 @@ const Main = () => {
 
   return (
     <MainApp>
-      <main onClick={travel} class={[quest ? 'quest' : '', lightBroadcast ? 'showbox-light-shell' : '', play ? 'play' : ''].filter(Boolean).join(' ') || undefined}>
+      <main onClick={travel} class={[quest ? 'quest' : '', lightBroadcast ? 'showbox-light-shell' : '', play ? 'play' : '', floor ? 'floor' : '', fallback ? 'world-error' : ''].filter(Boolean).join(' ') || undefined}>
         {!lightBroadcast && !quest && !noUI && (
           <WebHeader
             path={currentPath}
@@ -140,12 +149,27 @@ const Main = () => {
           />
         )}
 
-        <Client path={currentPath} />
+        <Client
+          path={currentPath}
+          floor={floor}
+          onBootError={() => {
+            setFailed(true)
+            if (mobile) setClosed(false)
+          }}
+        />
 
         <div hidden={quest || noUI || (closed && !isPageTool(uiPane.value))} class={[worldUi.value && play && engaged ? 'page mini' : 'page', noUI || (play && engaged) ? 'play' : ''].join(' ')}>
           <div class="page-route">
-            {!lightBroadcast && !quest && (
-              <button class="closer" onClick={() => setClosed(true)}>
+            {!lightBroadcast && !quest && !fallback && (
+              <button
+                class="closer"
+                onClick={() => {
+                  if (mobile && (currentPath === '/chat' || currentPath === '/map')) {
+                    const coords = window.connector?.controls.getCoords()
+                    route(coords ? '/play?coords=' + encodeURIComponent(coords) : '/play')
+                  } else setClosed(true)
+                }}
+              >
                 close
               </button>
             )}

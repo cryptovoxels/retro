@@ -3,7 +3,7 @@ import { Emotes } from '../../../common/messages/constant'
 import Connector from '../../connector'
 import { onGridArrowKeys } from '../../../web/src/helpers/keynav'
 
-export class EmotePane extends Component {
+export class EmotePane extends Component<{ insert?: (emoji: string) => void }> {
   get connector(): Connector {
     return window.connector
   }
@@ -14,10 +14,12 @@ export class EmotePane extends Component {
   }
 
   componentDidMount() {
+    if (this.props.insert) return
     ;(this.base as HTMLElement).querySelector<HTMLElement>('[tabindex]')?.focus({ preventScroll: true })
   }
 
   emote(emoji: string) {
+    if (this.props.insert) return this.props.insert(emoji)
     this.connector.emote(emoji)
   }
 

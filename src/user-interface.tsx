@@ -107,6 +107,7 @@ export interface Tool {
 }
 
 export interface UserInterfaceProps {
+  floor?: boolean
   scene: BABYLON.Scene
   canvas: HTMLCanvasElement
   grid: Grid
@@ -885,9 +886,9 @@ export default class UserInterface extends Component<UserInterfaceProps, UserInt
       <>
         {isPageTool(currentPane) && <PageToolPortal>{this.paneContent(currentPane!)}</PageToolPortal>}
         <div class="canvasdom">
-          <FirstTimeInstructions />
+          <FirstTimeInstructions floor={this.props.floor} />
 
-          {chat && <ChatOverlay enabled={this.state.chatEnabled} />}
+          {chat && <ChatOverlay enabled={this.state.chatEnabled} floor={this.props.floor} />}
 
           {nearestEditableParcel?.sandbox && nearestEditableParcel.canEdit && (
             <div class="sandbox-rollback">

@@ -12,7 +12,7 @@ import { resetMobileViewportLayout } from '../../controls/mobile/controls'
 import { avatarSlug, type AvatarRef, type AvatarRefObj } from '../../../common/messages/avatar-ref'
 import { sendChat } from '../../../web/src/shard-chat'
 import { truncate } from '../../../web/src/lib/string-utils'
-import { app } from '../../../web/src/state'
+import { app, AppEvent } from '../../../web/src/state'
 import { ChatMessageRecord, messageList } from '../../connector'
 import { isHate } from '../../hate'
 import { matcher } from '../../obscenity'
@@ -22,8 +22,8 @@ import cachedFetch from '../../../web/src/helpers/cached-fetch'
 import { exitPointerLock, hasPointerLock } from '../../../common/helpers/ui-helpers'
 
 /** Recent conversation over the world. */
-export function ChatOverlay({ enabled }: { enabled: boolean }) {
-  return <ChatPanel cap={10} variant="overlay" enabled={enabled} />
+export function ChatOverlay({ enabled, floor }: { enabled: boolean; floor?: boolean }) {
+  return <ChatPanel cap={10} variant="overlay" enabled={enabled} floor={floor} />
 }
 
 // game-HUD chat: messages show briefly then fade so the world stays visible.
@@ -137,7 +137,7 @@ export function ChatHistory({ query = '', author = '' }: { query?: string; autho
   )
 }
 
-export function ChatPanel({ cap, variant = 'page', enabled = true, class: className, style }: { cap: number; enabled?: boolean; variant?: 'overlay' | 'page'; class?: string; style?: string }) {
+export function ChatPanel({ cap, variant = 'page', enabled = true, floor, class: className, style }: { cap: number; enabled?: boolean; floor?: boolean; variant?: 'overlay' | 'page'; class?: string; style?: string }) {
   const [, bump] = useState(0)
   const [query, setQuery] = useState('')
   const [focused, setFocused] = useState(false)
@@ -201,6 +201,7 @@ export function ChatPanel({ cap, variant = 'page', enabled = true, class: classN
       const vv = window.visualViewport
       const inset = vv ? Math.max(0, window.innerHeight - vv.offsetTop - vv.height) : 0
       el.style.bottom = `${inset}px`
+      if (vv) el.style.setProperty('--chat-height', `${vv.height}px`)
     }
     pin()
     window.visualViewport?.addEventListener('resize', pin)
@@ -209,6 +210,7 @@ export function ChatPanel({ cap, variant = 'page', enabled = true, class: classN
       window.visualViewport?.removeEventListener('resize', pin)
       window.visualViewport?.removeEventListener('scroll', pin)
       el.style.bottom = ''
+      el.style.removeProperty('--chat-height')
     }
   }, [variant, focused])
 
@@ -220,10 +222,61 @@ export function ChatPanel({ cap, variant = 'page', enabled = true, class: classN
     const age = (m: ChatMessageRecord) => (m.timestamp <= lockedAt ? CHAT_FADE_MS + 1 + now - lockedAt : now - m.timestamp)
     const recalled = focused || (!isMobile() && !lockedAt)
     let shown = !enabled ? [] : recalled ? msgs : msgs.filter((m) => age(m) < CHAT_GONE_MS)
-    // phones: three lines over the world; focusing the input recalls the rest
-    if (isMobile() && !focused) shown = shown.slice(-3)
+    if (floor) shown = shown.slice(focused ? -3 : -1)
+    else if (isMobile() && !focused) shown = shown.slice(-3)
+    const home = (
+      <button
+        type="button"
+        title="home"
+        aria-label="Home"
+        onClick={() => {
+          if (floor && location.pathname === '/') app.emit(AppEvent.Exploring)
+          route('/')
+        }}
+      >
+        {floor ? 'Home' : <Icon name="home" />}
+      </button>
+    )
+    const immersive = xr && (
+      <button
+        type="button"
+        title="enter immersive"
+        aria-label="enter immersive"
+        onClick={() => {
+          exitPointerLock()
+          void xr?.start()
+        }}
+      >
+        <Icon name="immersive" />
+      </button>
+    )
+    const view = (
+      <>
+        <button type="button" class="zoom" title="zoom [C]" onClick={() => window.connector?.controls.togglePerspective()}>
+          <Icon name="zoom" />
+          {floor && 'View'}
+        </button>
+        <button
+          type="button"
+          class="fly"
+          title="press f to fly"
+          onClick={(e) => {
+            e.currentTarget.blur() // a focused BUTTON makes the keyboard handler eat F
+            window.connector?.controls.toggleFlying()
+          }}
+        >
+          <Icon name="fly" />
+          {floor && (
+            <>
+              <span>Fly</span>
+              <span>Land</span>
+            </>
+          )}
+        </button>
+      </>
+    )
     return (
-      <div ref={chatRef} class={'chat' + (className ? ' ' + className : '')} style={style}>
+      <div ref={chatRef} class={'chat' + (floor && focused ? ' writing' : '') + (className ? ' ' + className : '')} style={style}>
         {!isOculusQuest() && (
           <div
             class={'chat-messages' + (atCap ? ' at-cap' : '')}
@@ -248,45 +301,32 @@ export function ChatPanel({ cap, variant = 'page', enabled = true, class: classN
           </div>
         )}
         <div class="interact-bar">
-          <button type="button" title="home" aria-label="Home" onClick={() => route('/')}>
-            <Icon name="home" />
-          </button>
-          <InteractPopout />
-          {xr && (
-            <button
-              type="button"
-              title="enter immersive"
-              aria-label="enter immersive"
-              onClick={() => {
-                exitPointerLock()
-                void xr?.start()
-              }}
-            >
-              <Icon name="immersive" />
-            </button>
+          {!floor && (
+            <>
+              {home}
+              <InteractPopout />
+              {immersive}
+            </>
           )}
           <ChatInput
+            tools={
+              floor ? (
+                <>
+                  {home}
+                  {view}
+                  {immersive}
+                </>
+              ) : undefined
+            }
+            writing={focused}
             onFocusChange={(focused) => {
               setFocused(focused)
               if (!focused) return
-              if (isMobile()) route('/chat')
-              else chatSettings.enabled = true
+              if (isMobile() && !floor) route('/chat')
+              else if (!chatSettings.enabled) chatSettings.enabled = true
             }}
           />
-          <button type="button" class="zoom" title="zoom [C]" onClick={() => window.connector?.controls.togglePerspective()}>
-            <Icon name="zoom" />
-          </button>
-          <button
-            type="button"
-            class="fly"
-            title="press f to fly"
-            onClick={(e) => {
-              e.currentTarget.blur() // a focused BUTTON makes the keyboard handler eat F
-              window.connector?.controls.toggleFlying()
-            }}
-          >
-            <Icon name="fly" />
-          </button>
+          {!floor && view}
           {!isMobile() && (
             <button type="button" title={app.signedIn ? 'womp [P]' : 'sign in to take a womp'} class={app.signedIn ? '' : 'disabled'} disabled={!app.signedIn} onClick={() => (window as any).ui?.takeWomp((window as any).ui.props.scene)}>
               <Icon name="camera" />
@@ -502,7 +542,7 @@ const CongaText = ({ text }: { text: string }) => {
   return <SlashCongaLinks text={text} />
 }
 
-const ChatInput = ({ keepFocus, onFocusChange }: { keepFocus?: boolean; onFocusChange?: (focused: boolean) => void }) => {
+const ChatInput = ({ keepFocus, onFocusChange, tools, writing }: { keepFocus?: boolean; onFocusChange?: (focused: boolean) => void; tools?: JSX.Element; writing?: boolean }) => {
   const [currentMessage, setMessage] = useState<string>('')
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -552,22 +592,40 @@ const ChatInput = ({ keepFocus, onFocusChange }: { keepFocus?: boolean; onFocusC
     }
   }
 
-  return (
+  const form = (
     <form onSubmit={say}>
       <input
         type="text"
-        placeholder="Chat"
+        placeholder={tools && !writing && currentMessage ? 'Draft' : 'Chat'}
+        aria-label="Chat"
+        enterkeyhint="send"
         onKeyDown={onChatKeydown}
         onFocus={() => onFocusChange?.(true)}
         onBlur={() => {
           onFocusChange?.(false)
           isMobile() && resetMobileViewportLayout()
         }}
-        value={currentMessage}
+        value={tools && !writing ? '' : currentMessage}
         onInput={(e) => setMessage((e.target as HTMLInputElement).value)}
         ref={inputRef}
       />
+      {tools && writing && (
+        <>
+          <button type="submit" onMouseDown={(e) => e.preventDefault()}>
+            Send
+          </button>
+          <button type="button" aria-label="Close chat" onMouseDown={(e) => e.preventDefault()} onClick={blur}>
+            x
+          </button>
+        </>
+      )}
     </form>
+  )
+  if (!tools) return form
+  return (
+    <InteractPopout tools={tools} insert={writing ? (emoji) => setMessage((text) => text + emoji) : undefined}>
+      {form}
+    </InteractPopout>
   )
 }
 

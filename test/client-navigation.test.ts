@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from 'vitest'
+import { bootEngine } from '../src'
 import { Client } from '../web/src/client'
 
 vi.mock('../src', () => ({ bootEngine: vi.fn().mockResolvedValue(null) }))
@@ -18,6 +19,21 @@ beforeEach(() => {
   window.persona = { teleport: vi.fn() } as any
   window.grid = { currentW: 0, switchWorld: vi.fn().mockResolvedValue(undefined), currentParcel: () => null } as any
   window.engine = { resize: vi.fn() } as any
+})
+
+test('a failed world boot hands navigation back to the site', async () => {
+  const fail = vi.fn()
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.mocked(bootEngine).mockRejectedValueOnce(new Error('No GPU adapter'))
+  const client = new Client({ path: '/play', floor: true, onBootError: fail })
+  try {
+    client.componentDidMount()
+    await vi.waitFor(() => expect(fail).toHaveBeenCalledOnce())
+    expect(window.grid!.switchWorld).not.toHaveBeenCalled()
+  } finally {
+    client.componentWillUnmount()
+    error.mockRestore()
+  }
 })
 
 test('entering /play after the engine writes coords does not move the avatar', async () => {

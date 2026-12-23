@@ -26,7 +26,7 @@ function syncDuck() {
 }
 
 export function ensureRadio(): VoxelRadioEngine | null {
-  if (!wantsAudio()) return null
+  if (!wantsAudio() || typeof AudioContext === 'undefined') return null
   if (!radio) {
     radio = new VoxelRadioEngine()
     radio.onChange = notify

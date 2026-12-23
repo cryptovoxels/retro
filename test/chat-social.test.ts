@@ -4,6 +4,7 @@ import { act } from 'preact/test-utils'
 import { v7 } from 'uuid'
 import { chatName, chatTime, mergeChat } from '../common/utils'
 import { messageList } from '../src/connector'
+import { Animations } from '../src/avatar-animations'
 import { ChatPanel, ChatSettings } from '../src/ui/interact/chat'
 import { Client } from '../multiplayer/src/ws/client'
 
@@ -12,7 +13,9 @@ vi.mock('../src/connector', async () => {
   return { messageList: signal([]) }
 })
 vi.mock('../web/src/state', () => ({ app: { state: {}, isAdmin: () => false } }))
-vi.mock('../src/ui/interact/popout', () => ({ InteractPopout: () => null }))
+vi.mock('../src/store', () => ({ currentOrNearestParcel: { value: undefined } }))
+vi.mock('../src/ui/interact/costume-pane', () => ({ CostumePane: () => null }))
+vi.mock('../web/src/components/radar', () => ({ default: () => null }))
 vi.mock('../web/src/components/icons/interact', () => ({ default: () => null }))
 vi.mock('../src/controls/mobile/controls', () => ({ resetMobileViewportLayout: () => {} }))
 vi.mock('../web/src/shard-chat', () => ({ sendChat: () => true }))
@@ -74,6 +77,53 @@ test('mobile shows three recent messages, names, then fades and removes them', (
     vi.advanceTimersByTime(3_000)
   })
   expect(root.querySelectorAll('.chat-messages p')).toHaveLength(0)
+})
+
+test('open floor keeps one message visible and recalls three without leaving the world', () => {
+  messageList.value = Array.from({ length: 4 }, (_, i) => ({ id: String(i), avatar: undefined, text: `line ${i}`, timestamp: Date.now() }))
+  act(() => render(h(ChatPanel, { cap: 10, variant: 'overlay', floor: true }), root))
+  expect(root.querySelector('.dance-actions')?.textContent).toBe('DanceWave')
+  expect(root.querySelectorAll('.chat-messages p')).toHaveLength(1)
+  expect(root.textContent).toContain('line 3')
+  const input = root.querySelector('input')!
+  act(() => input.focus())
+  expect(root.querySelectorAll('.chat-messages p')).toHaveLength(3)
+  expect(root.querySelector('[type=submit]')?.textContent).toBe('Send')
+  act(() => {
+    input.value = 'hi'
+    input.dispatchEvent(new Event('input'))
+  })
+  act(() => input.blur())
+  expect(input.placeholder).toBe('Draft')
+  act(() => input.focus())
+  expect(input.value).toBe('hi')
+})
+
+test('a quick wave ends by itself without interrupting a new dance', () => {
+  let changed: () => void
+  const persona = {
+    emote: null as Animations | null,
+    onAnimationChanged: { add: (fn: () => void) => (changed = fn), remove: () => {} },
+    playEmote(move: Animations | null) {
+      this.emote = move
+      changed()
+    },
+  }
+  vi.stubGlobal('connector', { persona })
+  act(() => render(h(ChatPanel, { cap: 10, variant: 'overlay', floor: true }), root))
+  const wave = root.querySelector<HTMLButtonElement>('.wave')!
+  act(() => wave.click())
+  expect(wave.textContent).toBe('Waving')
+  act(() => {
+    vi.advanceTimersByTime(2000)
+  })
+  expect(persona.emote).toBeNull()
+  act(() => wave.click())
+  act(() => persona.playEmote(Animations.Dance))
+  act(() => {
+    vi.advanceTimersByTime(2000)
+  })
+  expect(persona.emote).toBe(Animations.Dance)
 })
 
 test('chat starts enabled but preserves an explicit opt out', () => {

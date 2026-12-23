@@ -19,6 +19,8 @@ const boot = worldBoot
 
 type FrameProps = {
   path?: string
+  floor?: boolean
+  onBootError?: () => void
 }
 
 type FrameState = { ui?: BootResult | null; ready?: boolean; error?: boolean }
@@ -41,10 +43,12 @@ export class Client extends Component<FrameProps, FrameState> {
       .catch((e) => {
         console.error('[boot]', e)
         this.setState({ error: true })
+        this.props.onBootError?.()
       })
   }
 
   componentDidUpdate(prev: Readonly<FrameProps>) {
+    if (this.state?.error) return
     if (getSpaceIdFromPath(prev.path) !== getSpaceIdFromPath(this.props.path)) void this.syncRealm(this.props.path)
     const id = getParcelIdFromPath(this.props.path)
     const prevId = getParcelIdFromPath(prev.path)
@@ -135,7 +139,7 @@ export class Client extends Component<FrameProps, FrameState> {
             </div>
           )}
         </div>
-        {this.state.ready && ui && !wantsNoUI() && <ui.UI {...ui.props} />}
+        {this.state.ready && ui && !wantsNoUI() && <ui.UI {...ui.props} floor={this.props.floor} />}
       </>
     )
   }
