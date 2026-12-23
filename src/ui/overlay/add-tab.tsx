@@ -70,8 +70,8 @@ export default class AddTab extends Component<Props, any> {
 
   metaText(type: PlaceableFeatureTypes) {
     const used = this.props.parcel?.budget.count(type)
-
-    const copy = this.isNotAvailable(type) ? 'Not available on this parcel' : `${used}/${ParcelBudget.budget(type, this.props.parcel)} used, ${this.props.parcel?.budget.remaining(type)} remaining`
+    const limit = ParcelBudget.budget(type, this.props.parcel)
+    const copy = this.isNotAvailable(type) ? 'Not available on this parcel' : limit === Infinity ? `${used} used` : `${used}/${limit} used, ${this.props.parcel?.budget.remaining(type)} remaining`
     return <span class="meta">{copy}</span>
   }
 

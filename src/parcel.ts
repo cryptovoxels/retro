@@ -888,6 +888,8 @@ export default class Parcel extends TypedEventTarget<ParcelEventMap> {
             source || parent ? Promise.all([source?.catch(() => undefined), parent?.catch(() => undefined)]).then(([root]) => (window.main?.stream && !this.preview ? window.main.stream.commit(() => create(root)) : create(root))) : create()
           if (key && !source) sources.set(key, creation)
           if (description.type === 'group') groups.set(description.uuid!, creation)
+          // Previews run steps serially without the world stream's per-feature recovery.
+          if (this.preview) return creation.catch((error) => console.warn(`Parcel ${this.id} preview feature ${description.type} failed`, error))
           return creation
         },
       }
