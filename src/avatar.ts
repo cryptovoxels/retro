@@ -1,3 +1,4 @@
+import { applySkin } from '../common/helpers/utils'
 import type { ApiAvatarMessage } from '../common/messages/api-avatars'
 import { app } from '../web/src/state'
 import { stringEllipsisInCanvas } from '../web/src/utils'
@@ -18,8 +19,6 @@ import { chatStyle } from './utils'
 import { humanoidBones } from './vrm-bones'
 
 const ANONYMOUS_NAME = 'anon'
-const DEFAULT_SKIN_SVG =
-  '<?xml version="1.0" encoding="UTF-8"?><svg width="644px" style="background-color:white" height="641px" viewBox="0 0 644 641" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"></svg>'
 
 enum LoadState {
   None,
@@ -430,30 +429,8 @@ export default class Avatar extends Entity {
     }
   }
 
-  /**
-   * Set the skin of the avatar using the given skin.
-   * @param {string} svg the svg string representing the skin
-   * @returns {void} void
-   */
   setSkin(svg: string) {
-    if (!this._material) {
-      console.warn('cant set skin on without a material')
-      return
-    }
-    // Annoyingly, if nulling out the skin texture, babylon bug makes it show some random texture for
-    // short while, so this code will set to empty default texture if existing texture needs to be removed
-    if (svg || this._material?.diffuseTexture) {
-      if (this._material?.diffuseTexture) {
-        this._material.diffuseTexture.dispose()
-      }
-
-      const encodedData = 'data:image/svg+xml;base64,' + window.btoa(svg || DEFAULT_SKIN_SVG)
-
-      // SVGs need unique names otherwise texture could refer to the wrong SVG
-      const texture = BABYLON.Texture.LoadFromDataString('svg' + this._uuid, encodedData, this.scene, false, false, false)
-      this._material.diffuseTexture = texture
-      texture.hasAlpha = true
-    }
+    if (this._material) applySkin(this._material, svg)
   }
 
   /**
@@ -956,8 +933,6 @@ export default class Avatar extends Entity {
     if (this.isAnon) {
       this._material.diffuseColor.set(1, 1, 1)
     }
-
-    this._material.blockDirtyMechanism = true
 
     this.finishAvatarMesh(entries.skeletons[0], false)
   }

@@ -1,4 +1,4 @@
-import { createEngine } from '../../../common/helpers/utils'
+import { applySkin, createEngine } from '../../../common/helpers/utils'
 import { Component, Fragment, createRef } from 'preact'
 import TextInput from '../../src/components/inplace/text'
 import Skin from './skin'
@@ -19,7 +19,6 @@ import { Wearable } from './wearable'
 import Redirect from '../../src/components/redirect'
 import WearableSelector from './wearable-selector'
 import WearableIcon from '../components/wearable-icon'
-import { md5 } from '../../../common/helpers/utils'
 
 if (process.env.NODE_ENV === 'development') {
   // Must use require here as import statements are only allowed to exist at top-level.
@@ -150,16 +149,7 @@ export default class Costumer extends Component<Props, State> {
       return
     }
 
-    const encodedData = 'data:image/svg+xml;base64,' + window.btoa(skin)
-    const hash = md5(skin)
-    const texture = BABYLON.Texture.LoadFromDataString(`texture/costume/${this.props.costumeId}/${hash}`, encodedData, this.scene, false, false, false)
-    texture.hasAlpha = true
-
-    if (material.diffuseTexture) {
-      material.diffuseTexture.dispose()
-    }
-
-    material.diffuseTexture = texture
+    applySkin(material, skin)
 
     // Update state / save skin
     const costume = { ...this.costume }
