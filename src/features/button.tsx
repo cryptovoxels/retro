@@ -11,7 +11,8 @@ import { ColorInput } from '../../web/src/components/ColorInput'
 const theme = typeof document !== 'undefined' && document.body ? getComputedStyle(document.body) : undefined
 const face = theme?.getPropertyValue('--bg').trim() || defaultColors[2]
 const ink = theme?.getPropertyValue('--fg').trim() || defaultColors[0]
-const font = (size: number) => `bold ${size}px "Source Code Pro", monospace`
+const maxSize = 60
+const font = (size = maxSize) => `bold ${size}px "Source Code Pro", monospace`
 
 export default class Button extends Feature3D<ButtonRecord> {
   static metadata: FeatureMetadata = {
@@ -52,7 +53,7 @@ export default class Button extends Feature3D<ButtonRecord> {
     const { label, color } = this.description
     const { signal } = this.abortController
     if (label != null) {
-      await document.fonts?.load(font(78)).catch(() => {})
+      await document.fonts?.load(font()).catch(() => {})
       if (signal.aborted) return
       this.mesh = this.labelMesh(label.trim() || 'Press')
     } else {
@@ -88,8 +89,9 @@ export default class Button extends Feature3D<ButtonRecord> {
     const link = this.website
     ctx.fillStyle = this.description.textColor || ink
     const width = link ? 332 : 424
-    ctx.font = font(78)
-    ctx.font = font(Math.min(78, Math.floor((78 * width) / ctx.measureText(text).width)))
+    ctx.font = font()
+    const length = ctx.measureText(text).width
+    if (length > width) ctx.font = font(Math.floor((maxSize * width) / length))
     ctx.textAlign = 'center'
     const { actualBoundingBoxAscent, actualBoundingBoxDescent } = ctx.measureText(text)
     ctx.fillText(text, link ? 212 : 256, 96 + (actualBoundingBoxAscent - actualBoundingBoxDescent) / 2, width)
