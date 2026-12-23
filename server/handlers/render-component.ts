@@ -11,7 +11,7 @@ const log = named('RenderComponent')
 const { BABYLON_BUNDLE_URL } = require('../../vendor/library/urls.js')
 
 // THE GREAT MERGE: one bundle for web pages and the in-world engine.
-const assets = config.isDevelopment ? { client: '/proxy/web/client.js', css: '/app.css', babylon: BABYLON_BUNDLE_URL } : JSON.parse(readFileSync(path.join(process.cwd(), 'dist/client-manifest.json'), 'utf8'))
+const assets = config.isDevelopment ? { client: '/proxy/web/client.js', css: '/app.css', showbox: '/showbox.css', babylon: BABYLON_BUNDLE_URL } : JSON.parse(readFileSync(path.join(process.cwd(), 'dist/client-manifest.json'), 'utf8'))
 
 /*
  Render a component to static html, moving the <head /> element into
@@ -48,7 +48,7 @@ export default function renderComponent(res: Response, component: VNode) {
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content">
   <link rel="shortcut icon" href="/favicon.png" />
-  ${`<link href="${assets.css}" rel="stylesheet" />`}
+  <link rel="stylesheet" href="${res.req?.path.startsWith('/golive/broadcast') ? assets.showbox : assets.css}" data-app="${assets.css}" data-showbox="${assets.showbox}" />
   ${head}
 </head>
 <body>

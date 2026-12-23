@@ -249,15 +249,20 @@ async function buildClient(dev) {
   }
   fs.rmSync(clientDir, { recursive: true, force: true })
   fs.mkdirSync(clientDir, { recursive: true })
-  const filename = path.join(repo, 'web/src/style/app.less')
-  const css = await less.render(fs.readFileSync(filename, 'utf8'), { filename })
-  const style = writeAsset('app.css', css.css)
+  const style = await stylesheet('app')
+  const showbox = await stylesheet('showbox')
   babylonFile = '/assets/' + writeAsset('babylon.js', fs.readFileSync(path.join(repo, 'dist/vendor/library-9.37.2.min.js')))
   monoFile = './' + (await bundleAsset('src/monoworker.ts', 'monoworker.js'))
   thumbFile = './' + (await bundleAsset('web/src/workers/voxel-thumb.ts', 'voxel-thumb.js', 'iife'))
   const client = await bundleAsset('web/src/main.tsx', 'client.js')
-  fs.writeFileSync(path.join(repo, 'dist/client-manifest.json'), JSON.stringify({ client: '/assets/' + client, css: '/assets/' + style, babylon: babylonFile, mono: '/assets/' + monoFile.slice(2), thumb: '/assets/' + thumbFile.slice(2) }))
+  fs.writeFileSync(path.join(repo, 'dist/client-manifest.json'), JSON.stringify({ client: '/assets/' + client, css: style, showbox, babylon: babylonFile, mono: '/assets/' + monoFile.slice(2), thumb: '/assets/' + thumbFile.slice(2) }))
   console.log('built client assets and manifest')
+}
+
+async function stylesheet(name) {
+  const filename = path.join(repo, 'web/src/style', name + '.less')
+  const { css } = await less.render(fs.readFileSync(filename, 'utf8'), { filename })
+  return '/assets/' + writeAsset(name + '.css', css)
 }
 
 function writeAsset(name, contents) {

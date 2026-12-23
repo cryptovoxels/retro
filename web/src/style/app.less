@@ -4802,6 +4802,31 @@ div.css-icon {
   }
 }
 
+@keyframes showbox-live-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.showbox-editor dl.props .f {
+  > button {
+    margin: 0;
+  }
+
+  > div:has(> label > input[type='radio']) {
+    grid-column: 2;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+
+    label {
+      display: flex;
+      align-items: center;
+      padding: 0;
+    }
+  }
+}
+
 // ============================================================
 // showbox skin: red splash + flat + dark, applied site-wide.
 // ============================================================

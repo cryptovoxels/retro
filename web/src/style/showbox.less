@@ -1,0 +1,325 @@
+// /golive/broadcast runs without app.css.
+:root {
+  color-scheme: dark;
+  --bg: #2e2c2f;
+  --fg: #d6d4d7;
+  --muted: #aaa7ad;
+  --accent: #6aafff;
+  --line: #48464a;
+  --hover: #454247;
+  --scroll-track: #242326;
+  --glass: rgba(46, 44, 47, 0.8);
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font:
+    0.8125rem/1.4 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+}
+
+.showbox-light-shell {
+  > .client,
+  > .canvasdom,
+  .page-mini,
+  .page-tool {
+    display: none;
+  }
+}
+
+.page-route {
+  max-width: 23rem;
+  margin: auto;
+
+  @media (min-width: 50em) and (pointer: fine) {
+    min-height: 100dvh;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+  }
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: var(--fg);
+  background: var(--hover);
+  border: 1px solid var(--line);
+  padding: 0.15rem 0.5rem;
+  touch-action: manipulation;
+}
+
+button {
+  cursor: pointer;
+
+  &:hover {
+    background: color-mix(in srgb, var(--hover) 80%, var(--fg));
+  }
+
+  &:disabled {
+    opacity: 0.6;
+  }
+}
+
+small {
+  color: var(--muted);
+  font-size: small;
+}
+
+.f {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.login {
+  padding: 1rem;
+  overflow-wrap: anywhere;
+
+  h1,
+  h3 {
+    font-size: 0.875rem;
+    margin: 0 0 0.5rem;
+  }
+
+  input {
+    padding: 0.5rem;
+    font-size: 1rem;
+  }
+
+  a {
+    margin-left: 0.5rem;
+    color: var(--fg);
+  }
+}
+
+.cube-page {
+  display: grid;
+  place-items: center;
+  min-height: 40dvh;
+}
+
+.cube-spin {
+  --half: calc(var(--size) / 2);
+  display: block;
+  width: var(--size);
+  height: var(--size);
+
+  .box {
+    height: 100%;
+    transform-style: preserve-3d;
+    animation: spin 1s linear infinite;
+  }
+
+  .box > :where(div) {
+    position: absolute;
+    inset: 0;
+    background: var(--fg);
+    transform: translateZ(var(--half));
+  }
+
+  .face-S {
+    transform: rotateX(-90deg) translateZ(var(--half));
+  }
+
+  .face-B {
+    transform: translateZ(calc(-1 * var(--half)));
+  }
+
+  .face-N {
+    transform: rotateX(90deg) translateZ(var(--half));
+  }
+
+  .face-E {
+    background: var(--muted);
+    transform: rotateY(90deg) translateZ(var(--half));
+  }
+
+  .face-W {
+    background: var(--muted);
+    transform: rotateY(-90deg) translateZ(var(--half));
+  }
+}
+
+@keyframes spin {
+  from {
+    transform: rotateX(-15deg) rotateY(-35deg);
+  }
+  to {
+    transform: rotateX(-15deg) rotateY(325deg);
+  }
+}
+
+.showbox-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1rem;
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  box-sizing: border-box;
+
+  &-live {
+    height: 100dvh;
+    overflow-y: auto;
+  }
+
+  &-device-row,
+  &-chat-block,
+  &-footer,
+  &-share-block,
+  &-share-menu {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  &-live-head,
+  &-live-tools,
+  &-chat-reply,
+  &-share-row,
+  &-share-split,
+  &-footer-row {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  input,
+  select {
+    box-sizing: border-box;
+    min-width: 0;
+    width: 100%;
+    padding: 0.5rem;
+  }
+
+  &-mobile :is(input, select, button) {
+    min-height: 44px;
+  }
+
+  &-mobile :is(input, select) {
+    font-size: 1rem;
+  }
+
+  &-share-pick {
+    min-width: 44px;
+  }
+
+  &-title,
+  &-live-head,
+  &-chat-who {
+    font-weight: bold;
+  }
+
+  &-live-head {
+    align-items: center;
+    color: var(--accent);
+  }
+
+  &-live-dot {
+    animation: showbox-live-pulse 1.2s ease-in-out infinite;
+  }
+
+  &-timer {
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+    color: var(--fg);
+  }
+
+  &-preview {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    max-height: 30dvh;
+    min-height: 4rem;
+    background: var(--scroll-track);
+
+    canvas {
+      object-fit: contain;
+    }
+  }
+
+  &-preview-label {
+    position: absolute;
+    padding: 0.25rem 0.5rem;
+    background: var(--glass);
+  }
+
+  &-chat-block {
+    flex: 1 0 5.5rem;
+    min-height: 0;
+  }
+
+  &-chat-box,
+  &-viewer-list {
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+  }
+
+  &-chat-box {
+    flex: 1;
+  }
+
+  &-share-split {
+    position: relative;
+  }
+
+  &-share-menu {
+    position: absolute;
+    inset: auto 0 100%;
+    background: var(--bg);
+  }
+
+  &-go,
+  &-share-main {
+    flex: 1;
+    font-weight: bold;
+    padding: 0.5rem;
+  }
+
+  &-share-main,
+  &-share-pick,
+  &-go:not(.stop) {
+    background: var(--accent);
+    color: var(--bg);
+  }
+
+  &-link-btn,
+  &-viewer-count,
+  &-cancel {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-decoration: underline;
+  }
+
+  &-mobile.showbox-dock-live .showbox-dock-title,
+  &-mobile.showbox-dock-chat-focus :is(.showbox-dock-live-tools, .showbox-dock-footer) {
+    display: none;
+  }
+
+  @media (max-height: 28rem) {
+    &-mobile.showbox-dock-live {
+      gap: 0.25rem;
+      padding: 0.5rem;
+
+      .showbox-dock-footer {
+        flex-direction: row;
+      }
+
+      .showbox-dock-footer-row {
+        flex: 1;
+      }
+    }
+  }
+}
+
+@keyframes showbox-live-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}

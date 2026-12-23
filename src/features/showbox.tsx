@@ -3631,7 +3631,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
 
     // "open with a 'starting soon' screen": go live straight into the standby card so the audience
     // gathers behind it before the show starts. Checking it reveals the message + countdown fields.
-    const standbyFieldStyle: Record<string, string> = { width: '100%', background: '#1a1a1a', color: '#f5f5f0', border: '1px solid #333', padding: mobile ? '10px' : '6px' }
+    const standbyFieldStyle: Record<string, string> = { width: '100%', boxSizing: 'border-box', background: '#1a1a1a', color: '#f5f5f0', border: '1px solid #333', padding: mobile ? '10px' : '6px' }
     if (mobile) Object.assign(standbyFieldStyle, { fontSize: '16px', minHeight: '44px' })
     const standbyOpt = document.createElement('label')
     Object.assign(standbyOpt.style, { display: 'flex', alignItems: 'center', gap: '6px' })
@@ -4346,7 +4346,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     const goBtn = document.createElement('button')
     goBtn.type = 'button'
     goBtn.textContent = 'go live'
-    Object.assign(goBtn.style, { background: 'var(--red)', color: '#f5f5f0', border: '0', padding: '12px 16px', cursor: 'pointer', fontFamily: 'inherit', flex: '2', minHeight: '44px', fontWeight: 'bold' })
+    Object.assign(goBtn.style, { background: 'var(--red)', color: 'var(--bg)', border: '0', padding: '12px 16px', cursor: 'pointer', fontFamily: 'inherit', flex: '2', minHeight: '44px', fontWeight: 'bold' })
 
     // Intermission control. A small secondary button left of "stop streaming" (in both the desktop and
     // mobile docks, since both append `row`), hidden until live. Raise opens the setup dialog; return is
@@ -4969,7 +4969,8 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         duckRadio(this)
 
         goBtn.textContent = 'stop streaming'
-        goBtn.style.background = '#444'
+        goBtn.style.background = 'var(--hover)'
+        goBtn.style.color = 'var(--fg)'
         goBtn.disabled = false
         status.textContent = ''
         ;[title, screenOpt, standbyOpt, standbyConfig, status, cancelBtn].forEach((el) => ((el as HTMLElement).style.display = 'none'))
@@ -5266,7 +5267,7 @@ class Editor extends FeatureEditor<Showbox> {
   render() {
     const isMirror = this.props.feature.isMirror()
     return (
-      <section>
+      <section className="showbox-editor">
         <Toolbar feature={this.props.feature} scene={this.props.scene} />
         <EditorProps>
           <Position feature={this.props.feature} key={this.props.feature.position.toString()} />
@@ -5561,14 +5562,12 @@ class GuestPasses extends Component<{ feature: Showbox; guestMode: GuestMode; on
                 <div className="f">
                   {!!p.name?.trim() && <label>{p.name.trim()}</label>}
                   <input type="text" readOnly value={this.liveUrl(p.token)} onClick={(e) => (e.currentTarget as HTMLInputElement).select()} style={mobile ? { fontSize: '16px', minHeight: '44px' } : undefined} />
-                </div>
-                {canManage && (
-                  <div style={{ marginBottom: '0.5rem' }}>
+                  {canManage && (
                     <button type="button" style={mobile ? { minHeight: '44px' } : undefined} onClick={() => this.revoke(p.token)}>
                       revoke
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
                 <div className="f">
                   <label>Guest mode</label>
                   <div>

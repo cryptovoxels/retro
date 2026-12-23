@@ -22,7 +22,7 @@ import { track, trackPage } from './helpers/umami'
 import WebHeader from './web-header'
 import { isOculusQuest, wantsNoUI } from '../../common/helpers/detector'
 
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useState } from 'preact/hooks'
 import { JSXInternal } from 'preact/src/jsx'
 import { ensureRadio } from './radio/global'
 import { app, AppEvent } from './state'
@@ -98,6 +98,13 @@ const Main = () => {
   const noUI = isPlayPath(currentPath) && wantsNoUI()
   const lightBroadcast = currentPath.startsWith('/golive/broadcast')
   const play = isPlayPath(currentPath) && !isPageTool(uiPane.value)
+
+  useLayoutEffect(() => {
+    const sheet = document.querySelector<HTMLLinkElement>('link[data-showbox]')
+    if (!sheet) return
+    const href = lightBroadcast ? sheet.dataset.showbox : sheet.dataset.app
+    if (href && sheet.getAttribute('href') !== href) sheet.href = href
+  }, [lightBroadcast])
 
   useEffect(() => {
     ensureRadio()
