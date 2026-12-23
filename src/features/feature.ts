@@ -402,7 +402,7 @@ export default abstract class Feature<Description extends FeatureRecord = Featur
   }
 
   protected get avatar(): Avatar | undefined {
-    return window.persona.avatar
+    return window.persona?.avatar
   }
 
   abstract scaleAxes(): XYZ[]

@@ -14,7 +14,6 @@ const types: Readonly<FeatureType[]> = [
   'guest-book',
   'image',
   'lantern',
-  'megavox',
   'ride',
   'nft-image',
   'particles',
