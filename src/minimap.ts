@@ -41,6 +41,7 @@ export class Minimap {
 
     this.camera = new BABYLON.FreeCamera('map_camera', new BABYLON.Vector3(0, 100, 0), this.scene)
     this.camera.setTarget(new BABYLON.Vector3(0.0, 0.0, 0.0))
+    this.camera.updateUpVectorFromRotation = true // World up is parallel to the view when looking straight down.
     this.camera.mode = BABYLON.Camera.ORTHOGRAPHIC_CAMERA
 
     this.camera.viewport = new BABYLON.Viewport(0.9, 0.9, 0.1, 0.1)
