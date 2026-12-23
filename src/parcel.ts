@@ -92,7 +92,7 @@ export default class Parcel extends TypedEventTarget<ParcelEventMap> {
   readonly exteriorBounds: BABYLON.BoundingBox
   public readonly grid: Grid
   private colliderVoxels: Int32Array | null = null
-  physicsRegistered = false
+  floorReady = false
   private featureEpoch = 0
   private fieldUpdateTimeout: NodeJS.Timeout | null = null
   private voxelFieldGen = 0
@@ -847,6 +847,7 @@ export default class Parcel extends TypedEventTarget<ParcelEventMap> {
 
   stop() {
     this.featureEpoch++
+    this.floorReady = false
     for (const feature of this.featuresList) feature.cancel()
     this.voxelFieldGen++
     this.featuresActive = false
@@ -864,7 +865,10 @@ export default class Parcel extends TypedEventTarget<ParcelEventMap> {
   *build(): Generator<StreamStep> {
     yield* this.release()
     if (!this.loaded) yield { run: () => this.generate(), wait: true }
-    if (!this.loaded) return
+    if (!this.loaded) {
+      this.floorReady = true
+      return
+    }
     this.registerPhysics()
     this.featuresActive = true
     this.budget.reset()
@@ -1174,6 +1178,7 @@ export default class Parcel extends TypedEventTarget<ParcelEventMap> {
   private finishFeatures = () => {
     // bail if the parcel gets deactivated before we finish the load
     if (!this.featuresActive) return
+    this.floorReady = true
 
     if (isMobile()) {
       this.scene.clearCachedVertexData()
@@ -1320,16 +1325,13 @@ export default class Parcel extends TypedEventTarget<ParcelEventMap> {
   private registerPhysics() {
     if (!this.colliderVoxels || this.colliderVoxels.length < 3) {
       removeCollider(this.physicsKey())
-      this.physicsRegistered = false
       return
     }
     addVoxels(this.physicsKey(), this.colliderVoxels, this.colliderOrigin())
-    this.physicsRegistered = true
   }
 
   private unregisterPhysics() {
     removeCollider(this.physicsKey())
-    this.physicsRegistered = false
   }
 
   private setCommonMeshProperties(mesh: BABYLON.Mesh, cfg?: { pickable: boolean }) {

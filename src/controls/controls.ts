@@ -150,11 +150,10 @@ export default abstract class Controls implements IControls {
   private xrPicks = new Map<number, BABYLON.AbstractMesh>()
   audioContext: AudioContext = undefined!
   private cameraZoomed = false
-  // parcels under our feet still waiting on colliders. [] = waiting on the worker, null = floor is solid
+  // [] holds gravity until spawn and the worker lookup finish. null releases it.
   private floorWait: number[] | null = []
   /** seconds left on the F lift */
   private lift = 0
-  private floorRetry = 0
 
   constructor(
     protected scene: BABYLON.Scene,
@@ -211,21 +210,7 @@ export default abstract class Controls implements IControls {
         this.body.position.y += FALL_RESCUE_LIFT
         this.resetFloor()
       }
-      if (this.floorWait?.length === 0) {
-        this.floorRetry += dt
-        if (this.floorRetry >= 0.25) {
-          this.floorRetry = 0
-          this.resetFloor()
-        }
-      }
-      if (
-        this.floorWait?.length &&
-        this.floorWait.every((id) => {
-          const parcel = this.grid?.getByID(id)
-          return parcel?.physicsRegistered || parcel?.featuresActive
-        })
-      )
-        this.floorWait = null
+      if (this.floorWait?.length && (this.body.hasFloor() || this.floorWait.every((id) => this.grid?.getByID(id)?.floorReady))) this.floorWait = null
       this.body.flying = this.flying
       this.body.gravity = !this.flying && !this.floorWait
       // F lift: 1m over 0.5s, ease-out, straight through blocks so it unsticks you
@@ -477,7 +462,8 @@ export default abstract class Controls implements IControls {
   }
 
   // called on spawn and teleport: hold gravity until the parcels here have colliders
-  resetFloor() {
+  async resetFloor() {
+    this.body.resetMotion()
     if (!this.grid) return
     if (this.grid.currentW > 0) {
       this.floorWait = null
@@ -485,11 +471,11 @@ export default abstract class Controls implements IControls {
     }
     const wait: number[] = []
     this.floorWait = wait
+    if (!this.grid.isWorkerRunning) return
     const p = this.body.position
-    this.grid.queryParcelsAtPosition(new BABYLON.Vector3(p.x, p.y, p.z)).then((ids) => {
-      // F may have dropped the hold while we waited
-      if (this.floorWait === wait) this.floorWait = ids.length ? ids : null
-    })
+    const ids = await this.grid.queryParcelsAtPosition(new BABYLON.Vector3(p.x, p.y, p.z)).catch(() => [])
+    // F or another teleport may have dropped this hold.
+    if (this.floorWait === wait) this.floorWait = ids.length ? ids : null
   }
 
   setNoclip(on: boolean) {

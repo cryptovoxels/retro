@@ -37,6 +37,16 @@ export default class PlayerBody {
   private vel = new RAPIER.Vector3(0, 0, 0)
   private doubled = true
   private scratch: Vec3 = { x: 0, y: 0, z: 0 }
+  private floorRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
+
+  hasFloor() {
+    // Saved heights round to whole metres. Only count ground within half a metre of the feet.
+    const origin = this.floorRay.origin
+    origin.x = this.position.x
+    origin.y = this.position.y - EYE + 0.5
+    origin.z = this.position.z
+    return !!physics()?.castRay(this.floorRay, 1, true, RAPIER.QueryFilterFlags.ONLY_FIXED, PLAYER_QUERY)
+  }
 
   get blocker(): RAPIER.RigidBody | undefined {
     return this.ready ? this.body : undefined
