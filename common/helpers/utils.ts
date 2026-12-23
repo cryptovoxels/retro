@@ -434,6 +434,31 @@ export function orderLiveStrip<T extends LiveStripEntry>(entries: T[]): T[] {
   return out
 }
 
+export function applySkin(material: BABYLON.StandardMaterial, svg?: string) {
+  material.diffuseTexture?.dispose()
+  material.diffuseTexture = null
+  if (!svg) return
+
+  // WebGPU's createImageBitmap can't decode SVG blobs. Draw the skin at its UV map size first.
+  const size = { width: 644, height: 641 }
+  const texture = new BABYLON.DynamicTexture('skin', size, material.getScene(), true)
+  texture.hasAlpha = true
+  material.diffuseTexture = texture
+
+  const image = new Image()
+  image.onload = () => {
+    if (!texture.getScene()) return
+    texture.getContext().drawImage(image, 0, 0, size.width, size.height)
+    texture.update(false)
+  }
+  image.onerror = () => {
+    if (material.diffuseTexture !== texture) return
+    material.diffuseTexture = null
+    texture.dispose()
+  }
+  image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+}
+
 export async function createEngine(canvas: any, options: BABYLON.WebGPUEngineOptions = {}): Promise<BABYLON.Engine> {
   const engine = new BABYLON.WebGPUEngine(canvas, { stencil: true, antialias: false, enableAllFeatures: true, ...options })
   await engine.initAsync()

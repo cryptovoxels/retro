@@ -1,4 +1,5 @@
 import { Component, h } from 'preact'
+import { applySkin } from '../../../common/helpers/utils'
 import { Costume } from '../../../common/messages/costumes'
 
 interface Props {
@@ -62,7 +63,6 @@ export default class Avatar extends Component<Props, State> {
           material.diffuseColor.set(0.82, 0.81, 0.8)
           material.emissiveColor.set(0.1, 0.1, 0.1)
           material.specularPower = 1000
-          material.blockDirtyMechanism = true
           this.material = material
 
           this.meshes = meshes
@@ -75,7 +75,7 @@ export default class Avatar extends Component<Props, State> {
           armature.material = material
           armature.isPickable = false
 
-          this.applySkin()
+          applySkin(material, this.props.costume?.skin)
 
           const skeleton = skeletons[0]
 
@@ -186,21 +186,6 @@ export default class Avatar extends Component<Props, State> {
     })
 
     return groups
-  }
-
-  applySkin() {
-    if (!this.material) {
-      return
-    }
-    const scene = this.props.scene
-    if (this.props.costume?.skin) {
-      const encodedData = 'data:image/svg+xml;base64,' + window.btoa(this.props.costume.skin)
-      const texture = BABYLON.Texture.LoadFromDataString(`texture/costume/${this.props.costume.id}`, encodedData, scene, false, false, false)
-      this.material.diffuseTexture = texture
-      texture.hasAlpha = true
-    } else {
-      this.material.diffuseTexture = null
-    }
   }
 
   render() {
