@@ -59,6 +59,11 @@ async function encodeClip(file: File, video: boolean) {
   try {
     const track = await input.getPrimaryVideoTrack()
     if (video ? !track : !(await input.getPrimaryAudioTrack())) throw new Error('missing track')
+    // A playable MP4 already within the upload limit needs no browser transcode.
+    if (video && /\.mp4$/i.test(file.name) && file.size <= MAX_UPLOAD && track?.codec === 'avc') {
+      const audio = await input.getPrimaryAudioTrack()
+      if (!audio || audio.codec === 'aac') return file
+    }
     const duration = await input.computeDuration()
     const budget = Math.floor((Math.min(file.size, MAX_UPLOAD) * 7) / duration)
     const bitrate = Math.max(100_000, Math.min(2_000_000, budget - 128_000))

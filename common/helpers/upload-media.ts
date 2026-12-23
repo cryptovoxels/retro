@@ -31,6 +31,7 @@ async function prepare(file: File, mediaType: UploadMediaType) {
 
 async function requestPresign(name: string, file: File, mediaType: UploadMediaType, parcelId?: number) {
   const res = await fetch('/api/ugc/presign', {
+    signal: AbortSignal.timeout(30000),
     method: 'POST',
     credentials: 'include',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
@@ -42,9 +43,10 @@ async function requestPresign(name: string, file: File, mediaType: UploadMediaTy
       parcelId,
     }),
   })
-  const data = await res.json()
-  if (!data.success) {
-    return { success: false as const, error: data.error || 'presign failed' }
+  const data = await res.json().catch(() => null)
+  if (!res.ok || !data?.success || (!data.exists && !data.uploadUrl)) {
+    const reason = res.status === 401 ? 'Sign in again to upload.' : `Could not start upload (HTTP ${res.status}). Try again.`
+    return { success: false as const, error: data?.error || reason }
   }
   return {
     success: true as const,
@@ -153,8 +155,19 @@ export async function uploadParcelBytes(parcelId: number, name: string, bytes: A
 export async function uploadWithProgress(file: File, onProgress: (pct: number) => void, mediaType: UploadMediaType = 'parcel-content'): Promise<UploadMediaResult> {
   onBeginUpload.notifyObservers(file)
 
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const { name, key, file: body } = await prepare(file, mediaType)
+    const {
+      name,
+      key,
+      file: body,
+    } = await Promise.race([
+      prepare(file, mediaType),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('File preparation timed out. Try a smaller file.')), 120000)
+      }),
+    ])
+    clearTimeout(timer)
     const location = `ugc://${key}`
 
     if (uploaded.has(key)) {
@@ -176,13 +189,22 @@ export async function uploadWithProgress(file: File, onProgress: (pct: number) =
       return { success: true, location }
     }
 
-    return new Promise((resolve) => {
+    return await new Promise<UploadMediaResult>((resolve) => {
       const xhr = new XMLHttpRequest()
+      const fail = (error: string) => {
+        onFailUpload.notifyObservers(file)
+        resolve({ success: false, error })
+      }
+      const resetTimeout = () => {
+        clearTimeout(timer)
+        timer = setTimeout(() => xhr.abort(), 60000)
+      }
       xhr.open('PUT', presigned.uploadUrl!)
       xhr.setRequestHeader('Content-Type', body.type || 'application/octet-stream')
       xhr.setRequestHeader('Cache-Control', UGC_CACHE)
       xhr.setRequestHeader('x-amz-acl', 'public-read')
       xhr.upload.onprogress = (e) => {
+        resetTimeout()
         if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100))
       }
       xhr.onload = () => {
@@ -191,18 +213,20 @@ export async function uploadWithProgress(file: File, onProgress: (pct: number) =
           onCompleteUpload.notifyObservers(file)
           resolve({ success: true, location })
         } else {
-          onFailUpload.notifyObservers(file)
-          resolve({ success: false, error: 'upload failed' })
+          fail(`Upload rejected (HTTP ${xhr.status}). Try again.`)
         }
       }
-      xhr.onerror = () => {
-        onFailUpload.notifyObservers(file)
-        resolve({ success: false, error: 'upload failed' })
-      }
+      xhr.onerror = () => fail('Upload failed. Check your connection and try again.')
+      xhr.onabort = () => fail('Upload stopped responding. Try again.')
+      xhr.onloadend = () => clearTimeout(timer)
       xhr.send(body)
+      resetTimeout()
     })
   } catch (ex) {
+    clearTimeout(timer)
     onFailUpload.notifyObservers(file)
-    throw ex
+    if (ex instanceof Error && ex.name === 'TimeoutError') return { success: false, error: 'Upload request timed out. Try again.' }
+    if (ex instanceof TypeError) return { success: false, error: 'Could not start upload. Check your connection and try again.' }
+    return { success: false, error: ex instanceof Error ? ex.message : 'Upload failed. Try again.' }
   }
 }

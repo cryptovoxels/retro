@@ -71,7 +71,7 @@ export class SourceInput extends Component<SourceInputProps, SourceInputState> {
 
   componentDidUpdate(_p: SourceInputProps, prev: SourceInputState) {
     if (this.state.url === prev.url) return
-    this.props.feature.set({ url: this.state.url })
+    if (this.props.feature.description.url !== this.state.url) this.props.feature.set({ url: this.state.url })
     updateHighlight()
     this.props.handleStateChange?.(this.state.url)
     this.fetchSize()
@@ -96,7 +96,7 @@ export class SourceInput extends Component<SourceInputProps, SourceInputState> {
   }
 
   onChange = () => {
-    if (this.imageAccept) {
+    if (this.imageAccept || this.props.accept === 'mp4') {
       this.setState({ editing: true })
       return
     }
@@ -106,12 +106,23 @@ export class SourceInput extends Component<SourceInputProps, SourceInputState> {
   onFile = async (files: FileList | null) => {
     const file = files?.[0]
     if (!file) return
+    const { feature } = this.props
+    const previous = feature.description.url
     this.setState({ error: undefined, progress: 0, size: undefined })
     const result = await uploadWithProgress(file, (pct) => this.setState({ progress: pct })).catch((ex) => ({
       success: false as const,
       error: ex instanceof Error ? ex.message : 'Upload failed',
     }))
+    if (result.success && !feature.disposed && feature.description.url === previous) {
+      // Save on the original feature even if the builder has closed the picker.
+      feature.set({ url: result.location })
+    }
+    if (this.props.feature !== feature) return
     if (result.success) {
+      if (feature.description.url !== result.location) {
+        this.setState({ progress: null, error: 'Source changed while uploading. Try again.' })
+        return
+      }
       this.setState({ url: result.location, editing: false, progress: null })
     } else {
       this.setState({ error: result.error, progress: null })
@@ -125,16 +136,17 @@ export class SourceInput extends Component<SourceInputProps, SourceInputState> {
     if (progress !== null) {
       return (
         <>
-          <progress max={100} value={progress} />
-          <span>{progress}%</span>
+          <progress max={100} value={progress || undefined} />
+          <span>{progress ? `${progress}%` : 'Preparing upload...'}</span>
         </>
       )
     }
 
-    if (!url) {
+    if (!url || (editing && this.props.accept === 'mp4')) {
       return (
         <>
           <input className="default-focus" type="file" accept={accept} onChange={(e) => this.onFile(e.currentTarget.files)} />
+          {url && <button onClick={() => this.setState({ editing: false, error: undefined })}>cancel</button>}
           {error && <small>{error}</small>}
         </>
       )
