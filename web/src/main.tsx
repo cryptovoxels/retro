@@ -37,8 +37,8 @@ currentParcel.subscribe((p) => p && trackPage(`/parcels/${p.id}`))
 
 class MainApp extends Component {
   componentDidMount() {
-    app.on(AppEvent.Login, () => {
-      track('login')
+    app.on(AppEvent.Login, (_isNewUser, restored) => {
+      if (!restored) track('login')
       this.forceUpdate()
     })
     app.on(AppEvent.Logout, () => {

@@ -94,6 +94,7 @@ export class Appstate extends State {
   // the world the "Play" button enters: set by the parcel/womp page you're viewing
   visitUrl = signal<string | undefined>(undefined)
   private lastOnlineIntervalHandle: NodeJS.Timeout | null = null
+  private session = 0
 
   constructor() {
     super()
@@ -178,35 +179,24 @@ export class Appstate extends State {
   }
 
   async setKey(key: string) {
+    const session = ++this.session
+    this.setState({ loading: true })
     try {
+      const ping = await fetch('/api/ping', { signal: AbortSignal.timeout(15000) })
+      const result = ping.ok ? await ping.json() : null
+      // A different tab may have replaced the cookie while the request was in flight.
+      if (session !== this.session || Cookies.get('jwt') !== key) return
+      if (ping.status === 401 || ping.status === 403 || result?.success === false) return this.signout()
+      if (result?.success !== true) return
+
       const payload = decodeJwt(key) as any
-      const wallet: string | undefined = payload?.wallet?.toLowerCase()
-
-      this.setState({
-        key,
-        wallet,
-        account: payload?.account?.toLowerCase() ?? null,
-      })
-
-      let fetchPing, resultPing
-      try {
-        fetchPing = await fetch('/api/ping')
-        resultPing = await fetchPing.json()
-      } catch {
-        console.debug('Signin fetch failed')
-        this.signout()
-        return
-      }
-
-      if (!resultPing.success) {
-        console.debug('Signin, ', resultPing)
-        return this.signout()
-      }
-
+      this.setState({ key, wallet: payload.wallet.toLowerCase(), account: payload.account?.toLowerCase() ?? null })
+      this.emit(AppEvent.Login, false, true)
       await this.loadAvatar()
-    } catch (e) {
-      console.debug('Signin error, ', e)
-      this.signout()
+    } catch {
+      console.debug('Could not restore the session. Reload to retry.')
+    } finally {
+      if (session === this.session && this.state.loading) this.setState({ loading: false })
     }
   }
 
@@ -215,14 +205,19 @@ export class Appstate extends State {
   }
 
   signout() {
-    this.localStorage?.removeItem('cv-wearables-owned')
+    this.session++
+    try {
+      this.localStorage?.removeItem('cv-wearables-owned')
+    } catch {}
     try {
       sessionStorage.removeItem('showbox_guest_pass')
     } catch {}
 
     Cookies.remove('jwt')
+    this.avatarRef = 'anon'
 
     this.setState({
+      loading: false,
       wallet: null!,
       account: null,
       key: null!,
@@ -269,15 +264,23 @@ export class Appstate extends State {
       console.error('Can not load avatar if not logged in')
       return
     }
+    const session = this.session
     this.setState({ loading: true })
     let url = `/api/avatars/${this.state.wallet.toLowerCase()}.json`
     if (nonce) {
       url += '?nonce=' + Math.random() * 1000
     }
 
-    const res = await fetch(url)
-    if (!res.ok) throw res
-    const data = (await res.json()) as ApiAvatarMessage
+    let data: ApiAvatarMessage
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(15000) })
+      if (!res.ok) throw res
+      data = (await res.json()) ?? {}
+    } catch {
+      if (session === this.session) this.setState({ loading: false })
+      return
+    }
+    if (session !== this.session) return
 
     const name = data.avatar?.name ?? undefined // || (data.avatar?.owner && data.avatar?.owner?.slice(0, 10) + '...') || 'anonymous'
     const moderator = (data.avatar && data.avatar.moderator) || false
@@ -329,6 +332,7 @@ export class Appstate extends State {
       return
     }
     const wallet = payload.wallet.toLowerCase()
+    this.session++
     this.setState({ key, name: name ?? undefined, wallet, account: payload.account?.toLowerCase() ?? null })
     this.loadAvatar()
     this.emit(AppEvent.Login, isNewUser)
@@ -369,10 +373,6 @@ export class Appstate extends State {
 
     if (jwtKey) {
       await this.setKey(jwtKey)
-      // setKey only sets wallet/key; we still need to fetch name + costume + settings
-      if (this.signedIn) {
-        await this.loadAvatar()
-      }
     } else {
       // clean name if we dont have a JWT
       this.setState({ name: undefined })
