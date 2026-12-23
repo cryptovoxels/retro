@@ -20,7 +20,7 @@ import { Client } from './client'
 import { isPlayPath, naviportHere, notifyUrlChange } from './helpers/coords-nav'
 import { track, trackPage } from './helpers/umami'
 import WebHeader from './web-header'
-import { isOculusQuest } from '../../common/helpers/detector'
+import { isOculusQuest, wantsNoUI } from '../../common/helpers/detector'
 
 import { useEffect, useState } from 'preact/hooks'
 import { JSXInternal } from 'preact/src/jsx'
@@ -95,6 +95,7 @@ const Main = () => {
   const [closed, setClosed] = useState(false)
   const [engaged, setEngaged] = useState(false)
   const quest = isOculusQuest()
+  const noUI = isPlayPath(currentPath) && wantsNoUI()
   const lightBroadcast = currentPath.startsWith('/golive/broadcast')
   const play = isPlayPath(currentPath) && !isPageTool(uiPane.value)
 
@@ -121,7 +122,7 @@ const Main = () => {
   return (
     <MainApp>
       <main onClick={travel} class={[quest ? 'quest' : '', lightBroadcast ? 'showbox-light-shell' : '', play ? 'play' : ''].filter(Boolean).join(' ') || undefined}>
-        {!lightBroadcast && !quest && (
+        {!lightBroadcast && !quest && !noUI && (
           <WebHeader
             path={currentPath}
             mini={closed || (play && engaged)}
@@ -134,7 +135,7 @@ const Main = () => {
 
         <Client path={currentPath} />
 
-        <div hidden={quest || (closed && !isPageTool(uiPane.value))} class={[worldUi.value && play && engaged ? 'page mini' : 'page', play && engaged ? 'play' : ''].join(' ')}>
+        <div hidden={quest || noUI || (closed && !isPageTool(uiPane.value))} class={[worldUi.value && play && engaged ? 'page mini' : 'page', noUI || (play && engaged) ? 'play' : ''].join(' ')}>
           <div class="page-route">
             {!lightBroadcast && !quest && (
               <button class="closer" onClick={() => setClosed(true)}>
@@ -145,7 +146,7 @@ const Main = () => {
               {quest && <Route default component={() => null} />}
               {!quest && AppRoutes()}
               {!quest && <RadioPopout path="/radio" />}
-              {!quest && <Play path="/play" engaged={engaged} />}
+              {!quest && <Play path="/play" engaged={engaged || noUI} />}
               {!quest && <AccountRoutes path="/account/:path*" />}
             </Router>
           </div>
