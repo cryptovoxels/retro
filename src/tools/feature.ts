@@ -227,7 +227,7 @@ export default class FeatureTool implements Tool {
     }
     const axes = getAxes(featureTemplate.type)
     // At this point, featureTemplate is always set, whereas feature is either undefined or feature
-    this.selection = { mode: 'add', featureTemplate, axes, feature, bounds: groupBounds(feature) }
+    this.selection = { mode: 'add', featureTemplate, axes, feature, bounds: placementBounds(feature) }
   }
 
   /**
@@ -264,7 +264,7 @@ export default class FeatureTool implements Tool {
       feature.mesh.isPickable = false
     }
 
-    this.selection = { mode: 'move', featureTemplate: undefined, axes, feature, bounds: groupBounds(feature) }
+    this.selection = { mode: 'move', featureTemplate: undefined, axes, feature, bounds: placementBounds(feature) }
   }
 
   onPointerObservable(eventData: BABYLON.PointerInfo) {
@@ -416,6 +416,7 @@ export default class FeatureTool implements Tool {
          */
         if (feature.mesh) {
           feature.isPickable = false
+          if (feature.type === 'button' && this._prematureFeature === feature) this.selection.bounds = placementBounds(feature)
         }
         if (this.lastPick && this.selection.mode === 'add') {
           this.updateSelectorAndSpawnPoint(this.lastPick)
@@ -720,7 +721,7 @@ export default class FeatureTool implements Tool {
     // inspector mode for figuring out who owns a particular feature and mod nerfing
     if (this.selection.mode === 'inspect' && pickedFeature && mesh && mesh.feature) {
       if (pickedNormal) {
-        const rotation = getPlacementRotation(pickedNormal, !(pickedFeature instanceof Feature2D), pickedPointRounded, cameraPosition(this.scene))
+        const rotation = getPlacementRotation(pickedNormal, pickedFeature, pickedPointRounded, cameraPosition(this.scene))
         this.selector.rotation = rotation
       }
       this.highlightFeature(mesh.feature, mesh!)
@@ -778,13 +779,14 @@ export default class FeatureTool implements Tool {
       const boundingBox = this.selection.bounds ?? feature.boundingBox
       if (!boundingBox) return false
 
-      const rotation = getPlacementRotation(pickedNormal, featureIs3D(feature), pickedPointRounded, cameraPosition(this.scene))
+      const rotation = getPlacementRotation(pickedNormal, feature, pickedPointRounded, cameraPosition(this.scene))
       this.spawnRotation = rotation
       this.selector.rotation = rotation
       this.selector.parent = parcel!.transform!
       this.selection.parcel = boundingParcel
 
-      const { spawnPoint, selectorCenter } = placementFromPick(pickedPointRounded, pickedNormal, rotation, boundingBox.minimum, boundingBox.maximum, feature.scale, parcel.transform.position)
+      const scale = feature.type === 'button' ? BABYLON.Vector3.One() : feature.scale
+      const { spawnPoint, selectorCenter } = placementFromPick(pickedPointRounded, pickedNormal, rotation, boundingBox.minimum, boundingBox.maximum, scale, parcel.transform.position)
 
       const localSize = boundingBox.maximum.subtract(boundingBox.minimum)
       this.selector.scaling.set(localSize.x + OVERSIZE, localSize.y + OVERSIZE, Math.max(localSize.z + OVERSIZE, 0.05))
@@ -803,9 +805,7 @@ export default class FeatureTool implements Tool {
       const accurateScale = getAccurateScaleGivenBoundingBox(this.selection.featureTemplate, bb)
       const featureTemplateScale = this.selection.featureTemplate.scale
       const featureScale = () => (accurateScale ? accurateScale : featureTemplateScale)
-      const isFeatureTemplate3D = getAxes(this.selection.featureTemplate.type).length == 1
-
-      let rotation = getPlacementRotation(pickedNormal, isFeatureTemplate3D, pickedPointRounded, cameraPosition(this.scene))
+      let rotation = getPlacementRotation(pickedNormal, this.selection.featureTemplate, pickedPointRounded, cameraPosition(this.scene))
       if (this.selection.feature && pickedNormal.y > 0) {
         rotation = rotation.clone()
         rotation.y = this.selection.feature.rotation.y
@@ -862,14 +862,20 @@ const getPseudoBillboardRotation = (pickedPoint: BABYLON.Vector3, camPos: BABYLO
   return new BABYLON.Vector3(0, yaw, 0)
 }
 
-const getPlacementRotation = (normal: BABYLON.Vector3, is3D: boolean, pickPoint?: BABYLON.Vector3, camPos?: BABYLON.Vector3): BABYLON.Vector3 => {
+const getPlacementRotation = (normal: BABYLON.Vector3, feature: MeshedFeature | FeatureTemplate, pickPoint: BABYLON.Vector3, camPos: BABYLON.Vector3): BABYLON.Vector3 => {
+  // Buttons face up in model space. Keep the label upright on every wall.
+  if (feature.type === 'button') {
+    if (normal.y < 0) return new BABYLON.Vector3(Math.PI, 0, 0)
+    if (normal.y > 0) return getPseudoBillboardRotation(pickPoint, camPos)
+    return new BABYLON.Vector3(-HALF, Math.atan2(-normal.x, -normal.z), 0)
+  }
+  const is3D = feature instanceof MeshedFeature ? !(feature instanceof Feature2D) : getAxes(feature.type).length === 1
   if (Math.abs(normal.y) > 0) {
     if (is3D) {
       return normal.y > 0 ? new BABYLON.Vector3(0, 0, 0) : new BABYLON.Vector3(0, 0, Math.PI)
     }
     // showbox/image/video etc - never lay flat on the floor (invisible zero-depth plane)
-    if (pickPoint && camPos) return getPseudoBillboardRotation(pickPoint, camPos)
-    return BABYLON.Vector3.Zero()
+    return getPseudoBillboardRotation(pickPoint, camPos)
   }
   if (Math.abs(normal.x) > 0) {
     if (is3D) {
@@ -884,7 +890,15 @@ const getPlacementRotation = (normal: BABYLON.Vector3, is3D: boolean, pickPoint?
 }
 
 // Group.boundingBox is in world space. Placement needs the corners relative to the group pivot.
-function groupBounds(feature?: Feature) {
+function placementBounds(feature?: Feature) {
+  if (feature?.type === 'button' && feature.mesh) {
+    // VOX bounds are in raw voxel units. Apply the import pivot and size once, before rotating onto the wall.
+    const box = feature.boundingBox!
+    const pivot = feature.mesh.getPivotMatrix()
+    const scale = feature.scale
+    const local = (p: BABYLON.Vector3) => BABYLON.Vector3.TransformCoordinates(p, pivot).multiplyInPlace(scale)
+    return new BABYLON.BoundingBox(local(box.minimum), local(box.maximum))
+  }
   if (!(feature instanceof Group) || !feature.mesh) return
   const inverse = BABYLON.Matrix.Invert(feature.mesh.computeWorldMatrix(true))
   const min = new BABYLON.Vector3(Infinity, Infinity, Infinity)
@@ -966,16 +980,13 @@ const getAccurateScaleGivenBoundingBox = (featureTemplate: FeatureTemplate, BB: 
   if (!BB) {
     return null
   }
+  if (featureTemplate.type === 'button') return [1, 1, 1]
   const scale = featureTemplate.scale
   const width = BB.maximum.x - BB.minimum.x
   const height = BB.maximum.y - BB.minimum.y
   const depth = BB.maximum.z - BB.minimum.z
 
   return featureTemplate.type == 'group' ? scale : [width * scale[0], height * scale[1], depth * scale[2]]
-}
-
-const featureIs3D = (feature: MeshedFeature) => {
-  return !(feature instanceof Feature2D)
 }
 
 type TemplateOptions = {
