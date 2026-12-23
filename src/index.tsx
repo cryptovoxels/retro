@@ -41,7 +41,7 @@ import Robots from './robots/robots'
 
 // Features
 import { type AudioEngine } from './audio/audio-engine'
-import { isBatterySaver, isDebug, isInspect, isMobile, isOculusQuest, wantsGateway } from '../common/helpers/detector'
+import { isBatterySaver, isDebug, isInspect, isMobile, isOculusQuest, wantsGateway, wantsNoUI } from '../common/helpers/detector'
 import { DragDrop } from './tools/drag-drop'
 
 import { GraphicEngine } from './graphic/graphic-engine'
@@ -158,7 +158,7 @@ async function main() {
     { passive: false },
   )
 
-  if (isDebug() && !isOculusQuest()) {
+  if (isDebug() && !isOculusQuest() && !wantsNoUI()) {
     toggleFPSStats()
   }
 
@@ -303,7 +303,7 @@ async function main() {
 
   // minimap is never shown on mobile (enabled getter returns false) but the constructor
   // still allocates a Scene, camera, meshes and PostProcess -- skip it entirely
-  if (!isMobile() && !isOculusQuest()) {
+  if (!isMobile() && !isOculusQuest() && !wantsNoUI()) {
     map = new Minimap(engine, connector)
     mapSettings = map.getSettings()
 
