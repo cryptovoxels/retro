@@ -231,6 +231,11 @@ export class SettingsUI extends Component<Props, State> {
     this.cameraSettings.angularSensitivity = angularSensitivity
   }
 
+  onSpeed(percent: number) {
+    this.connector.controls.setSpeed(percent)
+    this.forceUpdate()
+  }
+
   onToggleMinimap(inputElement: HTMLInputElement) {
     const minimap = this.state.minimap
     minimap.enabled = inputElement.checked
@@ -269,6 +274,7 @@ export class SettingsUI extends Component<Props, State> {
   }
 
   render() {
+    const controls = this.connector?.controls
     return (
       <section class="settings">
         <h1>Settings</h1>
@@ -350,6 +356,18 @@ export class SettingsUI extends Component<Props, State> {
                   <datalist id="sensitivity-markers">
                     <option value={Math.round(toReversedPercentage(DEFAULT_SENSITIVITY, MIN_SENSITIVITY, MAX_SENSITIVITY))}>default</option>
                   </datalist>
+                </dd>
+              </>
+            )}
+
+            {controls && (
+              <>
+                <dt>
+                  <label for="walk-speed">Walk and fly speed</label>
+                </dt>
+                <dd>
+                  <input id="walk-speed" type="range" min={5} max={100} step={5} value={controls.walkPercent} onInput={(e) => this.onSpeed(e.currentTarget.valueAsNumber)} />
+                  <output for="walk-speed">{controls.walkPercent}%</output>
                 </dd>
               </>
             )}

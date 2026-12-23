@@ -91,6 +91,7 @@ export default abstract class Controls implements IControls {
   reticuleActive = false
   user: User
   defaultSpeed = WALK
+  walkPercent = 100
   runSpeed = RUN
   running = false
   orbitControl: import('./orbit').default | null = null
@@ -169,6 +170,11 @@ export default abstract class Controls implements IControls {
     this.scene.activeCamera = camera
 
     this.body = new PlayerBody()
+    try {
+      const percent = Number(localStorage.getItem('walkSpeed'))
+      if (percent >= 5 && percent <= 100) this.walkPercent = percent
+    } catch {}
+    this.body.speed = this.walkSpeed
     Object.assign(this.body.position, { x: camera.position.x, y: camera.position.y, z: camera.position.z })
     camera.body = this.body
     camera.place()
@@ -389,8 +395,23 @@ export default abstract class Controls implements IControls {
 
   abstract addControls(camera: PlayerCamera): void
 
+  get walkSpeed() {
+    return this.defaultSpeed * (this.walkPercent / 100)
+  }
+
+  setSpeed(percent: number) {
+    this.walkPercent = percent
+    if (!this.running && this.movementEnabled) {
+      this.walkRunAnimation?.stop()
+      this.body.speed = this.walkSpeed
+    }
+    try {
+      localStorage.setItem('walkSpeed', String(percent))
+    } catch {}
+  }
+
   enableMovement() {
-    this.body.speed = this.running ? this.runSpeed : this.defaultSpeed
+    this.body.speed = this.running ? this.runSpeed : this.walkSpeed
     this.movementEnabled = true
   }
 
@@ -425,7 +446,7 @@ export default abstract class Controls implements IControls {
     if (this.movementEnabled) {
       const fps = 60
       const duration = 13
-      const target = this.defaultSpeed
+      const target = this.walkSpeed
       this.walkRunAnimation?.stop()
       this.walkRunAnimation = BABYLON.Animation.CreateAndStartAnimation('walk-to-run', this.body, 'speed', fps, duration, this.body.speed, target, undefined, WALK_TO_RUN_EASE, undefined, this.scene)
       this.walkRunAnimation!.loopAnimation = false
