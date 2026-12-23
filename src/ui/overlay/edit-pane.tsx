@@ -4,7 +4,7 @@ import { useSignalEffect } from '@preact/signals'
 import Feature from '../../features/feature'
 import Group from '../../features/group'
 import type Parcel from '../../parcel'
-import { checkedFeatures, deleteCheckedFeatures, groupCheckedFeatures, nearestEditableParcel, selectCheckedFeatures, selectNearestEditableParcel, selectSelectedFeature } from '../../store'
+import { canGroup, checkedFeatures, deleteCheckedFeatures, groupCheckedFeatures, nearestEditableParcel, selectCheckedFeatures, selectNearestEditableParcel, selectSelectedFeature } from '../../store'
 import { FeatureContext } from '../features/context'
 import { templateFromFeature } from '../../tools/feature'
 import type { FeatureTemplate } from '../../features/_metadata'
@@ -41,7 +41,6 @@ export default function EditPane(props: EditPaneProps) {
   const roots = (selectNearestEditableParcel()?.featuresList || []).filter((f: Feature) => !!f && !f.groupId)
   const Component = props.editor as any
   const feature = props.feature
-  const spawn = checkedList.some((f) => f.description.type === 'spawn-point')
 
   useEffect(() => {
     const id = selected?.uuid
@@ -53,14 +52,15 @@ export default function EditPane(props: EditPaneProps) {
     const out = []
     for (const feature of features) {
       const kids = feature.type === 'group' ? (feature as Group).children : []
-      const isSelected = !!checked[feature.uuid] || selected?.uuid === feature.uuid
+      const isSelected = multi ? !!checked[feature.uuid] : selected?.uuid === feature.uuid
       out.push(
         <li data-uuid={feature.uuid} class={isSelected ? 'selected' : ''}>
           <a
             href="#"
             onClick={(e) => {
               e.preventDefault()
-              feature.openEditor()
+              if (e.shiftKey) window.ui?.editShiftSelect(feature)
+              else feature.openEditor()
             }}
             onMouseOver={() => window.ui?.featureTool?.highlightFeature(feature)}
           >
@@ -87,17 +87,15 @@ export default function EditPane(props: EditPaneProps) {
             ) : (
               <p>Loading...</p>
             )}
-            {multi && (
-              <div class="edit-pane-multi-actions">
-                <button disabled={spawn || !checkedList.length} onClick={() => groupCheckedFeatures()}>
-                  Group
-                </button>
-                <button disabled={!checkedList.length} onClick={() => deleteCheckedFeatures()}>
-                  Delete
-                </button>
-              </div>
-            )}
           </div>
+          {multi && (
+            <div class="edit-pane-multi-actions">
+              <button disabled={!canGroup(checkedList)} onClick={() => groupCheckedFeatures()}>
+                Group
+              </button>
+              <button onClick={() => deleteCheckedFeatures()}>Delete</button>
+            </div>
+          )}
         </details>
 
         {!multi && !props.publishAsset && Component && feature && (

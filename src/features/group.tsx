@@ -76,7 +76,7 @@ export default class Group extends NonMeshedFeature<GroupRecord> {
 
   delete() {
     this.children.forEach((child) => child.delete())
-    super.delete()
+    if (!this.disposed) super.delete()
   }
 
   async regenerate() {
@@ -142,8 +142,8 @@ class Editor extends FeatureEditor<Group> {
     return (
       <section>
         <Toolbar feature={f} scene={this.props.scene} />
+        <button onClick={this.onUngroup}>Dissolve</button>
         <EditorProps>
-          <button onClick={this.onUngroup}>Dissolve</button>
           <Position feature={f} key={f.position.toString()} />
           <Rotation feature={f} key={f.rotation.toString()} />
           <FeatureID feature={f} />

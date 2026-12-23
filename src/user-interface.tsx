@@ -775,17 +775,21 @@ export default class UserInterface extends Component<UserInterfaceProps, UserInt
       return
     }
 
-    this.setFirstPersonPerspective()
     this.featureTool.setModeAdd(feature)
-    this.setTool(this.featureTool)
-    this.hide()
+    this.placeFeature()
   }
 
   moveFeature(feature: Feature) {
-    this.setFirstPersonPerspective()
     this.featureTool.setModeMove(feature)
+    this.placeFeature()
+  }
+
+  private placeFeature() {
+    this.setFirstPersonPerspective()
+    this.closeInteractOverlay()
+    // Edit and placement share a tool. Reactivate it to switch the picking predicate.
+    this.setTool(null)
     this.setTool(this.featureTool)
-    this.hide()
   }
 
   openLink(url: string) {

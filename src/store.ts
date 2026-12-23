@@ -42,6 +42,10 @@ setInterval(() => {
   currentParcel.value = grid.currentParcel() || undefined
 }, TICK)
 
+export function canGroup(features: Feature[]) {
+  return features.length >= 2 && features.every((f) => !f.disposed && f.type !== 'spawn-point' && f.parcel === features[0].parcel)
+}
+
 const actions = {
   setSelectedFeature: (feature: Feature) => {
     selectedFeature.value = feature
@@ -86,8 +90,7 @@ const actions = {
   },
   groupCheckedFeatures: () => {
     const selection = Object.values(checkedFeatures.value)
-    if (!selection.length) return
-    if (selection.some((f) => f.description.type === 'spawn-point')) return
+    if (!canGroup(selection)) return
 
     const groups = selection.filter((f) => f.type === 'group') as Group[]
     const rest = selection.filter((f) => f.type !== 'group')
@@ -97,8 +100,7 @@ const actions = {
     }
 
     if (groups.length === 0) {
-      if (selection.length < 2) return
-      window.ui?.featureTool.createGroup(selection as any)
+      window.ui?.featureTool.createGroup(selection)
       done()
       return
     }
@@ -115,7 +117,7 @@ const actions = {
 
     const groupIds = new Set(groups.map((g) => g.uuid))
     const toWrap = [...groups, ...rest.filter((f) => !f.groupId || !groupIds.has(f.groupId))]
-    window.ui?.featureTool.createGroup(toWrap as any)
+    window.ui?.featureTool.createGroup(toWrap)
     done()
   },
 }

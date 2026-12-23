@@ -50,6 +50,16 @@ for (const editor of [false, true])
     expect(window.ui!.closeWithPointerLock).not.toHaveBeenCalled()
   })
 
+it.each(['move', 'add'] as const)('lets the feature tool place on the first %s click', (mode) => {
+  const { controls, send } = setup()
+  const ui = window.ui!
+  ui.activeTool = ui.featureTool
+  ui.featureTool.selection.mode = mode
+  expect(send(BABYLON.PointerEventTypes.POINTERDOWN)).toBe(false)
+  expect(send(BABYLON.PointerEventTypes.POINTERTAP)).toBe(false)
+  expect(controls.requestPointerLock).not.toHaveBeenCalled()
+})
+
 it('consumes release and tap while pointer lock is still pending', () => {
   const { controls, send } = setup(false, true)
   send(BABYLON.PointerEventTypes.POINTERDOWN)

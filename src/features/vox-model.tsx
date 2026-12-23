@@ -7,7 +7,7 @@ import { rebindGizmos } from '../tools/gizmos'
 import { Advanced, Animation, FeatureEditor, FeatureEditorProps, FeatureID, Hyperlink, Toolbar, SourceInput } from '../ui/features'
 import { isURL, resolveUgc } from '../utils/helpers'
 import { FeatureMetadata, FeatureTemplate } from './_metadata'
-import { Feature3D, FeatureEvent, FeatureTrigger, MeshExtended, transformVectors } from './feature'
+import { Feature3D, FeatureEvent, FeatureTrigger, MeshExtended } from './feature'
 import ActionGui from '../ui/gui/action-button-gui'
 import { leaveSeat, seated, takePose } from './pose'
 import { idleWind } from './idle'
@@ -17,9 +17,7 @@ import { Animations } from '../avatar-animations'
 const CUBESCALE_MULTIPLIER_X = 0.02
 const CUBESCALE_MULTIPLIER_Y = 0.065
 const CUBESCALE_SCALE_FACTOR = 1 / (0.02 * 32) / 2
-const CUBESCALE_SCALE_FACTOR_RECIPROCAL = 1 / CUBESCALE_SCALE_FACTOR
 const CUBESCALE_SCALE_FACTOR_VECTOR = new BABYLON.Vector3(CUBESCALE_SCALE_FACTOR, CUBESCALE_SCALE_FACTOR, CUBESCALE_SCALE_FACTOR)
-const CUBESCALE_SCALE_FACTOR_RECIPROCAL_VECTOR = new BABYLON.Vector3(CUBESCALE_SCALE_FACTOR_RECIPROCAL, CUBESCALE_SCALE_FACTOR_RECIPROCAL, CUBESCALE_SCALE_FACTOR_RECIPROCAL)
 
 const cubescaleOffset = (scale: [number, number, number]) => new BABYLON.Vector3(CUBESCALE_MULTIPLIER_X * scale[0], 0, CUBESCALE_MULTIPLIER_Y * scale[2])
 
@@ -99,13 +97,6 @@ export default class VoxModel<Description extends VoxModelRecord | MegavoxRecord
     if (!this.cubescale || !this.mesh) return
     this.mesh.scaling.multiplyInPlace(CUBESCALE_SCALE_FACTOR_VECTOR)
     this.mesh.position.addInPlace(cubescaleOffset(this.tidyScale))
-  }
-
-  protected override stripMeshAdjustments(tv: transformVectors): transformVectors {
-    if (!this.cubescale) return tv
-    tv.scaling.multiplyInPlace(CUBESCALE_SCALE_FACTOR_RECIPROCAL_VECTOR)
-    tv.position.subtractInPlace(cubescaleOffset([tv.scaling.x, tv.scaling.y, tv.scaling.z]))
-    return tv
   }
 
   private applyImportedMesh(imported: BABYLON.Mesh) {

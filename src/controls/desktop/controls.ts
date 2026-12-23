@@ -210,8 +210,9 @@ export default class DesktopControls extends Controls {
     }
 
     if (eventData.type === BABYLON.PointerEventTypes.POINTERDOWN && btn === 0 && !hasPointerLock() && !eventData.event.shiftKey) {
-      const editMode = window.ui?.featureTool?.selection?.mode === 'edit' && window.ui?.activeTool === window.ui?.featureTool
-      if (editMode) {
+      const mode = window.ui?.activeTool === window.ui?.featureTool ? window.ui?.featureTool?.selection?.mode : undefined
+      if (mode === 'move' || mode === 'add') return
+      if (mode === 'edit') {
         if (pointerOverGizmo(this.scene)) return
         this.nerfClick = true
         eventState.skipNextObservers = true
@@ -255,7 +256,7 @@ export default class DesktopControls extends Controls {
         if (btn === 0 && eventData.event.shiftKey && !hasPointerLock()) {
           const feature = featureFromPick(eventData.pickInfo)
           if (feature?.parcel?.canEdit) {
-            window.ui?.editShiftSelect(feature)
+            window.ui?.editShiftSelect(feature.mostParent)
             eventState.skipNextObservers = true
           }
           break
@@ -264,7 +265,7 @@ export default class DesktopControls extends Controls {
         const editPaneOpen = !hasPointerLock() && !window.ui?.state?.dragging && (uiPane.value === 'edit' || window.ui?.state?.pane === 'edit' || !!window.ui?.state?.editor || !!window.ui?.state?.feature)
         if (btn === 0 && editPaneOpen) {
           const selected = window.ui?.state?.feature
-          const picked = featureFromPick(eventData.pickInfo)
+          const picked = featureFromPick(eventData.pickInfo)?.mostParent
           // same-object tap (incl. the click that ends a drag) keeps selection; empty / other exits
           if (selected && picked?.uuid === selected.uuid) break
           if (picked?.parcel?.canEdit) {

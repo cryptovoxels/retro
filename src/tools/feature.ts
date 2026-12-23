@@ -39,6 +39,7 @@ export type FeatureSelectionMode = 'inspect' | 'edit' | 'add' | 'move'
 
 interface Selection {
   position?: BABYLON.Vector3
+  bounds?: BABYLON.BoundingBox
   feature?: MeshedFeature
   featureTemplate?: FeatureTemplate
   parcel?: Parcel
@@ -226,7 +227,7 @@ export default class FeatureTool implements Tool {
     }
     const axes = getAxes(featureTemplate.type)
     // At this point, featureTemplate is always set, whereas feature is either undefined or feature
-    this.selection = { mode: 'add', featureTemplate, axes, feature }
+    this.selection = { mode: 'add', featureTemplate, axes, feature, bounds: groupBounds(feature) }
   }
 
   /**
@@ -263,7 +264,7 @@ export default class FeatureTool implements Tool {
       feature.mesh.isPickable = false
     }
 
-    this.selection = { mode: 'move', featureTemplate: undefined, axes, feature }
+    this.selection = { mode: 'move', featureTemplate: undefined, axes, feature, bounds: groupBounds(feature) }
   }
 
   onPointerObservable(eventData: BABYLON.PointerInfo) {
@@ -374,6 +375,7 @@ export default class FeatureTool implements Tool {
   }
 
   createGroup = async (features: Array<MeshedFeature>) => {
+    this.selection.parcel = features[0].parcel
     this.spawnPoint = centreOfPositions(
       features.map((feature) => {
         const ap = feature.absolutePosition
@@ -382,8 +384,7 @@ export default class FeatureTool implements Tool {
     )
     this.spawnRotation = new BABYLON.Vector3(0, 0, 0)
 
-    const group = (await this.addFeature(Group.template)) as Group
-    group.addChildren(features)
+    await this.addFeature(Group.template, false, features)
   }
   private _prematureFeature: Feature | null = null
   private async addPrematureFeature(featureTemplate: FeatureTemplate & { uuid?: string }, conserveUuid = false): Promise<void> {
@@ -437,45 +438,31 @@ export default class FeatureTool implements Tool {
       })
   }
 
-  async addFeature(featureTemplate: FeatureTemplate & { uuid?: string }, conserveUuid = false): Promise<MeshedFeature> {
-    if (!this.selection.parcel) {
+  async addFeature({ children, ...description }: FeatureTemplate & { uuid?: string; groupId?: string }, conserveUuid = false, members?: Feature[]): Promise<MeshedFeature> {
+    const parcel = this.selection.parcel
+    if (!parcel) {
       throw new Error('addFeature: no parcel selected')
     }
 
-    const spawnRotation = this.spawnRotation.asArray() as [number, number, number]
-    // while setting featureTemplate.rotation defines the absolute feature rotation irrelevant to camera vector,
-    // featureTemplate.rotate specifies a vector to add to the camera vector
-    // used for polytext
-    // if (featureTemplate.rotate) {
-    // spawnRotation = spawnRotation.map((axis, i) => axis + featureTemplate.rotate![i]) as [number, number, number]
-    // }
-
-    //Delete the rotate attribute after having set the rotation so we don't accidentally reset the rotation on replicate
-    // delete featureTemplate.rotate
-
-    featureTemplate.position = this.spawnPoint.asArray()
-    featureTemplate.rotation = spawnRotation
-
-    // @see tools/feature.ts -> moveFeature()
-    const featureUuid = (conserveUuid && featureTemplate.uuid) || uuid()
-
-    const feature: MeshedFeature = this.createFeature(this.scene, this.selection.parcel, featureUuid, featureTemplate as any)
-
-    // Wait for mesh generation before continuing
-    await feature.generate()
-    this.selection.parcel.featuresList.push(feature)
-    this.selection.parcel.budget.consume(feature)
-    feature.sendToServer()
-    if (feature.type === 'lantern') this.selection.parcel.relight()
-
-    if (feature instanceof Group && featureTemplate.children) {
-      await Promise.all(
-        featureTemplate.children.map((featureTemplate: any) => {
-          featureTemplate.groupId = feature.uuid
-          return this.addFeature(featureTemplate)
-        }),
-      )
+    // Only the root goes at the cursor. Children already have group-local transforms.
+    if (!description.groupId) {
+      description.position = this.spawnPoint.asArray()
+      description.rotation = this.spawnRotation.asArray() as [number, number, number]
     }
+    const featureUuid = (conserveUuid && description.uuid) || uuid()
+    const feature = this.createFeature(this.scene, parcel, featureUuid, description as any)
+
+    await feature.generate()
+    parcel.featuresList.push(feature)
+    parcel.budget.consume(feature)
+    feature.sendToServer()
+    if (feature.type === 'lantern') parcel.relight()
+
+    if (feature instanceof Group) {
+      if (members) feature.addChildren(members)
+      if (children) await Promise.all(children.map((child) => this.addFeature({ ...child, groupId: feature.uuid })))
+    }
+    if (description.groupId) return feature
 
     this.selection.feature = feature
     feature.openEditor()
@@ -778,7 +765,7 @@ export default class FeatureTool implements Tool {
         return false
       }
 
-      this.highlightFeature(feature)
+      this.highlightFeature(feature.mostParent)
 
       return true
     } else if (this.selection.mode === 'move') {
@@ -788,7 +775,7 @@ export default class FeatureTool implements Tool {
         return false
       }
 
-      const boundingBox = feature.boundingBox
+      const boundingBox = this.selection.bounds ?? feature.boundingBox
       if (!boundingBox) return false
 
       const rotation = getPlacementRotation(pickedNormal, featureIs3D(feature), pickedPointRounded, cameraPosition(this.scene))
@@ -812,7 +799,7 @@ export default class FeatureTool implements Tool {
       }
       this.selector.parent = parcel!.transform!
 
-      const bb = this.selection.feature?.boundingBox || (this._prematureFeature as MeshedFeature | null)?.boundingBox || null
+      const bb = this.selection.bounds ?? this.selection.feature?.boundingBox ?? this._prematureFeature?.boundingBox ?? null
       const accurateScale = getAccurateScaleGivenBoundingBox(this.selection.featureTemplate, bb)
       const featureTemplateScale = this.selection.featureTemplate.scale
       const featureScale = () => (accurateScale ? accurateScale : featureTemplateScale)
@@ -896,6 +883,24 @@ const getPlacementRotation = (normal: BABYLON.Vector3, is3D: boolean, pickPoint?
   return new BABYLON.Vector3(0, normal.z > 0 ? Math.PI : 0, 0)
 }
 
+// Group.boundingBox is in world space. Placement needs the corners relative to the group pivot.
+function groupBounds(feature?: Feature) {
+  if (!(feature instanceof Group) || !feature.mesh) return
+  const inverse = BABYLON.Matrix.Invert(feature.mesh.computeWorldMatrix(true))
+  const min = new BABYLON.Vector3(Infinity, Infinity, Infinity)
+  const max = min.negate()
+  const point = new BABYLON.Vector3()
+  for (const mesh of feature.mesh.getChildMeshes()) {
+    mesh.computeWorldMatrix(true)
+    for (const corner of mesh.getBoundingInfo().boundingBox.vectorsWorld) {
+      BABYLON.Vector3.TransformCoordinatesToRef(corner, inverse, point)
+      min.minimizeInPlace(point)
+      max.maximizeInPlace(point)
+    }
+  }
+  if (min.x <= max.x) return new BABYLON.BoundingBox(min, max)
+}
+
 const localBoundsForTemplate = (type: FeatureTemplate['type'], scale: number[]) => {
   const [sx, sy, sz] = scale
   const is3D = getAxes(type).length === 1
@@ -966,7 +971,7 @@ const getAccurateScaleGivenBoundingBox = (featureTemplate: FeatureTemplate, BB: 
   const height = BB.maximum.y - BB.minimum.y
   const depth = BB.maximum.z - BB.minimum.z
 
-  return featureTemplate.type == 'group' ? [width, height, depth] : [width * scale[0], height * scale[1], depth * scale[2]]
+  return featureTemplate.type == 'group' ? scale : [width * scale[0], height * scale[1], depth * scale[2]]
 }
 
 const featureIs3D = (feature: MeshedFeature) => {
@@ -1003,11 +1008,7 @@ export const templateFromFeature =
       scale,
     } as FeatureTemplate
 
-    if (options.preservePosition && feature.mesh) {
-      template.position = feature.mesh.position.asArray()
-    } else {
-      delete template.position
-    }
+    if (!options.preservePosition) delete template.position
 
     if (feature instanceof Group) {
       // children preserve their position

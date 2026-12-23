@@ -1,5 +1,5 @@
 import { VNode } from 'preact'
-import { FeatureRecord, FeatureType, ImageMode, KeyFrame, MeshedFeatureRecord, NonMeshedFeatureRecord } from '../../common/messages/feature'
+import { CollidableFeatureRecord, FeatureRecord, FeatureType, ImageMode, KeyFrame, MeshedFeatureRecord, NonMeshedFeatureRecord } from '../../common/messages/feature'
 import { currentVersion, defaultVersion, deprecated } from '../../common/version'
 import { app } from '../../web/src/state'
 import Avatar from '../avatar'
@@ -13,7 +13,6 @@ import FeatureBasicGUI from '../ui/gui/gui'
 import { inspectFeature } from '../ui/inspect-feature'
 import { enterAuthoring } from '../store'
 import { createEvent, TypedEventTarget } from '../utils/EventEmitter'
-import { getTransformVectorsRelativeToNode } from '../utils/feature'
 import { axisNames2D, axisNames3D, bboxCompletelyWithin, resolveUgc, tidyURL, tidyVec3, XYZ } from '../utils/helpers'
 import { getWorldTimeOfDay, setWorldTimeOfDay } from '../init/world-scene'
 import { TimeOfDay } from '../utils/time-of-day'
@@ -77,7 +76,7 @@ export interface transformVectors {
 type EntityType = 'material' | 'mesh' | 'texture' | 'light' | 'instance'
 type ScriptPose = { position?: [number, number, number]; rotation?: [number, number, number] }
 
-const updatingThesePropsDoesntRequireRegenerate = new Set(['position', 'scale', 'rotation', 'volume'])
+const updatingThesePropsDoesntRequireRegenerate = new Set(['position', 'scale', 'rotation', 'volume', 'groupId'])
 // todo props type
 const updateRequiresRegenerate = (props: Record<string, any>) => Object.keys(props).some((key) => !updatingThesePropsDoesntRequireRegenerate.has(key))
 
@@ -133,11 +132,14 @@ export default abstract class Feature<Description extends FeatureRecord = Featur
   }
 
   get mostParent(): Feature {
+    if (!this.description.groupId) return this
     const seen = new Set<string>()
     let f: Feature = this
-    while (f.group && !seen.has(f.uuid)) {
+    while (!seen.has(f.uuid)) {
+      const parent = f.group
+      if (!parent) break
       seen.add(f.uuid)
-      f = f.group
+      f = parent
     }
     return f
   }
@@ -183,15 +185,9 @@ export default abstract class Feature<Description extends FeatureRecord = Featur
   }
 
   get group(): Group | undefined {
-    if (!this.groupId) {
-      //No point iterating through a list of features if we have no group
-      return undefined
-    }
-    if (this.groupId === this.uuid) {
-      //If the group is the feature itself, then it is not a group
-      return undefined
-    }
-    return this.parcel.featuresList.find((feature) => feature?.uuid === this.groupId) as Group | undefined
+    const id = this.description.groupId
+    if (!id || id === this.uuid) return
+    return this.parcel.getFeatureByUuid(id) as Group | undefined
   }
 
   get isLink() {
@@ -508,14 +504,9 @@ export default abstract class Feature<Description extends FeatureRecord = Featur
     return currentParcel?.isExternalFeatureInParcel(this) || false
   }
 
-  // just call this on the group if there is one
   onContextClick(e?: FeatureEvent): boolean {
-    // if (this.group) {
-    //   return this.group.onContextClick(e)
-    // }
-
     if (this.parcel.canEdit) {
-      this.openEditor()
+      this.mostParent.openEditor()
       return true
     }
 
@@ -1001,21 +992,22 @@ export default abstract class Feature<Description extends FeatureRecord = Featur
 
   // if we want to change the parent, but preserve the screen appearance, use this function to find what the feature's transforms should be updated to.
   public getTransformVectorsRelativeToNode(node: BABYLON.Node): transformVectors {
-    if (!this.mesh) {
-      const rotation = new BABYLON.Vector3()
-      const position = new BABYLON.Vector3()
-      const scaling = new BABYLON.Vector3()
-      return { rotation, position, scaling }
-    }
-
-    return this.stripMeshAdjustments(getTransformVectorsRelativeToNode(this.mesh, node))
+    // Mesh matrices already include render nudges and voxel pivots. Don't bake those into the save.
+    const local = new BABYLON.TransformNode('reparent', this.scene)
+    local.parent = this.mesh?.parent ?? this.group?.mesh ?? this.parcel.featureRoot
+    local.position = this.position
+    local.rotation = this.rotation
+    local.scaling = this.scale
+    const flat = !local.scaling.z
+    if (flat) local.scaling.z = 1 // Babylon can't decompose a zero-depth plane
+    local.setParent(node, true)
+    if (flat) local.scaling.z = 0
+    const { position, rotation, scaling } = local
+    local.dispose()
+    return { position, rotation, scaling }
   }
 
   protected applyMeshTransformAdjustments() {}
-
-  protected stripMeshAdjustments(tv: transformVectors): transformVectors {
-    return tv
-  }
 
   deprecatedSince(releaseVersion: any) {
     if (this.description.version) {
@@ -1085,12 +1077,19 @@ export default abstract class Feature<Description extends FeatureRecord = Featur
 
   // vox meshes carry their voxel grid (vox-import applyBuffers), cubes get one oriented box. one fixed body
   // per feature, rebuilt on edit, nothing per frame. rides drive around so they stay out.
-  // todo: stale when a parent group moves or an animation plays, the collider stays at the rest pose
+  // Animated meshes still collide at their rest pose.
   private syncPhysics() {
+    if (this.type === 'group') {
+      for (const child of this.mesh!.getChildMeshes() as AbstractMeshExtended[]) {
+        const feature = child.feature
+        if (feature?.mesh === child && (feature.description as CollidableFeatureRecord).collidable) feature.syncPhysics()
+      }
+      return
+    }
     const key = `feature-${this.uuid}`
     const mesh = this.mesh as any
     const voxels: Int32Array | undefined = mesh?.voxels ?? mesh?.sourceMesh?.voxels
-    if (!(this.description as any).collidable || this.type === 'ride' || !(mesh instanceof BABYLON.AbstractMesh) || !(voxels || this.type === 'cube')) {
+    if (!(this.description as CollidableFeatureRecord).collidable || this.type === 'ride' || !(mesh instanceof BABYLON.AbstractMesh) || !(voxels || this.type === 'cube')) {
       removeCollider(key)
       return
     }
