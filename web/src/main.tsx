@@ -94,7 +94,7 @@ const Main = () => {
 
     // A fresh visit or shared place opens the world. Home still opens Explore.
     if (mobile && !fallback && path === '/') setClosed(!e.previous || !!new URL(e.url, location.href).searchParams.get('coords'))
-    else if (!fallback && isPlayPath(path)) setClosed(fanLink(e.url))
+    else if (!fallback && isPlayPath(path)) setClosed(collection || fanLink(e.url))
     else if (path !== currentPath) setClosed(false)
     setCurrentPath(path)
 
@@ -102,6 +102,7 @@ const Main = () => {
   }
 
   const [currentPath, setCurrentPath] = useState(window.location.pathname)
+  const collection = currentPath.startsWith('/collections/')
   const quest = isOculusQuest()
   const mobile = isMobile() && !quest
   const [closed, setClosed] = useState(() => (mobile && currentPath === '/') || fanLink(location.href))
@@ -188,7 +189,7 @@ const Main = () => {
               <button
                 class="closer"
                 onClick={() => {
-                  if (currentPath.startsWith('/collections/') || (mobile && (currentPath === '/chat' || currentPath === '/map'))) {
+                  if (collection || (mobile && (currentPath === '/chat' || currentPath === '/map'))) {
                     const coords = window.connector?.controls.getCoords()
                     route(coords ? '/play?coords=' + encodeURIComponent(coords) : '/play')
                   } else setClosed(true)
