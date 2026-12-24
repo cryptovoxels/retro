@@ -16,6 +16,7 @@ it.each([
   ['https://www.artblocks.io/token/3000123', 1, '0xa7d8d9ef8d8ce8992df33d8b8cf4aebabd5bd270', '3000123'],
   ['https://knownorigin.io/gallery/11432000-trash-me-if-you-can', 1, KO, '11432000'],
   ['https://objkt.com/asset/KT1RJ6PbjHpwc3M5rw5s2Nbmefwbuwbdxton/555', TEZOS_CHAIN_ID, HEN, '555'],
+  ['https://objkt.com/tokens/hicetnunc/56436', TEZOS_CHAIN_ID, HEN, '56436'],
   ['https://www.hicetnunc.xyz/objkt/12', TEZOS_CHAIN_ID, HEN, '12'],
   ['https://teia.art/objkt/13', TEZOS_CHAIN_ID, HEN, '13'],
   ['https://versum.xyz/token/8', TEZOS_CHAIN_ID, 'KT1LjmAdYQCLBjwv4S2oFkEzyHVkomAf5MrW', '8'],

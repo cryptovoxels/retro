@@ -60,22 +60,18 @@ type Props = {
 
 type NFTType = 'video' | 'image' | 'audio'
 
-function ipfsToHttp(url: string) {
-  return url.startsWith('ipfs://') ? 'https://ipfs.io/ipfs/' + url.split('/').splice(0, 2).join('/') : url
-}
-
 // ERC1155 ids are 70+ digits; keep chips readable
 function shortId(id: string) {
   return id.length > 12 ? `${id.slice(0, 6)}…${id.slice(-4)}` : id
 }
 
 export function NftView({ asset, onClose, feature, dialogEl }: Props) {
-  const [type, setType] = useState<NFTType>('image')
+  const [type, setType] = useState<NFTType>()
   const assetHelper = new OpenseaAssetHelper(asset)
 
   // in-world plane ratio is the best guess until the media reports its own
   const aspect = (feature.scale?.x || 1) / (feature.scale?.y || 1) || 1
-  const imageURL = ipfsToHttp(assetHelper.getBiggerImage(1024))
+  const imageURL = assetHelper.getBiggerImage(1024)
 
   useEffect(() => {
     if (assetHelper.isAnimated) {
@@ -85,6 +81,7 @@ export function NftView({ asset, onClose, feature, dialogEl }: Props) {
 
   const media = (setAr: (ar: number) => void) => {
     const onLoad = mediaAspect(setAr)
+    const preview = () => setType(undefined)
     switch (type) {
       case 'audio':
         return (
@@ -94,9 +91,9 @@ export function NftView({ asset, onClose, feature, dialogEl }: Props) {
           </>
         )
       case 'video':
-        return <video src={asset.animation_url!} controls autoPlay loop playsInline onLoadedMetadata={onLoad} />
+        return <video src={asset.animation_url!} poster={imageURL} controls autoPlay loop playsInline onLoadedMetadata={onLoad} onError={preview} />
       default:
-        return <img src={imageURL} alt={assetHelper.getName} onLoad={onLoad} />
+        return <img src={type === 'image' ? asset.animation_url! : imageURL} alt={assetHelper.getName} onLoad={onLoad} onError={preview} />
     }
   }
 

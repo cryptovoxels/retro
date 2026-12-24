@@ -130,7 +130,7 @@ function readMarketUrl(url: string): NftUrl | null {
       return edition ? eth(KO_V3, edition) : null
     }
     case 'objkt.com':
-      return p[0] === 'asset' || p[0] === 'tokens' ? tz(p[1] || '', id(p[2])) : null
+      return p[0] === 'asset' || p[0] === 'tokens' ? tz(p[1] === 'hicetnunc' ? HICETNUNC : p[1] || '', id(p[2])) : null
     case 'hicetnunc.xyz':
     case 'teia.art':
       return p[0] === 'objkt' ? tz(HICETNUNC, id(p[1])) : null

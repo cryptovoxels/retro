@@ -159,34 +159,14 @@ export default class OpenseaAssetHelper {
       : { username: 'unknown', address: 'unknown' }
   }
 
-  getTypeOfContent = async (): Promise<'image' | 'audio' | 'video'> => {
-    if (!this.animation_url) return 'image'
-
-    const mimeTypeToType = (s: string | void | null) => {
-      if (s?.startsWith('audio')) return 'audio'
-      if (s?.startsWith('video')) return 'video'
-      return undefined
-    }
-
-    // first try to use the content type in a HEAD request instead of doing a GET request
-    const contentType = await fetch(this.animation_url, { method: 'HEAD' })
-      .then((r) => (r.ok ? r.headers.get('content-type') : ''))
-      .catch(console.error)
-
-    const type = mimeTypeToType(contentType)
-    if (type) return type
-
-    // if that didn't work, we better download the thing and check it's magic mime type
-    const response = await fetch(this.animation_url)
-      .then((r) => {
-        if (!r.ok) throw new Error(`${r.status} - ${r.statusText} | ${this.animation_url}`)
-        return r
-      })
-      .catch(console.error)
-
-    if (!response?.body) return 'image'
-
-    return 'image'
+  async getTypeOfContent(): Promise<'image' | 'audio' | 'video' | undefined> {
+    if (!this.animation_url) return
+    const r = await fetch(this.animation_url, { method: 'HEAD' }).catch(() => null)
+    if (!r?.ok) return
+    const mime = r.headers.get('content-type') || ''
+    if (mime.startsWith('image/')) return 'image'
+    if (mime.startsWith('audio/')) return 'audio'
+    if (mime.startsWith('video/') && document.createElement('video').canPlayType(mime)) return 'video'
   }
 
   // is a resized to 500w image, we can hack the plane.. that number to request a bigger sized image

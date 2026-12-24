@@ -5,6 +5,11 @@ export { OPENSEA_BASE_CHAIN_ID, openseaAssetsChainSlug, readNftUrl }
 
 export const readOpenseaUrl = readNftUrl
 
+// Cached tokens still point to ipfs.io, which no longer serves embedded media.
+function nftMedia(url?: string | null) {
+  return url?.replace(/^(?:ipfs:\/\/(?:ipfs\/)?|https?:\/\/ipfs\.io\/ipfs\/)/i, 'https://gateway.pinata.cloud/ipfs/')
+}
+
 function legacyAssetSchemaName(chain_id: number, token_standard?: string | null): string {
   const ts = (token_standard || '').toLowerCase()
   if (ts.includes('1155')) return 'ERC1155'
@@ -61,8 +66,8 @@ function mapOpenseaV2ToNFTMetadata(data: OpenSeaNftModelDetailedV2 & { total_sup
     identifier: data.identifier,
     chain: chain_id === TEZOS_CHAIN_ID ? 'tezos' : openseaAssetsChainSlug(chain_id),
     contract: data.contract,
-    animation_url: data.animation_url || null,
-    image_url: data.image_url || data.display_image_url || undefined,
+    animation_url: nftMedia(data.animation_url) || null,
+    image_url: nftMedia(data.image_url || data.display_image_url) || undefined,
     traits: Array.isArray(data.traits)
       ? data.traits.map((trait: TraitRecord) => ({
           trait_type: trait.trait_type,
