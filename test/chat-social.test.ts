@@ -99,7 +99,7 @@ test('open floor keeps one message visible and recalls three without leaving the
   expect(input.value).toBe('hi')
 })
 
-test('a quick wave ends by itself without interrupting a new dance', () => {
+test('a mobile wave borrows third person without interrupting a new dance', () => {
   let changed: () => void
   const persona = {
     emote: null as Animations | null,
@@ -109,21 +109,32 @@ test('a quick wave ends by itself without interrupting a new dance', () => {
       changed()
     },
   }
-  vi.stubGlobal('connector', { persona })
+  const camera = { rotation: { x: 0.2 } }
+  const controls = {
+    camera,
+    enterThirdPerson: vi.fn().mockReturnValueOnce(true).mockReturnValue(false),
+    enterFirstPerson: vi.fn(() => (camera.rotation.x = 0)),
+  }
+  vi.stubGlobal('connector', { persona, controls })
   act(() => render(h(ChatPanel, { cap: 10, variant: 'overlay', floor: true }), root))
   const wave = root.querySelector<HTMLButtonElement>('.wave')!
   act(() => wave.click())
   expect(wave.textContent).toBe('Waving')
+  expect(controls.enterThirdPerson).toHaveBeenCalledOnce()
+  expect(controls.enterFirstPerson).not.toHaveBeenCalled()
   act(() => {
     vi.advanceTimersByTime(2000)
   })
   expect(persona.emote).toBeNull()
+  expect(controls.enterFirstPerson).toHaveBeenCalledOnce()
+  expect(camera.rotation.x).toBe(0.2)
   act(() => wave.click())
   act(() => persona.playEmote(Animations.Dance))
   act(() => {
     vi.advanceTimersByTime(2000)
   })
   expect(persona.emote).toBe(Animations.Dance)
+  expect(controls.enterFirstPerson).toHaveBeenCalledOnce()
 })
 
 test('chat starts enabled but preserves an explicit opt out', () => {
