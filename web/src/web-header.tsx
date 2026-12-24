@@ -278,7 +278,7 @@ export default class WebHeader extends Component<Props, State> {
             <ul>
               <li>
                 <form onSubmit={this.onSubmit}>
-                  <button type="button" class="pane-logo" aria-label="Expand both panes" aria-expanded={!this.props.mini} title="Expand both panes" onClick={this.expand}>
+                  <button type="button" class="pane-logo" aria-label="Expand both panes" aria-expanded={!this.props.mini} title="Click to open Menu" onClick={this.expand}>
                     <img src="/images/Voxels_logo_128.png" width="16" height="16" alt="" />
                   </button>
                   <input name="q" value={query} type="search" onInput={this.onInput} placeholder="Search" />
