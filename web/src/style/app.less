@@ -791,6 +791,14 @@ header.menu {
   }
 }
 
+main.watching > header.menu.mini {
+  width: fit-content;
+
+  input {
+    display: none;
+  }
+}
+
 header.menu .menu-toggle {
   display: none;
 }
@@ -1039,6 +1047,27 @@ main {
   transition: transform 200ms ease-out;
 }
 
+main > .showbox-restore {
+  grid-area: 1 / 3;
+  place-self: start end;
+  z-index: 3;
+  padding: 0.5rem 1rem;
+
+  @media @wide {
+    & + .page:not(.mini) {
+      margin-top: 3rem;
+      min-height: 0;
+      height: auto;
+    }
+  }
+
+  @media @narrow {
+    grid-column: 1;
+    margin: var(--floor-top, 0.5rem) var(--floor-right, 0.5rem);
+    min-height: 44px;
+  }
+}
+
 .page.play:not(.mini) {
   transform: translateX(120%);
   pointer-events: none;
@@ -1158,6 +1187,12 @@ body.locked main > .page:has(.parcel-page.mini) {
     > .page {
       grid-column: 1;
       grid-row: 3;
+
+      &:has(> .showbox-broadcast-mount) {
+        min-height: 0;
+        overflow-y: auto;
+        padding: 1rem;
+      }
     }
   }
 }
@@ -5044,6 +5079,10 @@ main:has(.worldmap) {
 
 // desktop: one row, bottom left
 @media @wide {
+  main:has(> .page > .showbox-broadcast-mount) .canvasdom div.chat {
+    max-width: calc(100% - 25rem);
+  }
+
   .canvasdom div.chat {
     position: fixed;
     max-height: calc(50vh - 0.5rem);
@@ -5623,6 +5662,11 @@ main.floor {
   }
 }
 
+// The phone dock has its own chat. Keep the world toolbar out of the tab order.
+body:has(> [data-showbox-dock]) .canvasdom div.chat {
+  display: none;
+}
+
 // Aside bottom bar
 
 @media (pointer: coarse) and (orientation: landscape) {
@@ -5639,8 +5683,8 @@ main.floor {
   body:has(main.quest #renderCanvas) {
     overflow: hidden;
 
-    > :not(main),
-    main > :not(.client):not(.canvasdom),
+    > :not(main):not([data-showbox-dock]),
+    main > :not(.client):not(.canvasdom):not(.showbox-restore),
     main:not(.quest) .canvasdom > :not(.parcel-location),
     .parcel-location > :not(strong) {
       display: none !important;

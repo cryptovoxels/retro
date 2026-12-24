@@ -1,9 +1,10 @@
 import { decodeCoords } from '../../../common/helpers/utils'
+import { getCoordsFromURL } from '../../../src/utils/helpers'
 import { spaceW } from '../../../src/utils/space-w'
 
 export function getCoords() {
   if (typeof location === 'undefined') return ''
-  return new URLSearchParams(location.search).get('coords') || ''
+  return getCoordsFromURL() || ''
 }
 
 export function isPlayPath(path?: string) {
@@ -53,7 +54,7 @@ export async function naviportHere(urlOrCoords: string, spaceId?: string) {
   let c = urlOrCoords
   if (urlOrCoords.includes('coords=')) {
     try {
-      c = new URL(urlOrCoords, location.origin).searchParams.get('coords') || ''
+      c = getCoordsFromURL(new URL(urlOrCoords, location.origin).search.slice(1)) || ''
     } catch {
       return
     }

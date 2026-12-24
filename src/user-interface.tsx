@@ -62,7 +62,6 @@ import { togglePopout } from './ui/interact/popout'
 import { HelpOverlay } from './ui/interact/help'
 import { FirstTimeInstructions } from '../web/src/components/first-time-instructions'
 import { BroadcastSidebarTab } from '../web/src/broadcast-sidebar-tab'
-import { ShowboxBroadcastPane } from '../web/src/showbox-broadcast-pane'
 import MobileButtons from './ui/mobile/buttons'
 import OpenLink from './ui/open-link'
 import { BuildTab } from './ui/overlay/build-tab/build-tab'
@@ -321,7 +320,6 @@ export default class UserInterface extends Component<UserInterfaceProps, UserInt
     chatSettings.addEventListener('changed', this.onChatSettingsChange)
     voiceSettings.addEventListener('changed', this.onVoiceSettingsChange)
 
-    // showbox attachBroadcastPanel only flips the signal; keep this.state.pane in sync so .ui-pane mounts
     this.uiPaneDispose = effect(() => {
       const p = uiPane.value as UIPanes | undefined
       sidebarClosed.value
@@ -850,8 +848,6 @@ export default class UserInterface extends Component<UserInterfaceProps, UserInt
       }
       case 'help':
         return <HelpOverlay scene={this.props.scene} />
-      case 'broadcast':
-        return <ShowboxBroadcastPane />
       default:
         return null
     }

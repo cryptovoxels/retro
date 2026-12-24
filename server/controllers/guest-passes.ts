@@ -4,7 +4,7 @@ import { Express, Response } from 'express'
 import { SignJWT, decodeJwt } from 'jose'
 import { PassportStatic } from 'passport'
 import authParcel from '../auth-parcel'
-import { showboxGuestPlayCoordsFromRecord, showboxHostPlayCoordsFromRecord, showboxHostPlayQuery } from '../../common/helpers/parcel-helper'
+import { guestQuery, showboxGuestPlayCoordsFromRecord, showboxHostPlayCoordsFromRecord, showboxHostPlayQuery } from '../../common/helpers/parcel-helper'
 import { FeatureRecord } from '../../common/messages/feature'
 import Parcel from '../parcel'
 import { Db } from '../pg'
@@ -52,16 +52,6 @@ function lightBroadcastPath(parcelId: number, featureUuid: string, guestPass?: s
   if (host) qs.set('host', '1')
   if (guestPass) qs.set('guest_pass', guestPass)
   return `/golive/broadcast?${qs.toString()}`
-}
-
-// Broadcaster session only (/live/:token -> /play). Not for audience share links.
-// isolate + distance=close keep one parcel loaded; ui=off drops HUD so mobile can run live + showbox video.
-function guestBroadcastPlayQuery(parcelLocation: string, featureUuid: string, userAgent: string, guestPass?: string, guestFresh = false): string {
-  const qs = new URLSearchParams({ coords: parcelLocation, show: featureUuid, isolate: 'true', distance: 'close' })
-  if (guestPass) qs.set('guest_pass', guestPass)
-  if (guestFresh) qs.set('guest_fresh', '1')
-  if (isMobileUserAgent(userAgent)) qs.set('ui', 'off')
-  return qs.toString()
 }
 
 function showboxFeature(parcel: Parcel, featureUuid: string) {
@@ -472,7 +462,7 @@ export default function GuestPassesController(db: Db, passport: PassportStatic, 
           return res.redirect(302, `/play?${showboxHostPlayQuery(showboxHostPlayCoords(parcel, pass.feature_uuid), pass.feature_uuid, isMobileUserAgent(ua))}`)
         }
         if (light) return res.redirect(302, lightBroadcastPath(pass.parcel_id, pass.feature_uuid, token))
-        const playQs = guestBroadcastPlayQuery(showboxGuestPlayCoords(parcel, pass.feature_uuid), pass.feature_uuid, ua, token)
+        const playQs = guestQuery(showboxGuestPlayCoords(parcel, pass.feature_uuid), pass.feature_uuid, isMobileUserAgent(ua), token)
         return res.redirect(302, `/play?${playQs}`)
       }
 
@@ -496,7 +486,7 @@ export default function GuestPassesController(db: Db, passport: PassportStatic, 
         const lightQs = new URLSearchParams({ parcel: String(pass.parcel_id), show: pass.feature_uuid, light: '1', guest_fresh: '1' })
         return res.redirect(302, `/golive/broadcast?${lightQs.toString()}`)
       }
-      const playQs = guestBroadcastPlayQuery(showboxGuestPlayCoords(parcel, pass.feature_uuid), pass.feature_uuid, ua, undefined, true)
+      const playQs = guestQuery(showboxGuestPlayCoords(parcel, pass.feature_uuid), pass.feature_uuid, isMobileUserAgent(ua), undefined, true)
       res.redirect(302, `/play?${playQs}`)
     } catch (err) {
       // Don't let an async throw hang the request into a proxy 503. Log the real cause and fail soft.

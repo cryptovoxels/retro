@@ -1,5 +1,5 @@
 import { decodeJwt } from 'jose'
-import type { Room } from 'livekit-client'
+import { EngineEvent, Room, RoomEvent } from 'livekit-client'
 
 export const LIVEKIT_URL = 'https://voxels-7pvk06qt.livekit.cloud'
 export const BROADCAST_RECONNECT_MAX = 5
@@ -8,6 +8,29 @@ export const BROADCAST_CAMERA_STRIKES = 3
 export const BROADCAST_CAMERA_ENDED_DELAY_MS = 2000
 export const BROADCAST_LIVE_GRACE_MS = 15000
 export const BROADCAST_HEALTH_POLL_MS = 4000
+
+export function showboxRoom() {
+  const room = new Room()
+  const setup = () => {
+    const subscriber = room.engine.pcManager?.subscriber
+    if (!subscriber) return
+    // LiveKit drops sctp-init on later offers. Chromium 148 rejects that change
+    // even when the answer never accepted it. Use ordinary SCTP from the start.
+    const apply = subscriber.setRemoteDescription.bind(subscriber)
+    subscriber.setRemoteDescription = (offer) => {
+      if (offer.sdp?.includes('a=sctp-init:')) {
+        offer = { ...offer, sdp: offer.sdp.replace(/^a=sctp-init:.*\r?\n?/gm, '') }
+      }
+      return apply(offer)
+    }
+  }
+  // LiveKit 1.x replaces the constructor's engine when connect() starts.
+  room.on(RoomEvent.SignalConnected, () => {
+    setup()
+    room.engine.on(EngineEvent.TransportsCreated, setup)
+  })
+  return room
+}
 
 export function publishedVideoTrack(room: Room | null): any {
   const lp = (room as any)?.localParticipant

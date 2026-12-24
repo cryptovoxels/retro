@@ -20,12 +20,7 @@ const MAX_PARCELS = 40
 
 function hostPlayHref(parcel: SimpleParcelRecord, feature: { uuid: string; position?: number[] | null; rotation?: number[] | null }) {
   const coords = showboxHostPlayCoordsFromRecord(parcel, feature)
-  return `/play?${showboxHostPlayQuery(coords, feature.uuid, false)}`
-}
-
-function hostGoLiveHref(row: ShowboxRow) {
-  if (isMobile()) return `/golive/broadcast?parcel=${row.parcelId}&show=${row.featureUuid}&host=1`
-  return row.href
+  return `/play?${showboxHostPlayQuery(coords, feature.uuid, isMobile())}`
 }
 
 function parcelLabel(p: SimpleParcelRecord) {
@@ -156,10 +151,6 @@ export default function GoLive() {
     }
   }, [wallet, signedIn])
 
-  useEffect(() => {
-    if (rows?.length === 1) window.location.href = hostGoLiveHref(rows[0])
-  }, [rows])
-
   if (!signedIn) {
     return (
       <section>
@@ -171,16 +162,6 @@ export default function GoLive() {
   }
 
   if (rows === null) {
-    return (
-      <section>
-        <h1>Go live</h1>
-        <p>Your parcels with a Showbox</p>
-        <Spinner size={24} />
-      </section>
-    )
-  }
-
-  if (rows.length === 1) {
     return (
       <section>
         <h1>Go live</h1>
@@ -203,8 +184,11 @@ export default function GoLive() {
             {row.via === 'collab' ? ' (collab)' : ''}
           </h2>
           <p>
-            <a class="buttonish primary" href={hostGoLiveHref(row)}>
-              Go live
+            <a class="buttonish primary" href={`/golive/broadcast?parcel=${row.parcelId}&show=${row.featureUuid}&host=1`}>
+              Camera and chat
+            </a>{' '}
+            <a class="buttonish" href={row.href}>
+              Join in world
             </a>
           </p>
         </section>

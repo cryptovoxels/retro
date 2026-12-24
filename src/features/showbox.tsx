@@ -16,20 +16,36 @@ import {
   livekitRoomState,
   publishedVideoTrack,
   saveShowboxPublisherIdentity,
+  showboxRoom,
   showboxTokenUrlWithIdentity,
 } from '../../common/helpers/showbox-broadcast-health'
-import { showboxAudioConstraints, showboxRoomHint, SHOWBOX_ROOM_OPTIONS, type ShowboxAudioMode } from '../../common/helpers/showbox-audio-constraints'
+import {
+  attachAudio,
+  captureError,
+  detachAudio,
+  micAction,
+  micLive,
+  micTrack,
+  pauseAudio,
+  setMic,
+  showboxAudioConstraints,
+  showboxRoomHint,
+  SHOWBOX_ROOM_OPTIONS,
+  watchMic,
+  type AudioPlayers,
+  type ShowboxAudioMode,
+} from '../../common/helpers/showbox-audio-constraints'
 import { VideoFxProcessor, FX_PALETTES, FX_DEFAULT_PALETTE, VIDEO_FX, type FxAudio } from '../../common/helpers/showbox-video-fx'
 import ParcelHelper, { showboxAudiencePlayCoordsFromRecord, showboxFanSharePlayQuery, showboxHostPlayCoordsFromRecord, showboxHostPlayQuery } from '../../common/helpers/parcel-helper'
 import { exitPointerLock } from '../../common/helpers/ui-helpers'
 import { duckRadio, setRadioBroadcasting, unduckRadio } from '../../web/src/radio/global'
-import { broadcastDockEl, broadcastLiveStartedAt, broadcastShowboxUuid, closeBroadcastSidebar, sidebarClosed, uiAsideTick } from '../store'
-import { consumeGuestFreshFromUrl, maybeRefreshGuestJwt } from '../../common/helpers/guest-pass-client'
+import { broadcastDockEl, broadcastLiveStartedAt, broadcastShowboxUuid, closeBroadcastSidebar, restoreShowbox } from '../store'
+import { consumeGuestFreshFromUrl, guestLink, inviteUrl, maybeRefreshGuestJwt, shareLink } from '../../common/helpers/guest-pass-client'
 import { cohostPaneRects, MAX_COHOST_PANES } from '../../common/helpers/cohost-panes'
 import { encodeCoords } from '../../common/helpers/utils'
 import { ShowboxRecord } from '../../common/messages/feature'
 import { effect } from '@preact/signals'
-import { Room, RoomEvent, Track, createLocalScreenTracks, createLocalTracks, createLocalVideoTrack } from 'livekit-client'
+import { DataPacket_Kind, type Room, RoomEvent, type RemoteAudioTrack, Track, TrackEvent, createLocalScreenTracks, createLocalTracks, createLocalVideoTrack } from 'livekit-client'
 import { app, AppEvent } from '../../web/src/state'
 import { PanelType } from '../../web/src/components/panel'
 import { chatLine } from '../../web/src/shard-chat'
@@ -59,7 +75,8 @@ const MAX_VOLUME = 1
 const VOLUME_REFRESH_INTERVAL = 200
 const VIEWER_RETRY_INTERVAL = 20_000
 const STREAM_ATTACH_RETRY_MS = 2000
-const STREAM_ATTACH_RECONNECT_AFTER = 5
+// A cold LiveKit subscription can take over 16 seconds even after the room connects.
+const STREAM_ATTACH_RECONNECT_AFTER = 15
 const VIEWER_MILESTONES = [10, 25, 50] as const
 // How long a joining co-host shows the "connecting" card while waiting for the host's video.
 const COHOST_CONNECT_GRACE_MS = 8000
@@ -102,6 +119,8 @@ function celebrateMoves(n: number, uuid: string) {
 }
 
 const mobile = isMobile()
+const canShareScreen = !mobile && typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getDisplayMedia
+const screenEnded = (track: any) => track.source === Track.Source.ScreenShareAudio && track.mediaStreamTrack.readyState === 'ended'
 const LANDSCAPE_MESH_W = 640
 const LANDSCAPE_MESH_H = 360
 const PORTRAIT_MESH_W = 360
@@ -127,15 +146,6 @@ function drawVideoCover(ctx: CanvasRenderingContext2D, src: CanvasImageSource, d
 function isRoomFullError(e: unknown) {
   const msg = (e instanceof Error ? e.message : String(e ?? '')).toLowerCase()
   return msg.includes('room is full') || (msg.includes('participant') && (msg.includes('limit') || msg.includes('max') || msg.includes('full')))
-}
-
-// getUserMedia failure -> plain-language nudge. Showbox is a video feature, so audio-only is not an option here.
-function cameraErrorMessage(e: unknown): string {
-  const name = (e as { name?: string } | null)?.name ?? ''
-  if (name === 'NotAllowedError' || name === 'SecurityError') return 'camera blocked - allow camera access in your browser, then go live again.'
-  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'no camera found - plug one in or tick "use screenshare instead". for audio only, drop a Boombox.'
-  if (name === 'NotReadableError' || name === 'AbortError') return 'your camera is busy in another app - close it and try again.'
-  return 'could not start your camera - check browser permissions, then go live again.'
 }
 
 // Mobile: facingMode beats enumerated deviceId (first cam is often back/wide and stretches). Matches flip camera.
@@ -253,6 +263,7 @@ function guestPassToken(): string | null {
 }
 
 function isGuestForShowbox(uuid: string): boolean {
+  if (new URLSearchParams(location.search).get('host') === '1') return false
   const showMatch = showboxJoinShowUuid() === uuid.toLowerCase()
   if (isSyntheticGuestWallet()) {
     const payload = guestJwtPayload()
@@ -289,8 +300,7 @@ function showboxFeatureCoords(feature: Showbox) {
 // Fan link for the share panel (copy, post on x, mobile share sheet).
 function audienceShowUrl(feature: Showbox): string {
   const { parcel, f } = showboxFeatureCoords(feature)
-  const coords = showboxAudiencePlayCoordsFromRecord(parcel, f)
-  return `${window.location.origin}/play?${showboxFanSharePlayQuery(coords, feature.uuid)}`
+  return `${window.location.origin}/play?${showboxFanSharePlayQuery(parcel, { ...f, scale: [feature.scale.x] }, feature.uuid)}`
 }
 
 // Owner/co-host join link. Keeps your normal login - just lands at the showbox and opens the broadcast dock.
@@ -370,7 +380,6 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
   broadcastRoom: Room | null = null
   scaleAspectLocked = true // screens keep their aspect ratio by default (editor lock + corner-resize honor this)
   broadcastPanel: HTMLDivElement | null = null
-  broadcastPanelSidebar = false
   broadcastChatDispose: (() => void) | null = null
   thumbCanvas: HTMLCanvasElement | null = null
   thumbInterval: ReturnType<typeof setInterval> | null = null
@@ -378,7 +387,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
   liveStartedAt: number | null = null
   audioMeterRaf: number | null = null
   audioMeterCtx: AudioContext | null = null
-  streamAudioEls: HTMLAudioElement[] = []
+  players: AudioPlayers = new Map()
   streamSpatialByEl = new Map<HTMLAudioElement, SpatialAudio>()
   streamVolumeInterval: ReturnType<typeof setInterval> | null = null
   hasActiveVideo = false
@@ -389,7 +398,6 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
   cohostCanvas: HTMLCanvasElement | null = null
   cohostCompositeEl: HTMLVideoElement | null = null
   cohostCompositeRaf: number | null = null
-  cohostMonitorEls: HTMLAudioElement[] = []
   cohostCompositeAttached = false
   syncCohostPreview: (() => void) | null = null
   cohostCompositeRetryRaf: number | null = null
@@ -413,7 +421,9 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
   syncMobilePreviewDock: (() => void) | null = null
   broadcastLiveTracks: any[] | null = null
   broadcastLiveVideoTrack: any = null
-  broadcastLiveAudioTrack: any = null
+  micChanged: (() => void) | null = null
+  syncMic: (() => void) | null = null
+  syncBreak: (() => void) | null = null
   broadcastReconnectAttempts = 0
   broadcastReconnecting = false
   broadcastDisconnectStrikes = 0
@@ -431,7 +441,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
   // same identity, and comparing only the id left mirrors frozen on the dead element
   mirrorVideoTrack: any = null
   angleVideoTrack: any = null
-  anglePanel: HTMLDivElement | null = null
+  anglePanel: HTMLDialogElement | null = null
   viewerRetryInterval: ReturnType<typeof setInterval> | null = null
   viewerReconnectAttempts = 0
   viewerReconnecting = false
@@ -453,7 +463,8 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
   intermission: ShowboxIntermission | null = null
   intermissionRaf: number | null = null
   intermissionCanvas: HTMLCanvasElement | null = null
-  intermissionPrevMic = false
+  pausedAudio = new Set<MediaStreamTrack>()
+  ownBreak = false
   intermissionStatusInterval: ReturnType<typeof setInterval> | null = null
   // video FX (prototype): live audio analysis (level + bass/mid/treble + beat-punch envelope) tapped
   // from the dock meter, read by the fx processor so the visuals dance to the music; the active processor.
@@ -525,7 +536,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
   angleTrackNames(): string[] {
     return this.parcel
       .getFeaturesByType('showbox')
-      .filter((b: any) => b?.description?.angleMode)
+      .filter((b: any) => b.isAngleMirror())
       .map((b) => b.uuid)
   }
 
@@ -546,6 +557,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       if (!this.hasActiveVideo) this.scheduleStreamAttachRetry()
       return
     }
+    this.stopAudio()
     this.stopStreamAttachRetry()
     if (!this.hasActiveVideo) {
       this.setPreview()
@@ -615,6 +627,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
   // walk up to an angle mirror and push your camera straight to it (video only, no audio, no __showbox_live).
   // published on the viewer room - its token already grants canPublish for authorized users.
   async startAngleBroadcast(deviceId?: string, useScreen = false): Promise<boolean> {
+    const panel = this.anglePanel
     // capture first, in the click gesture - getDisplayMedia only opens the OS picker when called synchronously inside it.
     let track: any
     try {
@@ -629,26 +642,17 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       console.error('showbox: angle capture failed', e)
       return false
     }
-    if (!track) return false // screenshare picker can resolve empty - never publish undefined
-    return this.publishAngleTrack(track)
+    if (!track) return false
+    return this.publishAngleTrack(track, () => !panel || (this.anglePanel === panel && panel.open))
   }
 
   // publish an already-captured track to this mirror. split out so the capture can happen in-gesture (see shareScreenToSecondScreen).
-  async publishAngleTrack(track: any): Promise<boolean> {
-    if (this.angleVideoTrack) {
-      try {
-        track.stop()
-      } catch {}
-      return true
-    }
-    if (!this.livekitRoom) await this.connectViewer()
+  async publishAngleTrack(track: any, current: () => boolean): Promise<boolean> {
+    if (!this.livekitRoom && !this.disposed && current()) await this.connectViewer()
     const lp = (this.livekitRoom as any)?.localParticipant
-    if (!lp) {
-      // viewer room never came up (token/connect failed) - don't leave the capture running
-      console.error('showbox: angle publish skipped, no viewer room')
-      try {
-        track.stop()
-      } catch {}
+    const cancelled = () => this.disposed || !current() || track.mediaStreamTrack?.readyState === 'ended'
+    if (!lp || cancelled() || this.hasAngleFeed()) {
+      track.stop()
       return false
     }
     this.angleVideoTrack = track
@@ -659,11 +663,21 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       try {
         track.stop()
       } catch {}
-      this.angleVideoTrack = null
+      if (this.angleVideoTrack === track) this.angleVideoTrack = null
+      return false
+    }
+    if (this.angleVideoTrack !== track || cancelled()) {
+      if (this.angleVideoTrack === track) this.stopAngleBroadcast()
       return false
     }
     // browser "stop sharing" bar (or a yanked camera) ends the track - drop back to idle so the screen isn't frozen.
-    track.mediaStreamTrack?.addEventListener('ended', () => this.stopAngleBroadcast())
+    track.mediaStreamTrack?.addEventListener(
+      'ended',
+      () => {
+        if (this.angleVideoTrack === track) this.stopAngleBroadcast()
+      },
+      { once: true },
+    )
     this.attachVideoToMesh(track.attach() as HTMLVideoElement, true)
     this.mirrorVideoIdentity = this.uuid
     this.stopStreamAttachRetry()
@@ -681,26 +695,9 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       this.closeAnglePanel()
       return
     }
-    exitPointerLock()
-    const panel = document.createElement('div')
+    const panel = document.createElement('dialog')
     this.anglePanel = panel
-    Object.assign(panel.style, {
-      position: 'fixed',
-      zIndex: '999999',
-      top: '50%',
-      left: '50%',
-      transform: 'translate(-50%, -50%)',
-      width: mobile ? 'calc(100vw - 2rem)' : '320px',
-      background: '#0d0d0d',
-      color: '#f5f5f0',
-      padding: '1rem',
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '0.75rem',
-      fontFamily: '"Source Code Pro", monospace',
-      fontSize: mobile ? '15px' : '13px',
-      boxShadow: '0 4px 24px rgba(0,0,0,0.6)',
-    })
+    panel.style.width = mobile ? 'calc(100vw - 2rem)' : '320px'
 
     const title = document.createElement('div')
     title.textContent = cameraOnly ? 'add camera' : 'second screen'
@@ -708,7 +705,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     title.style.fontSize = mobile ? '16px' : '14px'
 
     const hint = document.createElement('small')
-    hint.textContent = cameraOnly ? 'pick a camera. video only, no audio.' : 'share a screen or add a camera. video only, no audio.'
+    hint.textContent = cameraOnly || !canShareScreen ? 'pick a camera. video only, no audio.' : 'share a screen or add a camera. video only, no audio.'
     hint.style.color = '#888'
 
     const sel = document.createElement('select')
@@ -724,7 +721,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     shareScreenBtn.type = 'button'
     shareScreenBtn.textContent = 'share screen'
     Object.assign(shareScreenBtn.style, btnStyle, { flex: '1' }) // shares the idle button row
-    if (mobile || cameraOnly) shareScreenBtn.style.display = 'none' // phone screenshare is unreliable; cameraOnly hides it entirely
+    if (!canShareScreen || cameraOnly) shareScreenBtn.style.display = 'none'
 
     const addCameraBtn = document.createElement('button')
     addCameraBtn.type = 'button'
@@ -745,6 +742,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       addCameraBtn.disabled = true
       status.textContent = useScreen ? 'pick a screen...' : 'starting camera...'
       const ok = await this.startAngleBroadcast(useScreen ? undefined : sel.value || undefined, useScreen)
+      if (this.anglePanel !== panel) return
       if (ok) {
         this.closeAnglePanel()
       } else {
@@ -756,19 +754,13 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     shareScreenBtn.onclick = () => start(true)
     addCameraBtn.onclick = () => start(false)
 
-    const cancel = document.createElement('button')
-    cancel.type = 'button'
-    cancel.textContent = 'cancel'
-    Object.assign(cancel.style, { background: 'transparent', color: '#888', border: '0', padding: '4px 0', cursor: 'pointer', fontFamily: 'inherit', textDecoration: 'underline' })
-    cancel.onclick = () => this.closeAnglePanel()
-
     if (this.angleVideoTrack) {
-      panel.append(title, stopBtn, cancel)
+      panel.append(title, stopBtn)
     } else {
       const btnRow = document.createElement('div')
       Object.assign(btnRow.style, { display: 'flex', gap: '0.5rem' })
       btnRow.append(shareScreenBtn, addCameraBtn)
-      panel.append(title, hint, sel, btnRow, status, cancel)
+      panel.append(title, hint, sel, btnRow, status)
       navigator.mediaDevices.enumerateDevices().then((devices) => {
         devices
           .filter((d) => d.kind === 'videoinput')
@@ -780,13 +772,13 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
           })
       })
     }
-    document.body.appendChild(panel)
+    this.dockDialog(panel)
   }
 
   stopAngleBroadcast(silent = false) {
     if (!this.angleVideoTrack) return
     try {
-      ;(this.livekitRoom as any)?.localParticipant?.unpublishTrack(this.angleVideoTrack, true)
+      void this.livekitRoom?.localParticipant.unpublishTrack(this.angleVideoTrack, true).catch(() => {})
     } catch {}
     try {
       this.angleVideoTrack.stop()
@@ -802,45 +794,61 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     if (!this.hasActiveVideo) this.setPreview()
   }
 
+  dockDialog(panel: HTMLDialogElement) {
+    const angle = panel === this.anglePanel
+    if (!angle && !this.broadcastPanel) return
+    exitPointerLock()
+    panel.setAttribute('aria-label', panel.firstElementChild?.textContent || 'Showbox')
+    Object.assign(panel.style, {
+      position: 'fixed',
+      boxSizing: 'border-box',
+      minWidth: '0',
+      maxWidth: 'calc(100vw - 2rem)',
+      background: 'var(--bg)',
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '0.75rem',
+      fontFamily: '"Source Code Pro", monospace',
+      fontSize: mobile ? '15px' : '13px',
+    })
+    const cancel = document.createElement('button')
+    cancel.type = 'button'
+    cancel.textContent = 'cancel'
+    Object.assign(cancel.style, { background: 'transparent', color: 'var(--muted)', border: '0', padding: '4px 0', cursor: 'pointer', fontFamily: 'inherit', textDecoration: 'underline' })
+    cancel.onclick = () => panel.close()
+    panel.onclose = () => {
+      if (this.anglePanel === panel) this.anglePanel = null
+      panel.remove()
+      if (mobile) refreshMobileCanvasAfterReturn()
+    }
+    panel.append(cancel)
+    if (angle) panel.dataset.showboxDock = ''
+    const parent = angle ? document.body : this.broadcastPanel
+    parent?.appendChild(panel)
+    panel.showModal()
+  }
+
   // host quick-share from the dock: pick an idle second screen or drop a fresh one, then push your screen to it.
   // reusable - a "new" screen persists as a real feature, so next time it shows up as "existing".
   openShareScreenChooser() {
-    const mirrors = (this.parcel.getFeaturesByType('showbox') as Showbox[]).filter((f) => f.isAngleMirror() && !f.angleVideoTrack)
+    const mirrors = (this.parcel.getFeaturesByType('showbox') as Showbox[]).filter((f) => f.isAngleMirror() && !f.hasAngleFeed())
     if (!mirrors.length) {
       if (!this.parcel.canEdit) return void app.showSnackbar("you can't add a screen on this parcel", PanelType.Warning)
       return void this.shareScreenToSecondScreen('new') // nothing to reuse - go straight to a new one
     }
 
-    exitPointerLock()
-    const panel = document.createElement('div')
-    Object.assign(panel.style, {
-      position: 'fixed',
-      zIndex: '999999',
-      top: '50%',
-      left: '50%',
-      transform: 'translate(-50%, -50%)',
-      width: '280px',
-      background: '#0d0d0d',
-      color: '#f5f5f0',
-      padding: '1rem',
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '0.5rem',
-      fontFamily: '"Source Code Pro", monospace',
-      fontSize: '13px',
-      boxShadow: '0 4px 24px rgba(0,0,0,0.6)',
-    })
+    const panel = document.createElement('dialog')
+    panel.style.width = '280px'
     const title = document.createElement('div')
     title.textContent = 'share a screen'
     title.style.fontWeight = 'bold'
-    const close = () => panel.remove()
     const mkBtn = (label: string, onClick: () => void) => {
       const b = document.createElement('button')
       b.type = 'button'
       b.textContent = label
       Object.assign(b.style, { background: 'var(--red)', color: '#fff', border: '0', padding: '8px', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 'bold' })
       b.onclick = () => {
-        close()
+        panel.close()
         onClick()
       }
       return b
@@ -848,13 +856,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     panel.append(title)
     if (this.parcel.canEdit) panel.append(mkBtn('new screen', () => void this.shareScreenToSecondScreen('new')))
     mirrors.forEach((m, i) => panel.append(mkBtn(`existing screen ${i + 1}`, () => void this.shareScreenToSecondScreen(m))))
-    const cancel = document.createElement('button')
-    cancel.type = 'button'
-    cancel.textContent = 'cancel'
-    Object.assign(cancel.style, { background: 'transparent', color: '#888', border: '0', padding: '4px 0', cursor: 'pointer', fontFamily: 'inherit', textDecoration: 'underline' })
-    cancel.onclick = close
-    panel.append(cancel)
-    document.body.appendChild(panel)
+    this.dockDialog(panel)
   }
 
   private sharingScreenPending = false
@@ -865,17 +867,20 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       app.showSnackbar("you can't add a screen on this parcel", PanelType.Warning)
       return
     }
-    if (this.sharingScreenPending) return // ignore a second click while a share is mid-flight
+    const room = this.broadcastRoom
+    if (!room || this.sharingScreenPending) return
+    const current = () => this.broadcastRoom === room
+    let track: any
     this.sharingScreenPending = true
     try {
       // capture the screen first, synchronously in the click gesture - else the OS picker silently no-ops and we leave a stray empty screen.
-      let track: any
       try {
         ;[track] = await createLocalScreenTracks({ audio: false })
       } catch {
         return // cancelled/blocked picker - spawn nothing
       }
       if (!track) return
+      if (!current()) return track.stop()
 
       let mirror: Showbox | null = target === 'new' ? null : target
       if (target === 'new') {
@@ -890,6 +895,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
           return
         }
         const feature = (await tool.spawn(pick, { ...Showbox.template, angleMode: true })) as Showbox | null
+        if (!current()) return track.stop()
         if (feature) {
           // land it right beside the primary stage screen, facing the same way, so it's in view and oriented - then drag/resize.
           const right = this.mesh ? this.mesh.getDirection(new BABYLON.Vector3(1, 0, 0)).normalize() : new BABYLON.Vector3(1, 0, 0)
@@ -907,8 +913,11 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         return
       }
       // publishAngleTrack owns the track from here (it stops it on its own failure paths) - don't double-stop.
-      const ok = await mirror.publishAngleTrack(track)
-      if (!ok) app.showSnackbar('could not start the screen share', PanelType.Warning)
+      const ok = await mirror.publishAngleTrack(track, current)
+      if (!ok && current()) app.showSnackbar('could not start the screen share', PanelType.Warning)
+    } catch {
+      track?.stop()
+      if (current()) app.showSnackbar('could not start the screen share', PanelType.Warning)
     } finally {
       this.sharingScreenPending = false
     }
@@ -952,7 +961,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       return
     }
     if (!this.livekitRoom) return
-    this.syncExistingStreamAudio()
+    this.syncAudio()
     if (this.isCohostMode()) {
       if (this.hasActiveVideo) return
       this.syncExistingCohostVideos()
@@ -982,15 +991,19 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     this.runCelebrate(n)
   }
 
-  // viewer side: the broadcaster's raise/drop arrives on this showbox's state slice. the host drives
-  // its own card locally (and would only echo its own patch), so it ignores this.
+  // Other publishers receive the same standby state as the audience.
   applyIntermissionState(next: ShowboxIntermission | null) {
-    if (this.broadcastRoom) return
+    if (this.ownBreak) return
     const cur = this.intermission
     const changed = !!cur !== !!next || (!!cur && !!next && cur.at !== next.at)
     if (!changed) return
     this.intermission = next
+    if (this.broadcastRoom) {
+      this.syncMic?.()
+      this.syncBreak?.()
+    }
     if (this.intermission) {
+      this.refreshStreamVolume()
       this.drawIntermissionCard()
     } else {
       this.stopIntermissionCard()
@@ -998,7 +1011,8 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       // the card replaced the mesh material but left cohostCompositeAttached=true, so updateCohostComposite
       // would skip re-pinning the composite and the viewer stays stuck on the card. force a re-attach.
       this.cohostCompositeAttached = false
-      this.reconcileActiveStream()
+      if (this.broadcastRoom) this.resumeShow()
+      else this.reconcileActiveStream()
     }
     // plain mirrors read the primary's flag - nudge them to repaint too
     this.refreshParcelMirrors()
@@ -1063,72 +1077,6 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     } catch {
       return 0
     }
-  }
-
-  guestLiveUrl(token: string) {
-    return `${window.location.origin}/live/${token}`
-  }
-
-  canManageGuestPasses() {
-    return this.parcel.canEdit
-  }
-
-  async fetchActiveGuestPassToken() {
-    try {
-      const r = await fetch(`/api/parcels/${this.parcel.id}/guest-passes?feature_uuid=${encodeURIComponent(this.uuid)}`, { credentials: 'include', cache: 'no-store' })
-      const j = await r.json().catch(() => null)
-      if (!r.ok || !j?.success) return null
-      const pass = (j.passes ?? []).find((p: any) => !p.revoked_at)
-      return pass?.token ?? null
-    } catch {
-      return null
-    }
-  }
-
-  async createGuestPassToken() {
-    if (!this.canManageGuestPasses()) return null
-    try {
-      const r = await fetch(`/api/parcels/${this.parcel.id}/guest-passes`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        cache: 'no-store',
-        body: JSON.stringify({ feature_uuid: this.uuid }),
-      })
-      const j = await r.json().catch(() => null)
-      if (!r.ok || !j?.success) return null
-      return j.pass?.token ?? null
-    } catch {
-      return null
-    }
-  }
-
-  async resolveGuestShareUrl() {
-    let token = await this.fetchActiveGuestPassToken()
-    if (!token && this.canManageGuestPasses()) {
-      token = await this.createGuestPassToken()
-      if (!token) app.showSnackbar('could not create guest link', PanelType.Warning)
-    }
-    if (!token) return null
-    return this.guestLiveUrl(token)
-  }
-
-  async shareShowUrl(url: string, text: string) {
-    if (navigator.share) {
-      try {
-        await navigator.share({ title: 'voxels show', text, url })
-      } catch (e) {
-        if ((e as DOMException)?.name !== 'AbortError') {
-          navigator.clipboard.writeText(url).catch(() => {})
-          app.showSnackbar('link copied - paste in your app', PanelType.Success)
-        }
-      } finally {
-        if (mobile) refreshMobileCanvasAfterReturn()
-      }
-      return
-    }
-    navigator.clipboard.writeText(url).catch(() => {})
-    app.showSnackbar('link copied - paste in your app', PanelType.Success)
   }
 
   stopMilestonePoll() {
@@ -1213,58 +1161,43 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     return window._audio
   }
 
-  effectiveStreamVolume() {
-    const parcelVol = this.audio?.parcelOut.gain.value ?? 1
-    return Math.min(1, Math.max(0, this.volume * parcelVol))
-  }
-
   refreshStreamVolume() {
-    const flatVol = this.effectiveStreamVolume()
-    for (const el of this.streamAudioEls) {
+    // Broadcasting ducks the parcel bus. Monitors still follow the listener's volume setting.
+    const gain = this.broadcastRoom ? this.audio?.getSettings().parcelAudioVolume : this.audio?.parcelOut.gain.value
+    const level = this.isIntermissionActive() ? 0 : this.volume
+    const volume = Math.min(1, Math.max(0, level * (gain ?? 1)))
+    for (const el of this.players.values()) {
       const spatial = this.streamSpatialByEl.get(el)
-      if (spatial) {
-        spatial.volume = this.volume
-      } else {
-        el.volume = flatVol
-      }
-    }
-    for (const el of this.cohostMonitorEls) {
-      el.volume = flatVol
+      if (spatial) spatial.volume = level
+      // LiveKit startAudio() unmutes every attached element, including spatial sources.
+      el.muted = !!spatial || volume === 0
+      el.volume = spatial ? 0 : volume
     }
   }
 
-  disposeStreamSpatial(el: HTMLAudioElement) {
-    const spatial = this.streamSpatialByEl.get(el)
-    if (!spatial) return
-    try {
-      spatial.dispose()
-    } catch {}
+  removeAudio(track: RemoteAudioTrack) {
+    const el = this.players.get(track)
+    if (!el) return
+    this.streamSpatialByEl.get(el)?.dispose()
     this.streamSpatialByEl.delete(el)
+    detachAudio(this.players, track)
+    if (!this.players.size) {
+      if (this.streamVolumeInterval) clearInterval(this.streamVolumeInterval)
+      this.streamVolumeInterval = null
+      unduckRadio(this)
+    }
   }
 
-  untrackStreamAudio(el: HTMLAudioElement) {
-    const i = this.streamAudioEls.indexOf(el)
-    if (i >= 0) this.streamAudioEls.splice(i, 1)
-    this.disposeStreamSpatial(el)
-    el.remove()
-  }
-
-  // removing a playing media element from the DOM does not stop it - the livekit track still
-  // feeds it. kill the source before dropping the element or the audio stacks up per re-attach.
-  silenceAudioEl(el: HTMLAudioElement) {
-    try {
-      el.pause()
-      el.srcObject = null
-    } catch {}
-    el.remove()
+  stopAudio() {
+    for (const track of this.players.keys()) this.removeAudio(track)
   }
 
   wireStreamSpatial(el: HTMLAudioElement) {
-    if (this.rolloffFactor <= 0 || !this.audio) return false
-    // createMediaElementSource throws if the element is already wired to WebAudio - fall back to flat volume.
+    if (this.rolloffFactor <= 0 || !this.audio || !el.srcObject) return
+    // Remote WebRTC audio needs a playing element, but only the stream source feeds the panner.
     try {
-      const source = BABYLON.Engine.audioEngine?.audioContext?.createMediaElementSource(el)
-      if (!source) return false
+      const source = BABYLON.Engine.audioEngine?.audioContext?.createMediaStreamSource(el.srcObject as MediaStream)
+      if (!source) return
       const spatial = this.audio.createSpatialAudio({
         name: 'feature/showbox/stream',
         outputBus: AudioBus.Parcel,
@@ -1272,65 +1205,38 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         absolutePosition: this.absolutePosition.clone(),
         rolloffFactor: this.rolloffFactor,
       })
-      spatial.volume = this.volume
+      spatial.volume = this.isIntermissionActive() ? 0 : this.volume
       this.streamSpatialByEl.set(el, spatial)
-      el.volume = 1
-      return true
-    } catch {
-      return false
-    }
+      el.muted = true
+    } catch {}
   }
 
-  // audience audio normally lands in the TrackSubscribed handler, but livekit can deliver the
-  // tracks before the __showbox_live patch arrives - that handler bails on the flag check and
-  // nothing else attaches audio, so the viewer gets a silent show. sync on every reconcile.
-  syncExistingStreamAudio() {
-    if (this.broadcastRoom || !this.livekitRoom || !wantsAudio()) return
-    if (!this.streamTargetsThisShowbox()) return
-    for (const p of (this.livekitRoom as any).participants?.values() ?? []) {
-      for (const pub of p.audioTracks?.values() ?? []) {
-        if (!pub.isSubscribed || !pub.track) continue
-        const els: any[] = pub.track.attachedElements ?? []
-        if (els.some((e) => this.streamAudioEls.includes(e))) continue
-        const el = pub.track.attach() as HTMLAudioElement
-        el.style.display = 'none'
-        document.body.appendChild(el)
-        this.trackStreamAudio(el, p.identity)
-        this.duckLive()
+  // Subscriptions and parcel state can arrive in either order. Keep one player per track.
+  syncAudio() {
+    const room = this.livekitRoom
+    const monitor = !!this.broadcastRoom
+    if (!room || !wantsAudio() || (monitor ? !this.isCohostMode() : !this.streamTargetsThisShowbox())) {
+      this.stopAudio()
+      return
+    }
+    const solo = this.isSoloGuestMode()
+    const selected = solo ? this.pickVideoSource()?.id : null
+    const stale = new Set(this.players.keys())
+    for (const p of room.participants.values()) {
+      if (monitor && !this.shouldPlayCohostAudio(p.identity)) continue
+      if (solo && p.identity !== selected) continue
+      for (const pub of p.audioTracks.values()) {
+        const track = pub.track as RemoteAudioTrack
+        if (!pub.isSubscribed || !track) continue
+        stale.delete(track)
+        const el = attachAudio(this.players, track)
+        if (el && !monitor) this.wireStreamSpatial(el)
       }
     }
+    for (const track of stale) this.removeAudio(track)
+    if (!this.players.size) return
+    if (!this.streamVolumeInterval) this.streamVolumeInterval = setInterval(() => this.refreshStreamVolume(), VOLUME_REFRESH_INTERVAL)
     this.startBroadcastAudio()
-  }
-
-  trackStreamAudio(el: HTMLAudioElement, identity?: string) {
-    if (identity) {
-      const prefix = cohostIdentityPrefix(identity)
-      for (let i = this.streamAudioEls.length - 1; i >= 0; i--) {
-        const old = this.streamAudioEls[i] as HTMLAudioElement & { dataset: { streamPrefix?: string } }
-        if (old.dataset?.streamPrefix === prefix) {
-          this.untrackStreamAudio(old)
-        }
-      }
-      el.dataset.streamPrefix = prefix
-    }
-    this.streamAudioEls.push(el)
-    if (!this.wireStreamSpatial(el)) {
-      el.volume = this.effectiveStreamVolume()
-    }
-    if (!this.streamVolumeInterval) {
-      this.streamVolumeInterval = setInterval(() => this.refreshStreamVolume(), VOLUME_REFRESH_INTERVAL)
-    }
-  }
-
-  stopStreamVolumePoll() {
-    if (this.streamVolumeInterval) {
-      clearInterval(this.streamVolumeInterval)
-      this.streamVolumeInterval = null
-    }
-    for (const el of [...this.streamAudioEls]) {
-      this.disposeStreamSpatial(el)
-    }
-    this.streamAudioEls = []
   }
 
   get guestMode(): GuestMode {
@@ -1425,15 +1331,16 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
 
   // Before we drop __showbox_live, check if another co-host is still publishing.
   hasOtherLivePublishers() {
-    const room = this.broadcastRoom ?? this.livekitRoom
-    if (!room) return false
-    try {
-      for (const p of (room as any).participants?.values() ?? []) {
-        for (const pub of p.videoTracks.values()) {
-          if (pub.track) return true
-        }
+    // The viewer room can already be playing a host the publisher room hasn't subscribed to.
+    const self = this.broadcastRoom?.localParticipant.identity
+    for (const room of [this.broadcastRoom, this.livekitRoom]) {
+      if (!room) continue
+      for (const p of room.participants.values()) {
+        if (self && cohostIdentityPrefix(p.identity) === cohostIdentityPrefix(self)) continue
+        if (p.audioTracks.size) return true
+        for (const pub of p.videoTracks.values()) if (!this.isAngleTrackName(pub.trackName)) return true
       }
-    } catch {}
+    }
     return false
   }
 
@@ -1463,86 +1370,39 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     this.broadcastCameraReconnectBtn = null
     this.broadcastLiveTracks = null
     this.broadcastLiveVideoTrack = null
-    this.broadcastLiveAudioTrack = null
+    this.micChanged = null
+    this.syncMic = null
+    this.syncBreak = null
     this.mobilePreviewVideoEl = null
     this.syncMobilePreviewDock = null
     this.mobileBroadcastHooksClear?.()
     this.mobileBroadcastHooksClear = null
   }
 
-  sidebarDock() {
-    return !mobile
-  }
-
   dismissBroadcastPanel() {
-    if (this.broadcastPanel && broadcastDockEl.el === this.broadcastPanel) broadcastDockEl.el = null
-    this.broadcastPanel?.remove()
+    const panel = this.broadcastPanel
+    if (!panel) return
+    if (panel.style.display === 'none') restoreShowbox.value = undefined
+    if (broadcastDockEl.el === panel) {
+      broadcastDockEl.el = null
+      closeBroadcastSidebar()
+    }
+    if (mobile) document.querySelector('main')?.removeAttribute('inert')
+    panel.remove()
     this.broadcastPanel = null
-    this.broadcastPanelSidebar = false
-    if (this.sidebarDock()) closeBroadcastSidebar()
-  }
-
-  applySidebarDockStyles(panel: HTMLDivElement) {
-    Object.assign(panel.style, {
-      position: 'relative',
-      zIndex: 'auto',
-      inset: 'auto',
-      top: 'auto',
-      right: 'auto',
-      left: 'auto',
-      bottom: 'auto',
-      transform: 'none',
-      width: '100%',
-      maxWidth: 'none',
-      maxHeight: 'none',
-      boxShadow: 'none',
-      // sidebar already pads and paints the column - don't stack the old overlay chrome
-      padding: '0',
-      background: 'transparent',
-      color: 'inherit',
-    })
   }
 
   attachBroadcastPanel(panel: HTMLDivElement) {
-    if (!this.sidebarDock()) {
+    panel.setAttribute('role', 'region')
+    panel.setAttribute('aria-label', 'Showbox')
+    if (mobile) {
+      panel.dataset.showboxDock = ''
+      document.querySelector('main')?.setAttribute('inert', '')
       document.body.appendChild(panel)
       return
     }
-    this.broadcastPanelSidebar = true
-    broadcastShowboxUuid.value = this.uuid
-    sidebarClosed.value = false
-    uiAsideTick.value++
-    this.applySidebarDockStyles(panel)
     broadcastDockEl.el = panel
-    let frames = 0
-    const attach = () => {
-      if (!this.broadcastPanel || this.broadcastPanel !== panel) return
-      const mount = document.getElementById('showbox-broadcast-mount')
-      if (mount) {
-        mount.appendChild(panel)
-        return
-      }
-      // ui=off / pane never mounted - don't spin forever, float over the world
-      if (++frames > 90) {
-        this.broadcastPanelSidebar = false
-        Object.assign(panel.style, {
-          position: 'fixed',
-          zIndex: '999999',
-          top: '12px',
-          right: '12px',
-          left: 'auto',
-          bottom: 'auto',
-          transform: 'none',
-          width: '340px',
-          maxHeight: 'calc(100vh - 24px)',
-          boxShadow: '0 4px 24px rgba(0,0,0,0.6)',
-        })
-        document.body.appendChild(panel)
-        return
-      }
-      requestAnimationFrame(attach)
-    }
-    attach()
+    broadcastShowboxUuid.value = this.uuid
   }
 
   restoreLiveDockUi() {
@@ -1581,20 +1441,26 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     window.persona?.voiceChat?.setBroadcasting(true)
     setRadioBroadcasting(true)
     window._audio?.setBroadcasting(true)
+    if (this.micChanged) this.syncMic = watchMic(room, this.micChanged)
     const bumpViewerCount = () => {
       const total = this.broadcastRoomParticipantCount()
       if (total > 0) this.onViewerCountTick?.(total)
     }
-    room.on(RoomEvent.ParticipantConnected, bumpViewerCount)
+    room.on(RoomEvent.ParticipantConnected, () => {
+      bumpViewerCount()
+      if (this.ownBreak) this.signalBreak(true)
+    })
     room.on(RoomEvent.ParticipantDisconnected, bumpViewerCount)
     room.on(RoomEvent.Disconnected, () => {
-      if (this.broadcastLost || !this.broadcastRoom) return
+      if (this.broadcastLost || this.broadcastRoom !== room || this.broadcastStopping) return
       this.maybeReconnectAfterDisconnect('connection lost')
     })
     const reconnected = (RoomEvent as any).Reconnected
     if (reconnected) {
       room.on(reconnected, () => {
-        if (this.broadcastLost) return
+        if (this.broadcastLost || this.broadcastRoom !== room) return
+        this.syncMic?.()
+        if (this.ownBreak) this.signalBreak(true)
         this.broadcastReconnecting = false
         this.broadcastReconnectAttempts = 0
         this.broadcastDisconnectStrikes = 0
@@ -1644,22 +1510,28 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     }
     await new Promise((r) => setTimeout(r, 1000 * this.broadcastReconnectAttempts))
     try {
+      if (this.broadcastLiveTracks !== tracks || this.broadcastStopping) return
       if (livekitRoomState(this.broadcastRoom) === 'reconnecting') {
         this.broadcastReconnecting = false
         return
       }
-      this.broadcastRoom?.disconnect()
+      await this.broadcastRoom?.disconnect(false)
       const res = await fetchShowboxRoomToken(showboxRoomTokenUrl(this.roomName(), true))
+      if (this.broadcastLiveTracks !== tracks || this.broadcastStopping) return
       if (!res?.token) throw new Error('no token')
       saveShowboxPublisherIdentity(this.roomName(), res.token)
-      const room = new Room()
+      const room = showboxRoom()
       this.broadcastRoom = room
       this.wireBroadcastRoom(room)
       await room.connect(LIVEKIT_URL, res.token)
-      this.parcel.sendStatePatch({ [this.uuid]: { live: 1 }, __showbox_live: this.uuid })
+      if (this.broadcastRoom !== room) return void room.disconnect()
       for (const t of tracks) {
+        if (this.broadcastRoom !== room) return
+        if (screenEnded(t)) continue
         await room.localParticipant.publishTrack(t)
       }
+      this.syncMic?.()
+      if (this.ownBreak) this.signalBreak(true)
       this.broadcastReconnecting = false
       this.broadcastReconnectAttempts = 0
       this.broadcastDisconnectStrikes = 0
@@ -1678,6 +1550,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     const room = this.broadcastRoom
     if (!room) return null
     if (this.broadcastReconnecting) return null
+    this.syncMic?.()
     const state = (room as any).state
     if (state === 'disconnected') {
       this.maybeReconnectAfterDisconnect('connection lost')
@@ -1726,6 +1599,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
   wireViewerRoom(room: Room) {
     room.on(RoomEvent.Disconnected, () => {
       if (this.livekitRoom !== room || this.disposed) return
+      this.stopAudio()
       if (this.broadcastRoom && !this.isCohostMode()) return
       this.maybeReconnectViewer('connection lost')
     })
@@ -1738,7 +1612,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         this.viewerDisconnectStrikes = 0
         if (this.broadcastRoom && this.isCohostMode()) {
           this.syncExistingCohostVideos()
-          this.syncExistingCohostAudio()
+          this.syncAudio()
           this.updateCohostComposite()
         } else {
           this.tryAttachExistingStream()
@@ -2009,35 +1883,6 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     return theirs !== myPub && theirs !== mySub
   }
 
-  trackCohostMonitor(el: HTMLAudioElement, identity?: string) {
-    if (identity) {
-      const prefix = cohostIdentityPrefix(identity)
-      for (let i = this.cohostMonitorEls.length - 1; i >= 0; i--) {
-        const old = this.cohostMonitorEls[i] as HTMLAudioElement & { dataset: { cohostPrefix?: string } }
-        if (old.dataset?.cohostPrefix === prefix) {
-          this.silenceAudioEl(old)
-          this.cohostMonitorEls.splice(i, 1)
-        }
-      }
-      el.dataset.cohostPrefix = prefix
-    }
-    el.volume = this.effectiveStreamVolume()
-    el.style.display = 'none'
-    document.body.appendChild(el)
-    this.cohostMonitorEls.push(el)
-    // going live tears down the viewer volume poll - restart it so monitors track parcel/showbox volume.
-    if (!this.streamVolumeInterval) {
-      this.streamVolumeInterval = setInterval(() => this.refreshStreamVolume(), VOLUME_REFRESH_INTERVAL)
-    }
-  }
-
-  clearCohostMonitor() {
-    for (const el of this.cohostMonitorEls) {
-      this.silenceAudioEl(el)
-    }
-    this.cohostMonitorEls = []
-  }
-
   stopCohostComposite() {
     if (this.cohostCompositeRetryRaf) {
       cancelAnimationFrame(this.cohostCompositeRetryRaf)
@@ -2054,7 +1899,6 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     this.cohostCanvas = null
     this.cohostCompositeAttached = false
     this.syncCohostPreview = null
-    this.clearCohostMonitor()
   }
 
   cohostPaneFor(key: string) {
@@ -2157,20 +2001,6 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         if (pub.isSubscribed && pub.track) this.routeCohostVideo(pub.track, p.identity)
       }
     }
-  }
-
-  syncExistingCohostAudio() {
-    if (!this.isCohostMode() || !this.livekitRoom || !this.broadcastRoom) return
-    // Re-attaching the same track makes a second <audio> element (= double audio). Clear first so
-    // this is safe to call from the subscribe handler, the viewer-connect finally, and go-live.
-    this.clearCohostMonitor()
-    for (const p of (this.livekitRoom as any).participants?.values() ?? []) {
-      if (!this.shouldPlayCohostAudio(p.identity)) continue
-      for (const pub of p.audioTracks?.values() ?? []) {
-        if (pub.isSubscribed && pub.track) this.trackCohostMonitor(pub.track.attach() as HTMLAudioElement, p.identity)
-      }
-    }
-    this.startBroadcastAudio()
   }
 
   updateCohostComposite() {
@@ -2296,7 +2126,10 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
   // rolloff). The base update() regenerates for non-transform props (rolloff/guestMode), which
   // disposes the feature and kills the broadcast for everyone - so skip it and just setCommon.
   update(props: Partial<any>) {
+    const resetAudio = 'rolloffFactor' in props && props.rolloffFactor !== this.rolloffFactor
     Object.assign(this.description, props)
+    if (resetAudio) this.stopAudio()
+    if (resetAudio || 'guestMode' in props) this.syncAudio()
     this.setCommon()
     if (this.isMirror()) {
       // toggled off angle mode while broadcasting one - drop the orphaned track
@@ -2334,6 +2167,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
   }
 
   onEnter = () => {
+    if (location.pathname.startsWith('/golive/broadcast')) return
     this.wireOnlineReconnect()
     if (isSyntheticGuestWallet()) consumeGuestFreshFromUrl((n) => app.setName(n))
     if (guestJwtPayload()?.guest_pass) {
@@ -2348,7 +2182,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     // Guest pass redirects with ?show=<uuid> - auto-open the broadcast dock so they don't have to find/click the panel.
     // Host links (?host=1) need a signed-in parcel owner - prompt login first if needed.
     // Wallet may still be loading from the jwt cookie when onEnter fires; retry after app state settles.
-    if (this.broadcastPanel) return
+    if (this.broadcastPanel || new URLSearchParams(location.search).get('watch') === '1') return
     const hostOrGuest = wantsHostJoin(this.uuid) || isGuestForShowbox(this.uuid)
     if (hostOrGuest && this.hostJoinAutoOpenStarted) return
     if (hostOrGuest) this.hostJoinAutoOpenStarted = true
@@ -2465,7 +2299,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       this.livekitRoom.disconnect()
       this.livekitRoom = null
       this.hasActiveVideo = false
-      this.stopStreamVolumePoll()
+      this.stopAudio()
       unduckRadio(this)
     }
   }
@@ -2521,7 +2355,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       this.streamAttachAttempts++
       if (this.streamAttachAttempts >= STREAM_ATTACH_RECONNECT_AFTER && this.livekitRoom && !this.viewerConnecting) {
         // nuking the viewer room mid-feed just unsubscribes and replays the flash loop
-        if (this.isMirror()) {
+        if (this.isMirror() || this.players.size) {
           this.streamAttachAttempts = 0
           return
         }
@@ -2558,7 +2392,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     this.stopAngleBroadcast(true)
     this.livekitRoom?.disconnect()
     this.livekitRoom = null
-    this.stopStreamVolumePoll()
+    this.stopAudio()
     this.stopCohostComposite()
     this.stopBroadcast(true)
     this.dismissBroadcastPanel()
@@ -2592,44 +2426,40 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     return `${m}:${s.toString().padStart(2, '0')}`
   }
 
-  // broadcaster raises the screen: mute the mic, broadcast the flag, draw the card. the camera keeps
-  // running underneath (the card material just covers it) - muting the livekit camera track ends the
-  // MediaStreamTrack and trips the "camera lost" health teardown, so we don't.
+  // The lightweight phone dock doesn't have a parcel state connection.
+  signalBreak(paused: boolean) {
+    void this.broadcastRoom?.localParticipant.publishData(new Uint8Array([Number(paused)]), DataPacket_Kind.RELIABLE, { topic: 'showbox-break:' + this.uuid }).catch(() => {})
+  }
+
   raiseIntermission(label: string, untilMs: number | null) {
     if (!this.broadcastRoom) return
-    const at = Date.now()
-    this.intermission = { label, until: untilMs, at }
+    this.ownBreak = true
+    this.intermission = { label, until: untilMs, at: Date.now() }
+    this.syncMic?.()
+    this.refreshStreamVolume()
+    this.signalBreak(true)
     try {
-      this.intermissionPrevMic = !!this.broadcastRoom.localParticipant.isMicrophoneEnabled
-    } catch {
-      this.intermissionPrevMic = false
-    }
-    try {
-      void this.broadcastRoom.localParticipant.setMicrophoneEnabled(false)
-    } catch {}
-    try {
-      this.parcel.sendStatePatch({ [this.uuid]: { intermission: { label, until: untilMs, at } } })
+      this.parcel.sendStatePatch({ [this.uuid]: { intermission: this.intermission } })
     } catch {}
     this.drawIntermissionCard()
     this.refreshParcelMirrors()
   }
 
-  // broadcaster drops the screen: clear the flag, restore the mic to whatever it was, let the normal
-  // reconcile repaint the live feed (the camera never stopped, so it comes back instantly).
   dropIntermission() {
-    if (!this.intermission) return
+    if (!this.ownBreak) return
+    this.ownBreak = false
     this.intermission = null
     this.stopIntermissionCard()
-    if (this.intermissionStatusInterval) {
-      clearInterval(this.intermissionStatusInterval)
-      this.intermissionStatusInterval = null
-    }
-    try {
-      void this.broadcastRoom?.localParticipant.setMicrophoneEnabled(this.intermissionPrevMic)
-    } catch {}
+    this.syncMic?.()
+    this.signalBreak(false)
     try {
       this.parcel.sendStatePatch({ [this.uuid]: { intermission: null } })
     } catch {}
+    this.resumeShow()
+  }
+
+  resumeShow() {
+    this.syncAudio()
     this.hasActiveVideo = false
     if (this.broadcastRoom && this.isCohostMode()) {
       // cohost shows (the default) render a composite, not a single element - force it back onto the mesh
@@ -2728,32 +2558,15 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
   // small setup dialog (modelled on the second-camera panel): pick a message + optional countdown,
   // then raise. coming back is a single tap on the dock button - no dialog.
   openIntermissionPanel(onConfirm: (label: string, untilMs: number | null) => void) {
-    exitPointerLock()
-    const panel = document.createElement('div')
-    Object.assign(panel.style, {
-      position: 'fixed',
-      zIndex: '999999',
-      top: '50%',
-      left: '50%',
-      transform: 'translate(-50%, -50%)',
-      width: mobile ? 'calc(100vw - 2rem)' : '320px',
-      background: '#0d0d0d',
-      color: '#f5f5f0',
-      padding: '1rem',
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '0.75rem',
-      fontFamily: '"Source Code Pro", monospace',
-      fontSize: mobile ? '15px' : '13px',
-      boxShadow: '0 4px 24px rgba(0,0,0,0.6)',
-    })
+    const panel = document.createElement('dialog')
+    panel.style.width = mobile ? 'calc(100vw - 2rem)' : '320px'
 
     const title = document.createElement('div')
     title.textContent = 'take a break'
     title.style.fontWeight = 'bold'
     title.style.fontSize = mobile ? '16px' : '14px'
 
-    const inputStyle: Record<string, string> = { width: '100%', background: '#1a1a1a', color: '#f5f5f0', border: '1px solid #333', padding: mobile ? '10px' : '6px' }
+    const inputStyle: Record<string, string> = { width: '100%', boxSizing: 'border-box', background: '#1a1a1a', color: '#f5f5f0', border: '1px solid #333', padding: mobile ? '10px' : '6px' }
     if (mobile) Object.assign(inputStyle, { fontSize: '16px', minHeight: '44px' })
 
     // pre-filled with the common case; type over it for "starting soon" or anything else.
@@ -2776,22 +2589,12 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     go.onclick = () => {
       const mins = parseFloat(minInput.value)
       const untilMs = !isNaN(mins) && mins > 0 ? Date.now() + mins * 60_000 : null
-      panel.remove()
-      if (mobile) refreshMobileCanvasAfterReturn()
+      panel.close()
       onConfirm(msgInput.value.trim() || 'be right back', untilMs)
     }
 
-    const cancel = document.createElement('button')
-    cancel.type = 'button'
-    cancel.textContent = 'cancel'
-    Object.assign(cancel.style, { background: 'transparent', color: '#888', border: '0', padding: '4px 0', cursor: 'pointer', fontFamily: 'inherit', textDecoration: 'underline' })
-    cancel.onclick = () => {
-      panel.remove()
-      if (mobile) refreshMobileCanvasAfterReturn()
-    }
-
-    panel.append(title, msgInput, minInput, go, cancel)
-    document.body.appendChild(panel)
+    panel.append(title, msgInput, minInput, go)
+    this.dockDialog(panel)
   }
 
   setPreview() {
@@ -2936,7 +2739,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       return
     }
 
-    const room = new Room()
+    const room = showboxRoom()
     this.livekitRoom = room
     this.wireViewerRoom(room)
 
@@ -2947,11 +2750,11 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         if (this.isAngleMirror() && _pub.trackName === this.uuid) this.refreshAngleVideo()
         return // angle feeds only land on their matching mirror
       }
+      if (track.kind === Track.Kind.Audio) {
+        this.syncAudio()
+        return
+      }
       if (this.broadcastRoom) {
-        if (this.isCohostMode() && track.kind === Track.Kind.Audio && this.shouldPlayCohostAudio(identity)) {
-          this.syncExistingCohostAudio()
-          return
-        }
         if (this.isCohostMode() && track.kind === Track.Kind.Video) {
           this.routeCohostVideo(track, identity)
           return
@@ -2962,20 +2765,11 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         if (this.mirrorsActiveStream() && track.kind === Track.Kind.Video) this.scheduleMirrorRefresh()
         return
       }
-      if (track.kind === Track.Kind.Audio) {
-        if (!wantsAudio()) return
-        const el = track.attach() as HTMLAudioElement
-        el.style.display = 'none'
-        document.body.appendChild(el)
-        this.trackStreamAudio(el, identity)
-        this.duckLive()
-        this.startBroadcastAudio()
-        return
-      }
       if (track.kind === Track.Kind.Video) {
         if (this.isCohostMode()) {
           this.routeCohostVideo(track, identity)
         } else {
+          this.syncAudio()
           const pick = this.pickVideoSource(false)
           if (pick) this.attachVideoToMesh(this.attachedVideoEl(pick.track), true)
         }
@@ -2992,18 +2786,15 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         if (this.isAngleMirror() && _pub.trackName === this.uuid) this.refreshAngleVideo()
         return
       }
+      if (track.kind === Track.Kind.Audio) {
+        this.removeAudio(track as RemoteAudioTrack)
+        return
+      }
       if (this.isMirror()) {
         if (track.kind === Track.Kind.Video) this.scheduleMirrorRefresh()
         return
       }
       if (this.broadcastRoom) {
-        if (this.isCohostMode() && track.kind === Track.Kind.Audio) {
-          track.detach().forEach((node) => {
-            const i = this.cohostMonitorEls.indexOf(node as HTMLAudioElement)
-            if (i >= 0) this.cohostMonitorEls.splice(i, 1)
-          })
-          return
-        }
         if (this.isCohostMode() && track.kind === Track.Kind.Video) {
           this.clearCohostVideoForIdentity(identity)
           this.updateCohostComposite()
@@ -3011,23 +2802,12 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         }
         return
       }
-      if (track.kind === Track.Kind.Audio) {
-        track.detach().forEach((node) => {
-          this.untrackStreamAudio(node as HTMLAudioElement)
-        })
-        if (!this.streamAudioEls.length) {
-          if (this.streamVolumeInterval) {
-            clearInterval(this.streamVolumeInterval)
-            this.streamVolumeInterval = null
-          }
-        }
-        unduckRadio(this)
-      }
       if (track.kind === Track.Kind.Video) {
         if (this.isCohostMode()) {
           this.clearCohostVideoForIdentity(identity)
           this.updateCohostComposite()
         } else {
+          this.syncAudio()
           const pick = this.pickVideoSource(false)
           if (pick) {
             this.attachVideoToMesh(this.attachedVideoEl(pick.track), true)
@@ -3043,6 +2823,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     })
 
     room.on(RoomEvent.AudioPlaybackStatusChanged, (playing) => {
+      if (this.livekitRoom !== room) return
       if (playing) {
         this.duckLive()
       } else {
@@ -3054,7 +2835,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       if (this.livekitRoom !== room) return
       if (this.broadcastRoom && this.isCohostMode()) {
         this.syncExistingCohostVideos()
-        this.syncExistingCohostAudio()
+        this.syncAudio()
         this.updateCohostComposite()
       } else if (!this.broadcastRoom) {
         this.tryAttachExistingStream()
@@ -3067,6 +2848,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         this.scheduleMirrorRefresh()
         return
       }
+      this.syncAudio()
       if (this.isCohostMode()) {
         this.updateCohostComposite()
         this.ensureShowboxLiveFlag()
@@ -3097,7 +2879,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       }
       if (this.isCohostMode() && this.broadcastRoom && this.livekitRoom) {
         this.syncExistingCohostVideos()
-        this.syncExistingCohostAudio()
+        this.syncAudio()
         this.updateCohostComposite()
       }
       if (!this.isCohostMode() && this.broadcastRoom && this.livekitRoom) {
@@ -3114,12 +2896,18 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
 
   // audience audio, pinnable from the header radio
   duckLive() {
-    duckRadio(this, `livekit:${this.roomName()}`, this.parcel.name || this.parcel.address || 'live show')
+    if (this.players.size) duckRadio(this, `livekit:${this.roomName()}`, this.parcel.name || this.parcel.address || 'live show')
   }
 
   startBroadcastAudio() {
     if (!this.livekitRoom || !wantsAudio()) return
-    this.livekitRoom.startAudio().catch(() => {})
+    if (this.isIntermissionActive()) {
+      this.refreshStreamVolume()
+      return
+    }
+    if (this.streamSpatialByEl.size) void BABYLON.Engine.audioEngine?.audioContext?.resume().catch(() => {})
+    this.livekitRoom.startAudio().catch(() => this.armGestureUnblock())
+    this.refreshStreamVolume()
     this.duckLive()
   }
 
@@ -3143,6 +2931,9 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     if (this.gestureUnblockArmed) return
     this.gestureUnblockArmed = true
     const unblock = () => {
+      window.removeEventListener('pointerdown', unblock)
+      window.removeEventListener('keydown', unblock)
+      window.removeEventListener('touchstart', unblock)
       this.gestureUnblockArmed = false
       this.startBroadcastAudio()
     }
@@ -3314,9 +3105,11 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
 
   stopBroadcast(silent = false) {
     // done broadcasting: hand the voice mic back to the avatar and bring the soundtrack back
-    window.persona?.voiceChat?.setBroadcasting(false)
-    setRadioBroadcasting(false)
-    window._audio?.setBroadcasting(false)
+    if (this.broadcastRoom) {
+      window.persona?.voiceChat?.setBroadcasting(false)
+      setRadioBroadcasting(false)
+      window._audio?.setBroadcasting(false)
+    }
     this.liveChatAnnounced = false
     this.walkAwayWarned = false
     this.stopMilestonePoll()
@@ -3329,25 +3122,37 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       void this.broadcastFxProcessor.destroy?.()
       this.broadcastFxProcessor = null
     }
-    if (this.intermission) this.intermission = null
-    this.stopIntermissionCard()
+    const endBreak = this.ownBreak
+    this.ownBreak = false
+    this.pausedAudio.clear()
+    if (endBreak || this.disposed) {
+      this.intermission = null
+      this.stopIntermissionCard()
+    }
     if (this.intermissionStatusInterval) {
       clearInterval(this.intermissionStatusInterval)
       this.intermissionStatusInterval = null
     }
-    try {
-      const patch: Record<string, any> = { [this.uuid]: { intermission: null } }
-      // only a real broadcaster clears the live flag; audience teardown must not nuke it for everyone
-      if (this.broadcastRoom && this.activeLiveShowboxUuid() === this.uuid && !othersLive) patch.__showbox_live = null
-      this.parcel.sendStatePatch(patch)
-    } catch {}
+    if (this.broadcastRoom) {
+      const patch: Record<string, any> = {}
+      if (endBreak) patch[this.uuid] = { intermission: null }
+      if (this.activeLiveShowboxUuid() === this.uuid && !othersLive) patch.__showbox_live = null
+      try {
+        if (Object.keys(patch).length) this.parcel.sendStatePatch(patch)
+      } catch {}
+      if (endBreak) this.signalBreak(false)
+    }
     this.stopThumbCapture(silent)
-    this.clearCohostMonitor()
-    this.broadcastRoom?.disconnect()
+    this.stopAudio()
+    const room = this.broadcastRoom
     this.broadcastRoom = null
+    for (const t of this.broadcastLiveTracks ?? []) t.stop()
+    void room?.disconnect()
     this.broadcastLiveTracks = null
     this.broadcastLiveVideoTrack = null
-    this.broadcastLiveAudioTrack = null
+    this.micChanged = null
+    this.syncMic = null
+    this.syncBreak = null
     this.broadcastReconnecting = false
     this.broadcastReconnectAttempts = 0
     this.broadcastDisconnectStrikes = 0
@@ -3387,9 +3192,11 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       this.broadcastChatDispose()
       this.broadcastChatDispose = null
     }
+    if (this.disposed) return
     if (this.isInCurrentParcel && !this.livekitRoom) {
       this.connectViewer()
     } else if (this.isCohostMode() && this.livekitRoom) {
+      if (othersLive) this.syncAudio()
       this.cohostCompositeAttached = false
       this.updateCohostComposite()
     }
@@ -3397,6 +3204,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
 
   openBroadcastPanel(openOnly = false) {
     if (this.isMirror()) return
+    if (restoreShowbox.value) return restoreShowbox.value()
     if (this.broadcastPanel) {
       if (openOnly) return
       this.dismissBroadcastPanel()
@@ -3469,31 +3277,13 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         refreshMobileWorldBtn()
       }
       if (mobileWorldBtn) mobileWorldBtn.style.display = 'block'
-      panel.style.overflow = live ? 'hidden' : 'auto'
+      document.querySelector('main')?.toggleAttribute('inert', !mobileShowWorld && panel.style.display !== 'none')
       if (live) {
         panel.style.padding = '0.75rem'
+        panel.style.gap = 'min(0.5rem, 1dvh)'
         panel.style.paddingBottom = 'max(6px, env(safe-area-inset-bottom))'
         panel.style.minHeight = '0'
       }
-    }
-    const setDesktopDockLayout = (live: boolean) => {
-      if (mobile) return
-      if (this.broadcastPanelSidebar) {
-        panel.style.width = '100%'
-        panel.style.maxHeight = 'none'
-        panel.style.top = 'auto'
-        panel.style.right = 'auto'
-        panel.style.left = 'auto'
-        panel.style.transform = 'none'
-        return
-      }
-      panel.style.top = live ? '12px' : '50%'
-      panel.style.right = live ? '12px' : 'auto'
-      panel.style.left = live ? 'auto' : '50%'
-      panel.style.bottom = 'auto'
-      panel.style.transform = live ? 'none' : 'translate(-50%, -50%)'
-      panel.style.width = '340px'
-      panel.style.maxHeight = live ? 'calc(100vh - 24px)' : '85vh'
     }
     if (mobile) {
       mobileWorldBtn = document.createElement('button')
@@ -3560,26 +3350,40 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       })
     } else {
       Object.assign(panel.style, {
-        position: 'fixed',
-        zIndex: '999999',
-        background: '#0d0d0d',
-        color: '#f5f5f0',
-        padding: '1rem',
+        position: 'relative',
         display: 'flex',
         flexDirection: 'column',
         gap: '0.75rem',
-        overflowY: 'auto',
         fontFamily: '"Source Code Pro", monospace',
-        fontSize: '13px',
-        boxShadow: '0 4px 24px rgba(0,0,0,0.6)',
       })
-      setDesktopDockLayout(false)
     }
 
     const title = document.createElement('div')
     title.textContent = 'Showbox'
+    title.style.display = 'flex'
+    title.style.justifyContent = 'space-between'
     title.style.fontWeight = 'bold'
     title.style.fontSize = '16px'
+
+    const minimize = document.createElement('button')
+    minimize.type = 'button'
+    minimize.textContent = 'minimize'
+    const collapse = (hidden: boolean) => {
+      panel.style.display = hidden ? 'none' : 'flex'
+      if (mobile) {
+        panel.toggleAttribute('data-showbox-dock', !hidden)
+        document.querySelector('main')?.toggleAttribute('inert', !hidden && !mobileShowWorld)
+      }
+      restoreShowbox.value = hidden ? restore : undefined
+      // The page can still be hidden until Preact updates the world UI.
+      setTimeout(() => (hidden ? document.querySelector<HTMLButtonElement>('.showbox-restore') : minimize)?.focus({ preventScroll: true }))
+    }
+    const restore = () => {
+      exitPointerLock()
+      collapse(false)
+    }
+    minimize.onclick = () => collapse(true)
+    title.append(minimize)
 
     const camLabel = document.createElement('label')
     camLabel.textContent = 'camera'
@@ -3619,7 +3423,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     screenChk.type = 'checkbox'
     screenOpt.append(screenChk, ' use screenshare instead of camera')
     const screenHint = document.createElement('small')
-    screenHint.textContent = 'make sure you select share system audio on the next screen if you need shared audio'
+    screenHint.textContent = this.isCohostMode() ? 'your mic will also be on. select system audio in the picker to share it too.' : 'select system audio in the picker to share it. your mic starts off.'
     screenHint.style.color = '#888'
     screenHint.style.display = 'none'
     screenChk.onchange = () => {
@@ -3627,7 +3431,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       // screenshare grabs your screen + system audio, not your camera/mic - hide the device pickers so it is not misleading.
       deviceRow.style.display = screenChk.checked ? 'none' : 'flex'
     }
-    if (mobile) screenOpt.style.display = 'none' // screenshare from a phone is unreliable; stick to the camera
+    if (!canShareScreen) screenOpt.style.display = 'none'
 
     // "open with a 'starting soon' screen": go live straight into the standby card so the audience
     // gathers behind it before the show starts. Checking it reveals the message + countdown fields.
@@ -3732,8 +3536,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       requestAnimationFrame(() => this.syncBroadcastVideoFromTrack(liveVideoTrack))
     }
 
-    // livekit mutes/unmutes the published mic without killing video. screenshare starts muted; camera starts on.
-    let micOn = false
+    let micBusy = false
     const micToggle = document.createElement('button')
     micToggle.type = 'button'
     micToggle.textContent = 'turn on mic'
@@ -3747,25 +3550,63 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       fontFamily: 'inherit',
       minHeight: '36px',
     })
-    const syncMicToggle = () => {
-      if (!micOn) {
-        micToggle.textContent = screenChk.checked ? 'turn on mic' : 'unmute mic'
-        micToggle.style.color = '#888'
-        return
+    const screenToggle = micToggle.cloneNode() as HTMLButtonElement
+    let screenBusy = false
+    const screenSound = () => this.broadcastLiveTracks?.find((t) => t.source === Track.Source.ScreenShareAudio)
+    const syncMic = () => {
+      const room = this.broadcastRoom
+      if (!room) return
+      const track = micTrack(room)
+      if (track && !this.broadcastLiveTracks?.includes(track)) this.broadcastLiveTracks?.push(track)
+      liveAudioTrack = track
+      const paused = !!this.intermission
+      if (this.broadcastLiveTracks && (paused || this.pausedAudio.size)) pauseAudio(this.broadcastLiveTracks, this.pausedAudio, paused)
+      if (screenChk.checked) {
+        const audio = screenSound()
+        const shared = audio?.mediaStreamTrack.readyState === 'live'
+        const on = shared && !audio.isMuted && audio.mediaStreamTrack.enabled
+        screenToggle.disabled = !shared || paused || screenBusy
+        screenToggle.textContent = !shared ? 'screen audio not shared' : paused ? 'screen audio paused' : on ? 'mute screen audio' : 'unmute screen audio'
+        screenToggle.style.color = on ? 'var(--fg)' : ''
       }
-      micToggle.textContent = 'mute mic'
-      micToggle.style.color = '#f5f5f0'
+      const label = paused ? 'mic paused' : micAction(room, screenChk.checked)
+      micSel.disabled = paused
+      micToggle.disabled = paused || micBusy
+      if (micToggle.textContent === label) return
+      micToggle.textContent = label
+      micToggle.style.color = label === 'mute mic' ? 'var(--fg)' : ''
+    }
+    screenToggle.onclick = async () => {
+      const audio = screenSound()
+      const media = audio?.mediaStreamTrack
+      if (screenBusy || this.intermission || media?.readyState !== 'live') return
+      const mute = !audio.isMuted && media.enabled
+      screenBusy = true
+      screenToggle.disabled = true
+      if (mute) media.enabled = false
+      try {
+        if (mute) await audio.mute()
+        else await audio.unmute()
+      } catch {
+        media.enabled = false
+        if (audio === screenSound()) app.showSnackbar('screen audio is off - try again', PanelType.Warning)
+      } finally {
+        screenBusy = false
+        if (audio === screenSound()) syncMic()
+      }
     }
     micToggle.onclick = async () => {
-      if (!this.broadcastRoom) return
-      micOn = !micOn
+      const room = this.broadcastRoom
+      if (!room || this.intermission || micBusy) return
+      micBusy = true
       micToggle.disabled = true
-      // mic is already published at go-live - deviceId on unmute can open a second audio track (echo).
-      // when there never was a mic, publish with the chosen room preset, not livekit defaults.
-      const micOpts = micOn && !liveAudioTrack ? showboxAudioConstraints(audioMode, micSel.value || undefined) : undefined
-      await this.broadcastRoom.localParticipant.setMicrophoneEnabled(micOn, micOpts).catch(() => (micOn = !micOn))
-      micToggle.disabled = false
-      syncMicToggle()
+      const on = !micLive(room)
+      const ok = await setMic(room, on, showboxAudioConstraints(audioMode, micSel.value || undefined))
+      micBusy = false
+      if (room !== this.broadcastRoom) return
+      this.syncMic?.()
+      if (!ok) app.showSnackbar(on ? 'could not start mic - check microphone access' : 'mic still live - stop streaming to silence it', PanelType.Warning)
+      if (on && ok) wireAudioMeter(liveAudioTrack?.mediaStreamTrack)
     }
 
     // Name row only for anonymous guests on /live/ links. Signed-in users keep their account name.
@@ -3795,11 +3636,12 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         boxSizing: 'border-box',
       })
       const nameStatus = document.createElement('small')
+      nameStatus.style.minHeight = '1.5em'
       nameStatus.style.color = '#888'
       let saveTimer: ReturnType<typeof setTimeout> | null = null
-      const save = async (reconnectMp = false) => {
+      const save = async () => {
         const next = nameInput.value.trim()
-        if (!next || next === app.state.name) return
+        if (!next || next === app.state.name || goBtn.disabled || this.broadcastPanel !== panel) return
         nameStatus.textContent = 'saving...'
         try {
           const r = await fetch(`/api/guest/${guestToken}/name`, {
@@ -3810,8 +3652,8 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
           })
           const j = await r.json()
           if (!j.success) throw new Error(j.error || 'failed')
-          if (reconnectMp) syncGuestDisplayName(next)
-          else app.setName(next)
+          if (nameInput.value.trim() !== next || this.broadcastPanel !== panel) return
+          app.setName(next)
           nameStatus.textContent = 'saved'
           setTimeout(() => (nameStatus.textContent = ''), 1500)
         } catch (e) {
@@ -3820,9 +3662,8 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       }
       nameInput.oninput = () => {
         if (saveTimer) clearTimeout(saveTimer)
-        saveTimer = setTimeout(() => save(false), 600)
+        saveTimer = setTimeout(save, 600)
       }
-      nameInput.onblur = () => save(true)
       identityRow.append(identityLabel, nameInput, nameStatus)
     }
 
@@ -3846,52 +3687,26 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       const copyBtn = document.createElement('button')
       copyBtn.textContent = 'copy'
       Object.assign(copyBtn.style, { background: '#333', color: '#f5f5f0', border: '0', padding: '8px 12px', cursor: 'pointer', fontFamily: 'inherit', flex: '1', minHeight: '36px' })
-      const copyBtnLabel = 'copy'
       const xBtn = document.createElement('button')
       xBtn.textContent = 'post on x'
       Object.assign(xBtn.style, { background: '#333', color: '#f5f5f0', border: '0', padding: '8px 12px', cursor: 'pointer', fontFamily: 'inherit', flex: '1', minHeight: '36px' })
-      const wireDesktopShareActions = (getKind: () => 'fan' | 'guest', getUrl: () => string) => {
-        copyBtn.onclick = async () => {
-          let url = getUrl().trim()
-          if (getKind() === 'guest') {
-            shareInput.value = 'loading guest link...'
-            const guestUrl = await this.resolveGuestShareUrl()
-            if (!guestUrl) {
-              shareInput.value = showUrl
-              return
-            }
-            shareInput.value = guestUrl
-            url = guestUrl
-          }
-          if (!url || url.startsWith('loading')) return
-          navigator.clipboard.writeText(url).catch(() => {})
-          copyBtn.textContent = 'copied'
-          setTimeout(() => (copyBtn.textContent = copyBtnLabel), 1500)
-        }
-        xBtn.onclick = async () => {
-          let url = getUrl().trim()
-          if (getKind() === 'guest') {
-            const guestUrl = await this.resolveGuestShareUrl()
-            if (!guestUrl) return
-            url = guestUrl
-            shareInput.value = guestUrl
-          }
-          if (!url || url.startsWith('loading')) return
-          const text = getKind() === 'guest' ? `Join my show on camera in voxels: ${url}` : `Going live in voxels - Teleport in! ${url}`
-          window.open(`https://x.com/intent/tweet?text=${encodeURIComponent(text)}`, '_blank', 'noopener')
-        }
+      let invite = ''
+      copyBtn.onclick = async () => {
+        if ((await shareLink(invite || showUrl)) !== 'copied') return
+        copyBtn.textContent = 'copied'
+        setTimeout(() => (copyBtn.textContent = 'copy'), 1500)
+      }
+      xBtn.onclick = () => {
+        if (invite && !confirm('Anyone who sees this post can join your show on camera. Post the co-host link?')) return
+        const text = invite ? `Join my show on camera in voxels: ${invite}` : `Going live in voxels - Teleport in! ${showUrl}`
+        window.open(`https://x.com/intent/tweet?text=${encodeURIComponent(text)}`, '_blank', 'noopener')
       }
       const runMobileShare = async (kind: 'fan' | 'guest') => {
-        if (kind === 'guest') {
-          const guestUrl = await this.resolveGuestShareUrl()
-          if (!guestUrl) {
-            if (!this.canManageGuestPasses()) app.showSnackbar('no guest link yet - ask someone with edit access', PanelType.Warning)
-            return
-          }
-          await this.shareShowUrl(guestUrl, `Join my show on camera in voxels: ${guestUrl}`)
-          return
-        }
-        await this.shareShowUrl(showUrl, `Going live in voxels - Teleport in! ${showUrl}`)
+        const url = kind === 'fan' ? showUrl : invite
+        if (this.broadcastPanel !== panel || panel.style.display === 'none') return
+        if (!url) return app.showSnackbar('could not get co-host link - try again', PanelType.Warning)
+        if ((await shareLink(url, kind)) === 'copied') app.showSnackbar('link copied - paste in your app', PanelType.Success)
+        refreshMobileCanvasAfterReturn()
       }
       const shareBtn = document.createElement('button')
       shareBtn.textContent = 'share'
@@ -3916,10 +3731,21 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
           const closeSharePickMenu = () => {
             sharePickMenu.style.display = 'none'
           }
-          const pickShareKind = (kind: 'fan' | 'guest') => {
+          const pickShareKind = async (kind: 'fan' | 'guest') => {
             shareLinkKind = kind
-            syncShareLabel()
             closeSharePickMenu()
+            // Prepare the link before the share tap so the native sheet still has a user gesture.
+            if (kind === 'guest') {
+              shareMainBtn.disabled = sharePickBtn.disabled = true
+              shareMainBtn.textContent = 'loading co-host link...'
+              invite = (await guestLink(this.parcel.id, this.uuid)) || ''
+              shareMainBtn.disabled = sharePickBtn.disabled = false
+              if (!invite) {
+                shareLinkKind = 'fan'
+                app.showSnackbar('could not get co-host link - try again', PanelType.Warning)
+              }
+            }
+            syncShareLabel()
           }
           Object.assign(shareMainBtn.style, { ...btnBase, flex: '1', fontWeight: 'bold', padding: '6px 8px' })
           Object.assign(sharePickBtn.style, { ...btnBase, padding: '6px 12px', borderLeft: '1px solid rgba(245, 245, 240, 0.45)', flexShrink: '0', minWidth: '40px' })
@@ -3949,9 +3775,14 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
           guestPick.onclick = () => pickShareKind('guest')
           sharePickMenu.append(fanPick, guestPick)
           syncShareLabel()
-          shareMainBtn.onclick = () => {
+          shareMainBtn.onclick = async () => {
             closeSharePickMenu()
-            void runMobileShare(shareLinkKind)
+            shareMainBtn.disabled = sharePickBtn.disabled = true
+            try {
+              await runMobileShare(shareLinkKind)
+            } finally {
+              shareMainBtn.disabled = sharePickBtn.disabled = false
+            }
           }
           sharePickBtn.onclick = (e) => {
             e.stopPropagation()
@@ -3965,8 +3796,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
           shareBtnRow.append(shareBtn)
           shareRow.append(shareBtnRow)
         }
-      } else if (this.canManageGuestPasses()) {
-        let shareLinkKind: 'fan' | 'guest' = 'fan'
+      } else if (this.parcel.canEdit) {
         const shareKindSel = document.createElement('select')
         Object.assign(shareKindSel.style, {
           width: '100%',
@@ -3981,37 +3811,29 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         fanOpt.textContent = 'fan link - for people watching'
         const guestOpt = document.createElement('option')
         guestOpt.value = 'guest'
-        guestOpt.textContent = 'co-host link - for your DJ or guest on camera'
+        guestOpt.textContent = 'co-host link - join on camera'
         shareKindSel.append(fanOpt, guestOpt)
-        const syncShareUrl = async () => {
-          if (shareLinkKind === 'fan') {
-            shareInput.value = showUrl
-            return
-          }
-          shareInput.value = 'loading guest link...'
-          const guestUrl = await this.resolveGuestShareUrl()
-          if (!guestUrl) {
-            shareLinkKind = 'fan'
+        let selection = 0
+        shareKindSel.onchange = async () => {
+          const current = ++selection
+          const guest = shareKindSel.value === 'guest'
+          invite = ''
+          copyBtn.textContent = 'copy'
+          copyBtn.disabled = xBtn.disabled = guest
+          shareInput.value = guest ? 'loading guest link...' : showUrl
+          if (!guest) return
+          const url = await guestLink(this.parcel.id, this.uuid)
+          if (current !== selection || this.broadcastPanel !== panel) return
+          if (!url) {
             shareKindSel.value = 'fan'
-            shareInput.value = showUrl
-            return
+            app.showSnackbar('could not get co-host link - try again', PanelType.Warning)
           }
-          shareInput.value = guestUrl
+          invite = url || ''
+          shareInput.value = invite || showUrl
+          copyBtn.disabled = xBtn.disabled = false
         }
-        shareKindSel.onchange = () => {
-          shareLinkKind = shareKindSel.value === 'guest' ? 'guest' : 'fan'
-          void syncShareUrl()
-        }
-        wireDesktopShareActions(
-          () => shareLinkKind,
-          () => shareInput.value,
-        )
         shareRow.append(shareKindSel, shareInput, shareBtnRow)
       } else {
-        wireDesktopShareActions(
-          () => 'fan',
-          () => showUrl,
-        )
         shareRow.append(shareLabel, shareInput, shareBtnRow)
       }
     }
@@ -4410,6 +4232,13 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       render()
       this.intermissionStatusInterval = setInterval(render, 1000)
     }
+    const syncBreak = () => {
+      syncIntermissionUi()
+      intermissionBtn.disabled = !!this.intermission && !this.ownBreak
+      if (intermissionBtn.disabled) intermissionBtn.textContent = 'on break'
+      if (this.intermission) runIntermissionStatus()
+      else clearIntermissionStatusLine()
+    }
     intermissionBtn.onclick = () => {
       if (this.intermission) {
         this.dropIntermission()
@@ -4447,7 +4276,9 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     shareScreenDockBtn.onclick = () => this.openShareScreenChooser()
 
     const row = document.createElement('div')
-    row.style.display = 'flex'
+    row.style.display = mobile ? 'flex' : 'grid'
+    row.style.gridTemplateColumns = '1fr 1fr'
+    goBtn.style.gridColumn = '1 / -1'
     row.style.gap = '0.5rem'
     row.append(intermissionBtn, shareScreenDockBtn, goBtn)
 
@@ -4457,6 +4288,8 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     cancelBtn.textContent = 'cancel'
     Object.assign(cancelBtn.style, { background: 'transparent', color: '#888', border: '0', padding: '4px 0', cursor: 'pointer', fontFamily: 'inherit', fontSize: mobile ? '14px' : '12px', textDecoration: 'underline', flexShrink: '0' })
     cancelBtn.onclick = () => {
+      if (this.broadcastRoom) this.stopBroadcast(true)
+      else for (const track of acquiredTracks ?? []) track.stop()
       if (this.broadcastChatDispose) {
         this.broadcastChatDispose()
         this.broadcastChatDispose = null
@@ -4585,7 +4418,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         if (dockFooter) dockFooter.style.display = on ? 'none' : 'flex'
         if (mobileExtrasBtn) mobileExtrasBtn.style.display = on ? 'none' : 'block'
         if (flipBtn && !screenChk.checked) flipBtn.style.display = on ? 'none' : 'block'
-        if (micToggle.style.display === 'block') micToggle.style.display = on ? 'none' : 'block'
+        micToggle.style.display = on ? 'none' : 'block'
         if (on) {
           Object.assign(chatReplyRow!.style, {
             position: 'sticky',
@@ -4609,7 +4442,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         setMobileChatComposing(true)
         onMobileVpResize()
         window.visualViewport?.addEventListener('resize', onMobileVpResize)
-        requestAnimationFrame(() => chatInput.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
+        chatInput.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
       })
       chatInput.addEventListener('blur', () => {
         window.visualViewport?.removeEventListener('resize', onMobileVpResize)
@@ -4626,7 +4459,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         flexDirection: 'column',
         gap: '4px',
         flex: '1 1 0',
-        minHeight: '0',
+        minHeight: '7rem',
         overflow: 'hidden',
       })
       chatRow.append(chatLabel, chatSection, chatReplyRow)
@@ -4751,26 +4584,30 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     }
     micSel.onchange = async () => {
       if (this.broadcastRoom && liveAudioTrack && micSel.value) {
-        await liveAudioTrack.setDeviceId({ exact: micSel.value }).catch(() => {})
+        await liveAudioTrack.setDeviceId({ exact: micSel.value }).catch(() => app.showSnackbar('could not switch microphone', PanelType.Warning))
+        this.syncMic?.()
         wireAudioMeter(liveAudioTrack.mediaStreamTrack)
       }
     }
 
+    const endShow = () => {
+      this.broadcastStopping = true
+      this.cameraResumeGen++
+      this.mobileBroadcastHooksClear?.()
+      this.stopBroadcast()
+      this.dismissBroadcastPanel()
+      this.clearBroadcastDockUi()
+      this.setPreview()
+    }
+
     goBtn.onclick = async () => {
+      if (goBtn.disabled) return
       if (this.broadcastRoom) {
         if (mobile) {
           holdMobileCanvasRefresh(3000)
           if (!confirm('stop streaming?')) return
         }
-        this.broadcastStopping = true
-        this.cameraResumeGen++
-        this.mobileBroadcastHooksClear?.()
-        // stopping ends the show - close the dock entirely instead of bouncing back to the go-live form
-        this.stopBroadcast()
-        this.dismissBroadcastPanel()
-        this.clearBroadcastDockUi()
-        this.setPreview()
-        return
+        return endShow()
       }
 
       // stream already ended but the dock is still open - dismiss, don't start a second go-live
@@ -4797,15 +4634,28 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         pendingStandby = null
       }
 
-      if (syntheticGuest) {
-        const nextName = guestNameInput?.value.trim() || ''
-        if (!nextName) {
-          status.textContent = 'pick a name first'
-          return
-        }
-        if (guestToken && nextName !== app.state.name) {
-          status.textContent = 'saving name...'
+      const nextName = guestNameInput?.value.trim() || ''
+      if (syntheticGuest && !nextName) {
+        status.textContent = 'pick a name first'
+        return
+      }
+
+      goBtn.disabled = screenChk.disabled = true
+      acquiredTracks = null
+      try {
+        // The browser needs the original click, before the name or token requests.
+        if (screenChk.checked) {
+          status.textContent = 'pick a screen...'
           try {
+            acquiredTracks = await createLocalScreenTracks({ audio: showboxAudioConstraints('external') })
+          } catch {
+            throw new Error('screen not shared - try again or use a camera')
+          }
+          if (this.broadcastPanel !== panel) return acquiredTracks.forEach((t) => t.stop())
+        }
+        if (guestToken) {
+          if (nextName !== app.state.name) {
+            status.textContent = 'saving name...'
             const r = await fetch(`/api/guest/${guestToken}/name`, {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
@@ -4813,26 +4663,13 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
               body: JSON.stringify({ name: nextName }),
             })
             const j = await r.json()
-            if (!j.success) throw new Error(j.error || 'failed')
-            syncGuestDisplayName(nextName)
-          } catch (e) {
-            status.textContent = (e as Error)?.message || 'could not save name'
-            return
+            if (!j.success) throw new Error(j.error || 'could not save name')
+            if (this.broadcastPanel !== panel) throw new Error('')
           }
-        } else if (guestToken) {
           syncGuestDisplayName(nextName)
         }
-      }
 
-      status.textContent = 'connecting...'
-      goBtn.disabled = true
-      this.viewerConnectGen++
-      if (!this.isCohostMode() && this.livekitRoom) {
-        this.livekitRoom.disconnect()
-        this.livekitRoom = null
-      }
-
-      try {
+        status.textContent = 'connecting...'
         const tokenRes = await fetchShowboxRoomToken(showboxRoomTokenUrl(this.roomName(), true))
         const res = tokenRes
         if (!res?.token) {
@@ -4841,27 +4678,21 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         if (res.canPublish === false) {
           throw new Error('no permission to broadcast here - sign in as parcel owner or use a guest link')
         }
+        if (this.broadcastPanel !== panel) throw new Error('')
         saveShowboxPublisherIdentity(this.roomName(), res.token)
 
-        // Acquire camera/screenshare BEFORE going live: the permission prompt can sit open for a while,
-        // and we don't want the audience staring at "connecting..." for a stream that may never start.
-        // Nothing is connected or flagged live yet, so a denial/cancel needs no teardown.
-        let tracks: any[]
-        try {
-          if (screenChk.checked) {
-            tracks = await createLocalScreenTracks({ audio: showboxAudioConstraints('external') })
-          } else {
-            tracks = await createLocalTracks({
-              // exact: a plain string deviceId is only a preference, so 3-cam setups grab the wrong camera. Force the pick.
+        if (!acquiredTracks) {
+          try {
+            acquiredTracks = await createLocalTracks({
               video: showboxCameraVideoConstraints(camSel.value || undefined),
               audio: showboxAudioConstraints(audioMode, micSel.value || undefined),
             })
+          } catch (err) {
+            throw new Error(captureError(err))
           }
-        } catch (err) {
-          // empty message = silent reset (user cancelled the screenshare picker). camera errors get a plain-language nudge.
-          throw new Error(screenChk.checked ? '' : cameraErrorMessage(err))
         }
-        acquiredTracks = tracks
+        const tracks = acquiredTracks
+        if (this.broadcastPanel !== panel) return tracks.forEach((t) => t.stop())
         this.broadcastLiveTracks = tracks
 
         const videoTrack = tracks.find((t) => t.kind === Track.Kind.Video)
@@ -4872,8 +4703,26 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
           await videoTrack.restartTrack(showboxMobileCameraConstraints('user')).catch(() => {})
         }
 
-        const room = new Room()
+        if (this.broadcastPanel !== panel) return tracks.forEach((t) => t.stop())
+        if (videoTrack.mediaStreamTrack?.readyState === 'ended') throw new Error('capture ended - try again')
+        this.viewerConnectGen++
+        if (!this.isCohostMode() && this.livekitRoom) {
+          this.stopAudio()
+          this.livekitRoom.disconnect()
+          this.livekitRoom = null
+        }
+        this.micChanged = syncMic
+        const room = showboxRoom()
         this.broadcastRoom = room
+        if (screenChk.checked) {
+          videoTrack.mediaStreamTrack.addEventListener(
+            'ended',
+            () => {
+              if (this.broadcastRoom && this.broadcastLiveTracks?.includes(videoTrack)) endShow()
+            },
+            { once: true },
+          )
+        }
         this.broadcastReconnectAttempts = 0
         this.broadcastReconnecting = false
         this.broadcastDisconnectStrikes = 0
@@ -4887,12 +4736,8 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         if (this.isCohostMode()) {
           this.cohostLiveSince = Date.now()
           if (this.livekitRoom) {
-            for (const audioEl of [...this.streamAudioEls]) {
-              this.silenceAudioEl(audioEl)
-              this.untrackStreamAudio(audioEl)
-            }
-            this.stopStreamVolumePoll()
-            this.syncExistingCohostAudio()
+            this.stopAudio()
+            this.syncAudio()
           } else {
             this.setCohostConnecting()
             setTimeout(() => this.updateCohostComposite(), COHOST_CONNECT_GRACE_MS)
@@ -4901,26 +4746,35 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         }
 
         await room.connect(LIVEKIT_URL, res.token)
-        this.parcel.sendStatePatch({ [this.uuid]: { live: 1 }, __showbox_live: this.uuid })
-
+        if (this.broadcastPanel !== panel || this.broadcastRoom !== room) throw new Error('')
+        this.syncBreak = syncBreak
+        // Gate standby at the source before the very first audio packet.
+        if (pendingStandby) {
+          const { label, mins } = pendingStandby
+          standbyStartLabel = true
+          this.raiseIntermission(label, mins ? Date.now() + mins * 60_000 : null)
+        } else if (this.intermission) this.syncMic?.()
+        this.parcel.sendStatePatch({ __showbox_live: this.uuid })
         for (const t of tracks) {
+          if (this.broadcastRoom !== room) return
+          if (screenEnded(t)) continue
           await room.localParticipant.publishTrack(t)
         }
+        if (screenChk.checked && this.isCohostMode() && !this.intermission) {
+          const ok = await setMic(room, true, showboxAudioConstraints(audioMode, micSel.value || undefined))
+          if (!ok) app.showSnackbar('screen live without mic - check microphone access', PanelType.Warning)
+        }
+        if (this.broadcastRoom !== room) return
         this.liveStartedAt = Date.now()
         broadcastLiveStartedAt.value = this.liveStartedAt
 
         // mirror showboxes can't subscribe to our own feed (same client) - have them read it locally now
         this.parcel.getFeaturesByType('showbox').forEach((f) => (f as any).refreshMirrorVideo?.())
 
-        if (!tracks.some((t) => t.kind === Track.Kind.Audio)) {
-          status.textContent = 'live but no mic - check browser permissions'
-        }
-
         liveVideoTrack = videoTrack
-        liveAudioTrack = tracks.find((t) => t.kind === Track.Kind.Audio) ?? null
         this.broadcastLiveVideoTrack = liveVideoTrack
-        this.broadcastLiveAudioTrack = liveAudioTrack
-        this.wireCameraEndedListener(videoTrack)
+        this.syncMic?.()
+        if (!screenChk.checked) this.wireCameraEndedListener(videoTrack)
         if (mobile) {
           const onVis = () => {
             if (document.visibilityState !== 'visible' || !this.broadcastRoom || this.broadcastStopping) return
@@ -4973,20 +4827,12 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         goBtn.style.color = 'var(--fg)'
         goBtn.disabled = false
         status.textContent = ''
-        ;[title, screenOpt, standbyOpt, standbyConfig, status, cancelBtn].forEach((el) => ((el as HTMLElement).style.display = 'none'))
+        ;[title, screenOpt, screenHint, standbyOpt, standbyConfig, status, cancelBtn].forEach((el) => ((el as HTMLElement).style.display = 'none'))
         // intermission control only makes sense once you're live
         intermissionBtn.style.display = 'block'
         // quick screen-share to a second screen - desktop only, and only while you're the one broadcasting
-        if (!mobile) shareScreenDockBtn.style.display = 'block'
-        if (pendingStandby) {
-          // "open with a starting soon screen" - raise the card immediately so the raw camera never airs
-          const { label, mins } = pendingStandby
-          pendingStandby = null
-          standbyStartLabel = true
-          this.raiseIntermission(label, mins && mins > 0 ? Date.now() + mins * 60_000 : null)
-        }
-        syncIntermissionUi()
-        if (this.intermission) runIntermissionStatus()
+        if (canShareScreen) shareScreenDockBtn.style.display = 'block'
+        syncBreak()
         if (identityRow) identityRow.style.display = 'none'
         deviceRow.style.display = 'none'
         // screensharing has no camera and the mic is handled by the mic toggle below - hide the device picker
@@ -4996,19 +4842,16 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
           deviceToggle.style.display = screenChk.checked ? 'none' : 'block'
           deviceToggle.textContent = 'change camera or mic'
         }
+        micToggle.style.display = 'block'
         if (screenChk.checked) {
-          // cohost screenshare is a two-way conversation, so default the mic on. solo screenshare stays muted (usually video playback).
-          micOn = this.isCohostMode()
-          micToggle.style.display = 'block'
-          syncMicToggle()
-          if (micOn) {
-            const micOpts = liveAudioTrack ? undefined : showboxAudioConstraints(audioMode, micSel.value || undefined)
-            this.broadcastRoom.localParticipant.setMicrophoneEnabled(true, micOpts).catch(() => {
-              micOn = false
-              syncMicToggle()
-            })
-          }
+          screenToggle.style.display = 'block'
+          micToggle.after(screenToggle)
+          const audio = screenSound()
+          audio?.on(TrackEvent.Muted, syncMic)
+          audio?.on(TrackEvent.Unmuted, syncMic)
+          audio?.mediaStreamTrack.addEventListener('ended', syncMic, { once: true })
         }
+        syncMic()
         if (mobile) {
           mobileExtrasOpen = false
           if (shareRow) shareRow.style.display = 'flex'
@@ -5017,8 +4860,6 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
           if (!screenChk.checked) {
             flipBtn.style.display = 'block'
             if (liveAudioTrack) {
-              micOn = true
-              micToggle.style.display = 'block'
               Object.assign(micToggle.style, {
                 background: 'transparent',
                 border: '0',
@@ -5028,7 +4869,6 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
                 textDecoration: 'underline',
                 minHeight: '0',
               })
-              syncMicToggle()
             }
           }
         } else {
@@ -5036,16 +4876,10 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
           moveRow.style.display = 'flex'
           // fx mangles a screenshare and makes no sense there - drop the tab bar so only emote reactions show.
           if (fxTabs) fxTabs.style.display = screenChk.checked ? 'none' : 'flex'
-          if (!screenChk.checked && liveAudioTrack) {
-            micOn = true
-            micToggle.style.display = 'block'
-            syncMicToggle()
-          }
         }
         if (chatRow) {
           chatRow.style.display = 'flex'
           chatRow.style.flex = '1 1 0'
-          chatRow.style.minHeight = '0'
         }
         if (chatReplyRow) {
           chatReplyRow.style.display = 'flex'
@@ -5065,7 +4899,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         const liveHeader = document.createElement('div')
         liveHeader.dataset.dot = '1'
         liveHeader.dataset.showboxDockLiveH = '1'
-        Object.assign(liveHeader.style, { display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--red)', fontWeight: 'bold', fontSize: '14px', letterSpacing: '0.5px' })
+        Object.assign(liveHeader.style, { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', color: 'var(--red)', fontWeight: 'bold', fontSize: '14px', letterSpacing: '0.5px' })
         const liveDot = document.createElement('span')
         liveDot.textContent = '\u25CF'
         Object.assign(liveDot.style, { animation: 'showbox-live-pulse 1.2s ease-in-out infinite' })
@@ -5076,14 +4910,11 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         liveTimer.textContent = '0:00'
         liveHeader.append(liveDot, liveLabel)
         if (mobileWorldBtn) liveHeader.append(mobileWorldBtn)
-        liveHeader.append(liveTimer)
+        liveHeader.append(liveTimer, minimize)
         this.broadcastDockLiveDot = liveDot
         this.broadcastDockLiveLabel = liveLabel
         this.broadcastDockStatusEl = status
         this.broadcastLost = false
-
-        // minimize is the close-X now: closing the sidebar while live drops to the pulsing
-        // "live" edge tab (BroadcastSidebarTab) and clicking it brings the dock back.
 
         this.liveTimerInterval = setInterval(() => {
           if (!this.liveStartedAt) return
@@ -5140,7 +4971,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
               position: 'relative',
               width: '100%',
               maxHeight: '18vh',
-              minHeight: '80px',
+              minHeight: '64px',
               flexShrink: '0',
               background: '#000',
               overflow: 'hidden',
@@ -5158,8 +4989,10 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
             Object.assign(meterTrack.style, { position: 'absolute', bottom: '0', left: '0', right: '0' })
             mobilePreviewWrap.append(mobilePreviewVideo, previewLabel, meterTrack)
             panel.insertBefore(mobilePreviewWrap, chatRow ?? moveRow)
-            mobilePreviewWrap.insertAdjacentElement('afterend', flipBtn)
-            flipBtn.insertAdjacentElement('afterend', cameraReconnectBtn)
+            const controls = document.createElement('div')
+            Object.assign(controls.style, { display: 'flex', justifyContent: 'space-between', flexShrink: '0' })
+            controls.append(micToggle, flipBtn)
+            mobilePreviewWrap.after(controls, cameraReconnectBtn)
             syncVideoElFromTrack(mobilePreviewVideo, videoTrack)
             mobilePreviewVideo.play().catch(() => {})
             syncMobilePreview?.()
@@ -5173,13 +5006,14 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
 
           if (this.isCohostMode()) this.updateCohostComposite()
 
-          const audioMst = (liveAudioTrack as any)?.mediaStreamTrack as MediaStreamTrack | undefined
+          const audioMst = (liveAudioTrack ?? tracks.find((t) => t.kind === Track.Kind.Audio))?.mediaStreamTrack
           if (audioMst) wireAudioMeter(audioMst)
           else meterTrack.remove()
         }
 
         setMobileDockLayout(true)
-        setDesktopDockLayout(true)
+        if (mobile) panel.scrollTop = 0
+        else panel.closest('.page')?.scrollTo(0, 0)
         renderDockChat?.()
         this.announceLiveInChat()
         this.onViewerCountTick = (total) => {
@@ -5191,19 +5025,16 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       } catch (e) {
         clearMobileBroadcastHooks?.()
         status.textContent = e instanceof Error ? e.message : 'failed to connect'
-        goBtn.disabled = false
-        this.broadcastRoom?.disconnect()
-        this.broadcastRoom = null
+        goBtn.disabled = screenChk.disabled = false
+        if (this.broadcastLiveTracks === acquiredTracks && this.broadcastRoom) this.stopBroadcast(true)
         for (const t of acquiredTracks ?? []) {
           try {
             t.stop()
           } catch {}
         }
-        if (this.activeLiveShowboxUuid() === this.uuid) {
-          try {
-            this.parcel.sendStatePatch({ [this.uuid]: {}, __showbox_live: null })
-          } catch {}
-        }
+        if (this.broadcastLiveTracks === acquiredTracks) this.broadcastLiveTracks = null
+        acquiredTracks = null
+        if (this.broadcastPanel === panel && this.isInCurrentParcel && !this.livekitRoom) void this.connectViewer()
       }
     }
   }
@@ -5216,6 +5047,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     }
     if (this.isMirror()) return
     if (this.hostDockAutoOpenedAt && Date.now() - this.hostDockAutoOpenedAt < 800) return
+    if (this.broadcastPanel && restoreShowbox.value) return restoreShowbox.value()
     if (!this.broadcastRoom) {
       const guest = isGuestForShowbox(this.uuid)
       if (this.isCohostMode()) {
@@ -5284,9 +5116,11 @@ class Editor extends FeatureEditor<Showbox> {
                 <div className="f">
                   <small>A dedicated screen for an extra feed, no audio. Share a screen or add a camera, then drag and resize it in-world.</small>
                   <div>
-                    <button type="button" onClick={() => void this.props.feature.startAngleBroadcast(undefined, true)}>
-                      Share screen
-                    </button>{' '}
+                    {canShareScreen && (
+                      <button type="button" onClick={() => void this.props.feature.startAngleBroadcast(undefined, true)}>
+                        Share screen
+                      </button>
+                    )}{' '}
                     <button type="button" onClick={() => this.props.feature.openAnglePanel(true)}>
                       Add camera
                     </button>
@@ -5432,7 +5266,7 @@ class GuestPasses extends Component<{ feature: Showbox; guestMode: GuestMode; on
         token = pass.token
         this.applyPass(pass)
       }
-      this.copy(this.liveUrl(token), 'co-host link copied')
+      this.copy(inviteUrl(token), 'co-host link copied')
     } catch (e: any) {
       const msg = e?.message ?? 'Could not create link'
       if (String(msg).toLowerCase().includes('revoke')) {
@@ -5469,7 +5303,7 @@ class GuestPasses extends Component<{ feature: Showbox; guestMode: GuestMode; on
       if (!r.ok || !j.success) throw new Error(j.error || 'Could not create link')
       const pass = j.pass as Pass | undefined
       if (!pass?.token) throw new Error('Could not create link')
-      const url = this.liveUrl(pass.token)
+      const url = inviteUrl(pass.token)
       this.copy(url, 'guest link created (copied)')
       this.applyPass(pass)
       requestAnimationFrame(() => this.linkListRef?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
@@ -5517,12 +5351,9 @@ class GuestPasses extends Component<{ feature: Showbox; guestMode: GuestMode; on
   }
 
   copy(text: string, snackbar = 'link copied') {
-    navigator.clipboard.writeText(text).catch(() => {})
-    app.showSnackbar(snackbar, PanelType.Success)
-  }
-
-  liveUrl(token: string) {
-    return `${window.location.origin}/live/${token}`
+    void shareLink(text).then((result) => {
+      if (result === 'copied') app.showSnackbar(snackbar, PanelType.Success)
+    })
   }
 
   render() {
@@ -5561,7 +5392,7 @@ class GuestPasses extends Component<{ feature: Showbox; guestMode: GuestMode; on
               <div key={p.token}>
                 <div className="f">
                   {!!p.name?.trim() && <label>{p.name.trim()}</label>}
-                  <input type="text" readOnly value={this.liveUrl(p.token)} onClick={(e) => (e.currentTarget as HTMLInputElement).select()} style={mobile ? { fontSize: '16px', minHeight: '44px' } : undefined} />
+                  <input type="text" readOnly value={inviteUrl(p.token)} onClick={(e) => (e.currentTarget as HTMLInputElement).select()} style={mobile ? { fontSize: '16px', minHeight: '44px' } : undefined} />
                   {canManage && (
                     <button type="button" style={mobile ? { minHeight: '44px' } : undefined} onClick={() => this.revoke(p.token)}>
                       revoke
