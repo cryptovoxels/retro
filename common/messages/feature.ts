@@ -443,6 +443,9 @@ export const ButtonRecord = t.intersection(
       {
         soundId: NumOrStr,
         color: t.string,
+        label: NullableStr,
+        background: t.string,
+        textColor: t.string,
       },
       TYPE_SPECIFIC,
     ),

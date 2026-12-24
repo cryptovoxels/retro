@@ -70,7 +70,7 @@ export function BlendMode(props: { handleStateChange?: (blendMode: string) => vo
 }
 
 export function Sound(props: { feature: Feature<ButtonRecord> }) {
-  const soundId = props.feature.description.soundId || 0
+  const soundId = props.feature.description.soundId ?? -1
 
   const update = (newSoundId: string) => {
     const id = Number(newSoundId)
@@ -525,7 +525,7 @@ export function Hyperlink(props: { feature: Feature }) {
     <>
       <dt>Hyperlink</dt>
       <dd>
-        <input type="text" value={link || ''} onInput={(e) => update(e.currentTarget.value)} />
+        <input type="text" inputMode="url" placeholder="https://..." value={link || ''} onInput={(e) => update(e.currentTarget.value)} />
       </dd>
     </>
   )

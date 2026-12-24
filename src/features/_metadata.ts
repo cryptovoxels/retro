@@ -102,6 +102,7 @@ export type FeatureTemplate = {
   type: PlaceableFeatureTypes
   scale: [number, number, number]
   text?: string
+  label?: string | null
   url?: string
   blendMode?: string
   transparencyMode?: string
