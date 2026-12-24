@@ -12,6 +12,7 @@ export function isExternal(url: string) {
   }
 
   const u = new URL(url)
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return false
   return !u.hostname.endsWith('voxels.com') && !u.hostname.endsWith('cryptovoxels.com')
 }
 
@@ -21,7 +22,8 @@ export default async function (url: string) {
     return
   }
 
-  const host = new URL(url).hostname
+  const link = new URL(url)
+  const host = link.hostname
   const nft = (host === 'objkt.com' || host === 'www.objkt.com') && readNftUrl(url)
   if (nft) {
     const asset = await opensea(nft.contract, nft.token, nft.chain).catch(() => null)
@@ -31,26 +33,38 @@ export default async function (url: string) {
     }
   }
 
-  const { el, close } = openDialog('open-link pointer-lock-close')
-
-  var domain = new URL(url).hostname
+  const { el, close } = openDialog('open-link')
+  const path = truncate(link.pathname, 48)
+  const more = link.href !== `https://${link.host}${path}`
+  el.setAttribute('aria-labelledby', 'link-prompt')
+  el.oncancel = close
 
   render(
-    <div id="foo">
-      <button className="close" onClick={() => close()}>
-        &times;
-      </button>
-      <h3>
-        <a href={url} title={url} target="_blank">
-          {domain}
+    <>
+      <div>
+        <div id="link-prompt">
+          Open in a new tab?
+          <strong>{link.host}</strong>
+        </div>
+        {path !== '/' && <code>{path}</code>}
+        {more && (
+          <details onToggle={(e) => e.currentTarget.open && e.currentTarget.scrollIntoView({ block: 'nearest' })}>
+            <summary>Show full link</summary>
+            <code>{link.href}</code>
+          </details>
+        )}
+      </div>
+      <div class="actions">
+        <button autoFocus>Cancel</button>
+        <a href={link.href} target="_blank" rel="noopener noreferrer">
+          Open site
+          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+            <path fill="currentColor" d="M3 1h12v12h-3V6h-2v2H8v2H6v2H4v2H1v-3h2V9h2V7h2V5h2V4H3Z" />
+          </svg>
         </a>
-      </h3>
-      <br />
-      Link:{' '}
-      <a style={{ fontSize: 'small', fontStyle: 'italic' }} href={url} target="_blank">
-        <small>{truncate(url, 32)}</small>
-      </a>
-    </div>,
+      </div>
+    </>,
     el,
   )
+  el.showModal?.()
 }

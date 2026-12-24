@@ -4681,36 +4681,73 @@ dialog.nft-view {
 /* Scripting */
 
 /* Misc */
-.open-link {
-  max-width: 45vw;
+dialog.open-link {
+  --paper: color-mix(in srgb, var(--fg) 18%, CanvasText);
+  display: flex;
+  flex-direction: column;
   box-sizing: border-box;
+  width: 22.5rem;
+  min-width: 0;
+  max-width: calc(100% - 2rem);
+  max-height: 90dvh;
+  padding: 1.375rem;
+  border: 0;
+  background: var(--scroll-track);
+  font-size: 0.9375rem;
 
-  @media @narrow {
-    max-width: unset;
-    width: 95%;
+  > div:first-child {
+    overflow: auto;
+    overflow-wrap: anywhere;
+    user-select: text;
   }
 
-  img {
-    width: 100%;
-    aspect-ratio: 2/1;
+  strong,
+  code {
+    display: block;
+    font-family: 'source code pro', monospace;
+    letter-spacing: -0.025em;
   }
 
-  p.url {
-    margin-top: 2rem;
-    font-size: 1.3rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    overflow: hidden;
-    max-width: 500px;
+  strong {
+    margin: 0.625rem 0 0.25rem;
+    font-size: 1.375rem;
+    color: var(--paper);
+  }
 
-    a {
-      background-color: var(--line);
-      text-decoration: underline;
-    }
+  code {
+    font-size: 0.875rem;
+  }
+
+  summary {
+    cursor: pointer;
+    color: var(--accent);
+    line-height: 44px;
+    outline-offset: -2px;
+  }
+
+  .actions {
+    display: flex;
+    gap: 0.625rem;
+    margin-top: 0.625rem;
+  }
+
+  button,
+  a {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 48px;
+    padding: 0;
+    border: 0;
+    color: var(--paper);
+    font-weight: bold;
   }
 
   a {
-    text-decoration: underline;
+    background: var(--paper);
+    color: var(--scroll-track);
   }
 }
 
