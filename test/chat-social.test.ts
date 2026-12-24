@@ -99,7 +99,7 @@ test('open floor keeps one message visible and recalls three without leaving the
   expect(input.value).toBe('hi')
 })
 
-test('a mobile wave borrows third person without interrupting a new dance', () => {
+test('mobile stays in third person across waves and dances until the player stops', () => {
   let changed: () => void
   const persona = {
     emote: null as Animations | null,
@@ -112,7 +112,7 @@ test('a mobile wave borrows third person without interrupting a new dance', () =
   const camera = { rotation: { x: 0.2 } }
   const controls = {
     camera,
-    enterThirdPerson: vi.fn().mockReturnValueOnce(true).mockReturnValue(false),
+    enterThirdPerson: vi.fn(() => true),
     enterFirstPerson: vi.fn(() => (camera.rotation.x = 0)),
   }
   vi.stubGlobal('connector', { persona, controls })
@@ -128,13 +128,25 @@ test('a mobile wave borrows third person without interrupting a new dance', () =
   expect(persona.emote).toBeNull()
   expect(controls.enterFirstPerson).toHaveBeenCalledOnce()
   expect(camera.rotation.x).toBe(0.2)
+
+  act(() => persona.playEmote(Animations.Dance))
+  expect(controls.enterThirdPerson).toHaveBeenCalledTimes(2)
+  act(() => persona.playEmote(Animations.Spin))
   act(() => wave.click())
   act(() => persona.playEmote(Animations.Dance))
   act(() => {
     vi.advanceTimersByTime(2000)
   })
   expect(persona.emote).toBe(Animations.Dance)
+  expect(controls.enterThirdPerson).toHaveBeenCalledTimes(2)
   expect(controls.enterFirstPerson).toHaveBeenCalledOnce()
+  act(() => persona.playEmote(null))
+  expect(controls.enterFirstPerson).toHaveBeenCalledTimes(2)
+
+  controls.enterThirdPerson.mockReturnValue(false)
+  act(() => persona.playEmote(Animations.Dance))
+  act(() => persona.playEmote(null))
+  expect(controls.enterFirstPerson).toHaveBeenCalledTimes(2)
 })
 
 test('chat starts enabled but preserves an explicit opt out', () => {
