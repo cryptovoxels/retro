@@ -810,9 +810,7 @@ export default class UserInterface extends Component<UserInterfaceProps, UserInt
       return
     }
 
-    // withCoords here mangled external URLs to a bare pathname, so every sign/image
-    // hyperlink got refused by OpenLink's isExternal check. OpenLink only opens
-    // external URLs anyway - coords make no sense on those.
+    // withCoords strips the origin. Keep the full URL for the link prompt.
     OpenLink(url)
   }
 

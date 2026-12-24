@@ -223,7 +223,7 @@ export default class DesktopControls extends Controls {
       // screen center so POINTERUP never lands on the button
       if (!authoring) {
         const meshName = eventData.pickInfo?.pickedMesh?.name || ''
-        if (meshName.startsWith('feature/basicGui/')) return
+        if (meshName.startsWith('feature/basicGui/') || (!window.ui?.activeTool && featureFromPick(eventData.pickInfo)?.type === 'button')) return
         this.nerfClick = true
         eventState.skipNextObservers = true
         this.requestPointerLock()?.catch(() => {})
