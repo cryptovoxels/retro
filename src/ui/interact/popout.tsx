@@ -26,6 +26,7 @@ export function togglePopout(name: Pane) {
 function DanceActions({ children }: { children: ComponentChildren }) {
   const persona = window.connector?.persona
   const [move, setMove] = useState(persona?.emote)
+  const active = move != null
   const waving = move === Animations.Wave
   useEffect(() => {
     if (!persona) return
@@ -36,8 +37,6 @@ function DanceActions({ children }: { children: ComponentChildren }) {
   }, [persona])
   useEffect(() => {
     if (!persona || !waving) return
-    const controls = window.connector?.controls
-    const changedView = isMobile() && controls?.enterThirdPerson()
     const stop = () => {
       if (persona.emote === Animations.Wave) persona.playEmote(null)
     }
@@ -45,19 +44,24 @@ function DanceActions({ children }: { children: ComponentChildren }) {
     return () => {
       clearTimeout(timer)
       stop()
-      if (changedView) {
-        // The normal camera toggle levels the view. Keep looking where the player aimed.
-        const pitch = controls.camera.rotation.x
-        controls.enterFirstPerson()
-        controls.camera.rotation.x = pitch
-      }
     }
   }, [waving, persona])
+  useEffect(() => {
+    if (!active || !isMobile()) return
+    const controls = window.connector?.controls
+    if (!controls?.enterThirdPerson()) return
+    return () => {
+      // The normal camera toggle levels the view. Keep looking where the player aimed.
+      const pitch = controls.camera.rotation.x
+      controls.enterFirstPerson()
+      controls.camera.rotation.x = pitch
+    }
+  }, [active, persona])
   const wave = () => {
     if (!waving) persona?.playEmote(Animations.Wave)
   }
   return (
-    <div class="dance-actions" data-dancing={move != null && !waving}>
+    <div class="dance-actions" data-dancing={active && !waving}>
       {children}
       <button
         type="button"
