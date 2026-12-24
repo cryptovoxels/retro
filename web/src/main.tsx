@@ -188,7 +188,7 @@ const Main = () => {
               <button
                 class="closer"
                 onClick={() => {
-                  if (mobile && (currentPath === '/chat' || currentPath === '/map')) {
+                  if (currentPath.startsWith('/collections/') || (mobile && (currentPath === '/chat' || currentPath === '/map'))) {
                     const coords = window.connector?.controls.getCoords()
                     route(coords ? '/play?coords=' + encodeURIComponent(coords) : '/play')
                   } else setClosed(true)

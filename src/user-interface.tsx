@@ -810,7 +810,6 @@ export default class UserInterface extends Component<UserInterfaceProps, UserInt
       return
     }
 
-    // withCoords strips the origin. Keep the full URL for the link prompt.
     OpenLink(url)
   }
 
