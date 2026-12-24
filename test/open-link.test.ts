@@ -30,5 +30,19 @@ it('falls back to the link dialog when metadata fails', async () => {
 it('does not fetch NFT metadata for ordinary links', async () => {
   await openLink('https://example.com')
   expect(opensea).not.toHaveBeenCalled()
-  expect(openDialog).toHaveBeenCalled()
+  const { el } = vi.mocked(openDialog).mock.results[0].value
+  expect(el.querySelector('strong').textContent).toBe('example.com')
+  expect(el.querySelector('details')).toBeNull()
+})
+
+it('shows the host and path with one explicit link to the full destination', async () => {
+  const href = 'https://gallery.example.com:8443/shop?collection=summer#prints'
+  await openLink(href)
+  const { el } = vi.mocked(openDialog).mock.results[0].value
+  expect(el.querySelector('strong').textContent).toBe('gallery.example.com:8443')
+  expect(el.querySelector('code').textContent).toBe('/shop')
+  expect(el.querySelector('details code').textContent).toBe(href)
+  expect(el.querySelectorAll('a')).toHaveLength(1)
+  expect(el.querySelector('a').href).toBe(href)
+  expect(el.querySelector('a').target).toBe('_blank')
 })
