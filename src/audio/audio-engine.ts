@@ -84,7 +84,6 @@ export class AudioEngine {
 
   // going live mutes parcel audio so it stays out of your broadcast
   broadcasting = false
-  private preBroadcastVolumes: { parcel: number } | null = null
 
   constructor(scene: BABYLON.Scene) {
     if (!wantsAudio()) {
@@ -218,7 +217,7 @@ export class AudioEngine {
   setSettings(settings: AudioSettings) {
     this.parcelVolume = defaultValueOfType('number', settings.parcelAudioVolume, 1)
     this.sfxVolume = defaultValueOfType('number', settings.soundEffectsVolume, 1)
-    this.parcelAudioBus.setVolume(this.parcelVolume)
+    this.parcelAudioBus.setVolume(this.broadcasting ? 0 : this.parcelVolume)
     this.soundEffectsBus.setVolume(this.sfxVolume)
     // spatial (non-SoundTrack) audio uses these gain nodes; keep them in sync with the buses
     this.parcelOut.gain.value = this.broadcasting ? 0 : this.parcelVolume
@@ -238,15 +237,9 @@ export class AudioEngine {
   setBroadcasting(b: boolean) {
     if (this.broadcasting === b) return
     this.broadcasting = b
-    if (b) {
-      this.preBroadcastVolumes = { parcel: this.parcelVolume }
-      this.parcelAudioBus.setVolume(0)
-      this.parcelOut.gain.value = 0
-    } else if (this.preBroadcastVolumes) {
-      this.parcelAudioBus.setVolume(this.preBroadcastVolumes.parcel)
-      this.parcelOut.gain.value = this.preBroadcastVolumes.parcel
-      this.preBroadcastVolumes = null
-    }
+    const volume = b ? 0 : this.parcelVolume
+    this.parcelAudioBus.setVolume(volume)
+    this.parcelOut.gain.value = volume
   }
 
   async start(signal: AbortSignal) {

@@ -109,7 +109,8 @@ export const isAndroid = () => {
 }
 
 export const wantsIsolate = () => {
-  return searchParams.get('isolate') === 'true' || wantsGateway()
+  // Show links have coordinates but no mounted parcel. Isolation would skip their room entirely.
+  return wantsGateway() || (searchParams.get('isolate') === 'true' && !searchParams.get('show'))
 }
 
 export const isDebug = () => {

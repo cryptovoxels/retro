@@ -189,11 +189,9 @@ export function clearPageTool() {
 }
 
 export const broadcastShowboxUuid = signal<string | undefined>(undefined)
-// when the local broadcast went live; the closed-sidebar "live" tab reads this for its timer
+export const restoreShowbox = signal<(() => void) | undefined>(undefined)
 export const broadcastLiveStartedAt = signal<number | undefined>(undefined)
-// the imperative broadcast dock element. preact tears the sidebar mount down whenever uiPane
-// leaves 'broadcast', which orphans the dock DOM - the mount re-adopts it from here on remount
-// so reopening via the live tab doesn't show an empty pane mid-broadcast.
+// Keep the same controls and video tracks mounted while minimized.
 export const broadcastDockEl: { el: HTMLDivElement | null } = { el: null }
 
 export const closeBroadcastSidebar = () => {

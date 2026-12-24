@@ -28,7 +28,8 @@ import { ensureRadio } from './radio/global'
 import { app, AppEvent } from './state'
 import { AppRoutes } from './app-routes'
 import { applyTheme } from '../../common/helpers/theme'
-import { clearPageTool, isPageTool, pageToolEl, currentOrNearestParcel, currentParcel, uiPane, worldUi } from '../../src/store'
+import { broadcastLiveStartedAt, broadcastShowboxUuid, clearPageTool, isPageTool, pageToolEl, currentOrNearestParcel, currentParcel, restoreShowbox, uiPane, worldUi } from '../../src/store'
+import { ShowboxBroadcastPane } from './showbox-broadcast-pane'
 
 applyTheme()
 
@@ -72,6 +73,12 @@ history.pushState = function () {
   }
 }
 
+function fanLink(url: string) {
+  const { pathname, searchParams: q } = new URL(url, location.href)
+  // Old fan links predate watch=1. Only collapse the menus, never infer publish access here.
+  return isPlayPath(pathname) && !!q.get('show') && (q.get('watch') === '1' || (q.get('isolate') === 'true' && !q.has('host') && !q.has('guest_pass') && !q.has('guest_fresh')))
+}
+
 const Main = () => {
   // Have server handle path="/parcels/:id/:visit"
   function handleRoute(e: RouterOnChangeArgs) {
@@ -87,6 +94,7 @@ const Main = () => {
 
     // A fresh visit or shared place opens the world. Home still opens Explore.
     if (mobile && !fallback && path === '/') setClosed(!e.previous || !!new URL(e.url, location.href).searchParams.get('coords'))
+    else if (!fallback && isPlayPath(path)) setClosed(fanLink(e.url))
     else if (path !== currentPath) setClosed(false)
     setCurrentPath(path)
 
@@ -96,13 +104,18 @@ const Main = () => {
   const [currentPath, setCurrentPath] = useState(window.location.pathname)
   const quest = isOculusQuest()
   const mobile = isMobile() && !quest
-  const [closed, setClosed] = useState(mobile && currentPath === '/')
+  const [closed, setClosed] = useState(() => (mobile && currentPath === '/') || fanLink(location.href))
   const [engaged, setEngaged] = useState(false)
   const [failed, setFailed] = useState(false)
   const noUI = isPlayPath(currentPath) && wantsNoUI()
   const fallback = mobile && failed && !noUI
   const lightBroadcast = currentPath.startsWith('/golive/broadcast')
-  const play = !fallback && isPlayPath(currentPath) && !isPageTool(uiPane.value)
+  const dock = broadcastShowboxUuid.value
+  const restore = restoreShowbox.value
+  const broadcast = dock && !restore
+  const play = !broadcast && !fallback && isPlayPath(currentPath) && !isPageTool(uiPane.value)
+  const watching = play && closed && fanLink(location.href)
+  const hidePage = !broadcast && (quest || noUI || (closed && !isPageTool(uiPane.value)))
   const floor = mobile && !failed && !noUI && !isPageTool(uiPane.value) && ((currentPath === '/' && closed) || play || isSpacePlayPath(currentPath))
 
   useLayoutEffect(() => {
@@ -137,7 +150,10 @@ const Main = () => {
 
   return (
     <MainApp>
-      <main onClick={travel} class={[quest ? 'quest' : '', lightBroadcast ? 'showbox-light-shell' : '', play ? 'play' : '', floor ? 'floor' : '', fallback ? 'world-error' : ''].filter(Boolean).join(' ') || undefined}>
+      <main
+        onClick={travel}
+        class={[quest ? 'quest' : '', lightBroadcast ? 'showbox-light-shell' : '', play ? 'play' : '', watching ? 'watching' : '', floor ? 'floor' : '', fallback ? 'world-error' : ''].filter(Boolean).join(' ') || undefined}
+      >
         {!lightBroadcast && !quest && !noUI && (
           <WebHeader
             path={currentPath}
@@ -149,17 +165,25 @@ const Main = () => {
           />
         )}
 
-        <Client
-          path={currentPath}
-          floor={floor}
-          onBootError={() => {
-            setFailed(true)
-            if (mobile) setClosed(false)
-          }}
-        />
+        {!lightBroadcast && (
+          <Client
+            path={currentPath}
+            floor={floor}
+            onBootError={() => {
+              setFailed(true)
+              if (mobile || watching) setClosed(false)
+            }}
+          />
+        )}
 
-        <div hidden={quest || noUI || (closed && !isPageTool(uiPane.value))} class={[worldUi.value && play && engaged ? 'page mini' : 'page', noUI || (play && engaged) ? 'play' : ''].join(' ')}>
-          <div class="page-route">
+        {restore && (
+          <button type="button" class="showbox-restore" onClick={restore}>
+            {broadcastLiveStartedAt.value ? 'live - ' : ''}open Showbox
+          </button>
+        )}
+        <div hidden={hidePage} class={[worldUi.value && play && engaged ? 'page mini' : 'page', (noUI && !broadcast) || (play && engaged) ? 'play' : ''].join(' ')}>
+          {dock && <ShowboxBroadcastPane key={dock} />}
+          <div class="page-route" hidden={!!broadcast}>
             {!lightBroadcast && !quest && !fallback && (
               <button
                 class="closer"
@@ -177,13 +201,14 @@ const Main = () => {
               {quest && <Route default component={() => null} />}
               {!quest && AppRoutes()}
               {!quest && <RadioPopout path="/radio" />}
-              {!quest && <Play path="/play" engaged={engaged || noUI} />}
+              {!quest && <Play path="/play" engaged={engaged || noUI || watching} />}
               {!quest && <AccountRoutes path="/account/:path*" />}
             </Router>
           </div>
           {!quest && <PageMini />}
           <div
             class="page-tool"
+            hidden={!!broadcast}
             ref={(el) => {
               if (pageToolEl.value !== el) pageToolEl.value = el
             }}

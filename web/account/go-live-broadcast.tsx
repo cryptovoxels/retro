@@ -1,6 +1,6 @@
 import Cookies from 'js-cookie'
 import { decodeJwt } from 'jose'
-import { Room, RoomEvent, Track, createLocalTracks } from 'livekit-client'
+import { type Room, RoomEvent, Track, createLocalTracks } from 'livekit-client'
 import { effect } from '@preact/signals'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import {
@@ -15,14 +15,29 @@ import {
   livekitRoomState,
   publishedVideoTrack,
   saveShowboxPublisherIdentity,
+  showboxRoom,
   showboxTokenUrlWithIdentity,
 } from '../../common/helpers/showbox-broadcast-health'
 import { drawVideoCover } from '../../common/helpers/draw-video-cover'
-import { showboxAudioConstraints, showboxRoomHint, SHOWBOX_ROOM_OPTIONS, type ShowboxAudioMode } from '../../common/helpers/showbox-audio-constraints'
+import {
+  attachAudio,
+  captureError,
+  detachAudio,
+  micAction,
+  micLive,
+  pauseAudio,
+  setMic,
+  showboxAudioConstraints,
+  showboxRoomHint,
+  SHOWBOX_ROOM_OPTIONS,
+  watchMic,
+  type AudioPlayers,
+  type ShowboxAudioMode,
+} from '../../common/helpers/showbox-audio-constraints'
 import { isMobile } from '../../common/helpers/detector'
-import { consumeGuestFreshFromUrl, maybeRefreshGuestJwt } from '../../common/helpers/guest-pass-client'
+import { consumeGuestFreshFromUrl, guestLink, maybeRefreshGuestJwt, shareLink } from '../../common/helpers/guest-pass-client'
 import { cohostPaneRects, MAX_COHOST_PANES } from '../../common/helpers/cohost-panes'
-import ParcelHelper, { showboxAudiencePlayCoordsFromRecord, showboxFanSharePlayQuery } from '../../common/helpers/parcel-helper'
+import ParcelHelper, { guestQuery, showboxAudiencePlayCoordsFromRecord, showboxFanSharePlayQuery, showboxGuestPlayCoordsFromRecord } from '../../common/helpers/parcel-helper'
 import { avatarName } from '../../common/messages/avatar-ref'
 import { Login } from '../src/auth/login'
 import cachedFetch, { invalidateUrl } from '../src/helpers/cached-fetch'
@@ -49,59 +64,10 @@ async function restartMobileCameraTrack(track: any, facing: 'user' | 'environmen
 }
 
 function showboxCameraVideoConstraints(deviceId: string | undefined) {
-  if (mobile) return showboxMobileCameraConstraints('user')
+  if (mobile && !deviceId) return showboxMobileCameraConstraints('user')
   const c: Record<string, any> = {}
   if (deviceId) c.deviceId = { exact: deviceId }
   return c
-}
-
-// livekit attach() can set width/height attrs that fight object-fit; sync the preview box to real frame size.
-function wireDockPreview(wrap: HTMLElement, el: HTMLVideoElement, mobilePreview: boolean) {
-  el.removeAttribute('width')
-  el.removeAttribute('height')
-  Object.assign(el.style, {
-    position: 'absolute',
-    top: '0',
-    left: '0',
-    width: '100%',
-    height: '100%',
-    objectFit: 'cover',
-    display: 'block',
-  })
-  const sync = () => {
-    el.removeAttribute('width')
-    el.removeAttribute('height')
-    if (mobilePreview) {
-      wrap.style.aspectRatio = '16 / 9'
-      el.style.objectFit = 'contain'
-      return
-    }
-    const w = el.videoWidth
-    const h = el.videoHeight
-    if (w <= 0 || h <= 0) return
-    wrap.style.aspectRatio = `${w} / ${h}`
-    el.style.objectFit = 'cover'
-  }
-  el.addEventListener('loadedmetadata', sync)
-  el.addEventListener('loadeddata', sync)
-  el.addEventListener('resize', sync)
-  sync()
-  let n = 0
-  const poll = () => {
-    sync()
-    if (el.videoWidth > 0 || ++n > 90) return
-    requestAnimationFrame(poll)
-  }
-  poll()
-  return sync
-}
-
-function cameraErrorMessage(e: unknown): string {
-  const name = (e as { name?: string } | null)?.name ?? ''
-  if (name === 'NotAllowedError' || name === 'SecurityError') return 'camera blocked - allow camera access in your browser, then go live again.'
-  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'no camera found - plug one in and try again.'
-  if (name === 'NotReadableError' || name === 'AbortError') return 'your camera is busy in another app - close it and try again.'
-  return 'could not start your camera - check browser permissions, then go live again.'
 }
 
 function cohostIdentityPrefix(identity: string) {
@@ -264,7 +230,7 @@ type CohostBag = {
   // one pane per publisher: 'local' is our camera, remotes key by identity prefix
   panes: CohostPane[]
   cohostCanvas: HTMLCanvasElement | null
-  cohostMonitorEls: HTMLAudioElement[]
+  players: AudioPlayers
   cohostCompositeRaf: number | null
   cohostCompositeRetryRaf: number | null
   editorWallets: string[]
@@ -429,22 +395,9 @@ function routeCohostVideo(bag: CohostBag, track: any, identity: string, broadcas
   updateCohostComposite(bag)
 }
 
-function routeCohostAudio(bag: CohostBag, track: any, identity: string, broadcastRoom: Room | null, viewerRoom: Room | null, room: Room) {
-  if (!shouldPlayCohostAudio(bag, broadcastRoom, viewerRoom, identity)) return
-  const prefix = cohostIdentityPrefix(identity)
-  for (let i = bag.cohostMonitorEls.length - 1; i >= 0; i--) {
-    const el = bag.cohostMonitorEls[i] as HTMLAudioElement & { dataset: { cohostPrefix?: string } }
-    if (el.dataset?.cohostPrefix === prefix) {
-      silenceMediaEl(el)
-      bag.cohostMonitorEls.splice(i, 1)
-    }
-  }
-  const el = track.attach() as HTMLAudioElement
-  el.dataset.cohostPrefix = prefix
-  el.style.display = 'none'
-  document.body.appendChild(el)
-  bag.cohostMonitorEls.push(el)
-  room.startAudio().catch(() => {})
+function routeCohostAudio(bag: CohostBag, track: any, identity: string, broadcastRoom: Room | null, room: Room) {
+  if (!shouldPlayCohostAudio(bag, broadcastRoom, room, identity)) return
+  if (attachAudio(bag.players, track)) room.startAudio().catch(() => {})
 }
 
 function wireLocalCohostVideo(bag: CohostBag, el: HTMLVideoElement) {
@@ -465,9 +418,8 @@ function stopCohost(bag: CohostBag) {
   bag.cohostCompositeRetryRaf = null
   for (const p of bag.panes) silenceMediaEl(p.el)
   bag.panes = []
-  for (const el of bag.cohostMonitorEls) silenceMediaEl(el)
+  for (const track of bag.players.keys()) detachAudio(bag.players, track)
   bag.cohostCanvas = null
-  bag.cohostMonitorEls = []
 }
 
 function dockClass(live: boolean, chatFocus = false) {
@@ -487,6 +439,9 @@ export default function GoLiveBroadcast() {
   const [parcel, setParcel] = useState<any>(null)
   const [feature, setFeature] = useState<any>(null)
   const [live, setLive] = useState(false)
+  const [previewError, setPreviewError] = useState('')
+  const [previewOff, setPreviewOff] = useState(false)
+  const previewTracks = useRef<ReturnType<typeof createLocalTracks> | null>(null)
   // room event handlers are wired in goLive's render (live === false) - they must read live
   // through a ref or every Disconnected handler sees a stale false and never reconnects
   const liveRef = useRef(false)
@@ -498,7 +453,12 @@ export default function GoLiveBroadcast() {
   const [viewerListOpen, setViewerListOpen] = useState(false)
   const [stageGuests, setStageGuests] = useState<{ identity: string; name: string; audioMuted: boolean }[]>([])
   const [elapsed, setElapsed] = useState(0)
-  const [micOn, setMicOn] = useState(true)
+  const [micLabel, setMicLabel] = useState('mute mic')
+  const [micBusy, setMicBusy] = useState(false)
+  const [starting, setStarting] = useState(false)
+  const startingRef = useRef(false)
+  const breakOwner = useRef('')
+  const pausedAudio = useRef(new Set<MediaStreamTrack>())
   const [chatDraft, setChatDraft] = useState('')
   const [guestName, setGuestName] = useState(() => (isSyntheticGuestWallet() ? '' : app.state.name || ''))
   const [fanUrl, setFanUrl] = useState('')
@@ -515,6 +475,7 @@ export default function GoLiveBroadcast() {
   const [chatComposing, setChatComposing] = useState(false)
   const [shareLinkKind, setShareLinkKind] = useState<'fan' | 'guest'>('fan')
   const [sharePickOpen, setSharePickOpen] = useState(false)
+  const [preparing, setPreparing] = useState(false)
   const [, setChatRev] = useState(0)
   const [broadcastLost, setBroadcastLost] = useState(false)
   const [cameraLost, setCameraLost] = useState(false)
@@ -537,13 +498,11 @@ export default function GoLiveBroadcast() {
   const viewerDisconnectStrikes = useRef(0)
   const viewerConnectGen = useRef(0)
   const liveVideoTrack = useRef<any>(null)
-  const liveAudioTrack = useRef<any>(null)
+  const syncMic = useRef<(() => void) | null>(null)
   const liveStartedAt = useRef(0)
   const thumbInterval = useRef<ReturnType<typeof setInterval> | null>(null)
   const thumbCanvas = useRef<HTMLCanvasElement | null>(null)
   const previewVideo = useRef<HTMLVideoElement | null>(null)
-  const previewWrap = useRef<HTMLDivElement | null>(null)
-  const previewSync = useRef<(() => void) | null>(null)
   const displayCanvas = useRef<HTMLCanvasElement | null>(null)
   const cohostBag = useRef<CohostBag | null>(null)
   const liveChatAnnounced = useRef(false)
@@ -554,6 +513,7 @@ export default function GoLiveBroadcast() {
   const parcelPresence = useRef(new Map<string, string>())
 
   const isGuest = showUuid ? isGuestForShowbox(showUuid) : false
+  const canJoin = isGuest || signedIn
   const canManageGuests = parcel ? canManageGuestPasses(parcel) : false
   const syntheticGuest = isGuest && isSyntheticGuestWallet()
   const guestMode = feature?.guestMode === 'solo' ? 'solo' : 'cohost'
@@ -581,7 +541,7 @@ export default function GoLiveBroadcast() {
       setLoading(false)
       return
     }
-    if (!isGuest && !signedIn) {
+    if (!canJoin) {
       setLoading(false)
       return
     }
@@ -602,18 +562,11 @@ export default function GoLiveBroadcast() {
           setParcel(p)
           setFeature(f)
           const helper = new ParcelHelper(p)
-          const audienceCoords = showboxAudiencePlayCoordsFromRecord(helper, f)
-          setFanUrl(`${window.location.origin}/play?${showboxFanSharePlayQuery(audienceCoords, showUuid)}`)
+          setFanUrl(`${window.location.origin}/play?${showboxFanSharePlayQuery(helper, f, showUuid)}`)
         }
-        if (!isGuest && app.signedIn) {
-          try {
-            const gr = await fetch(`/api/parcels/${parcelId}/guest-passes?feature_uuid=${encodeURIComponent(showUuid)}`, { credentials: 'include', cache: 'no-store' })
-            const gj = await gr.json().catch(() => null)
-            const pass = (gj?.passes ?? []).find((x: any) => !x.revoked_at)
-            if (pass?.token) {
-              setGuestUrl(`${window.location.origin}/live/${pass.token}`)
-            }
-          } catch {}
+        if (!dead && !mobile && !isGuest && canManageGuestPasses(p)) {
+          const url = await guestLink(parcelId, showUuid, false)
+          if (!dead) setGuestUrl(url || '')
         }
       } catch {
         if (!dead) setError('could not load parcel')
@@ -625,7 +578,7 @@ export default function GoLiveBroadcast() {
     return () => {
       dead = true
     }
-  }, [parcelId, showUuid, isGuest, signedIn])
+  }, [parcelId, showUuid, isGuest, canJoin])
 
   const scrollChatToEnd = () => {
     const el = chatBox.current
@@ -655,14 +608,13 @@ export default function GoLiveBroadcast() {
     const onVp = () => {
       const vv = window.visualViewport
       if (!dock || !vv) return
-      const inset = Math.max(0, window.innerHeight - vv.height)
-      dock.style.paddingBottom = chatComposing && inset > 48 ? `${inset}px` : ''
+      dock.style.height = chatComposing ? `${vv.height}px` : ''
     }
     onVp()
     window.visualViewport?.addEventListener('resize', onVp)
     window.visualViewport?.addEventListener('scroll', onVp)
     return () => {
-      if (dock) dock.style.paddingBottom = ''
+      if (dock) dock.style.height = ''
       window.visualViewport?.removeEventListener('resize', onVp)
       window.visualViewport?.removeEventListener('scroll', onVp)
     }
@@ -691,13 +643,16 @@ export default function GoLiveBroadcast() {
   }, [])
 
   useEffect(() => {
-    if (live || loading) return
+    if (live || loading || error || !feature || !canJoin || previewOff || liveTracks.current.length) return
+    setPreviewError('')
     let dead = false
     let tracks: any[] = []
-    createLocalTracks({
+    const pending = createLocalTracks({
       video: showboxCameraVideoConstraints(camId || undefined),
       audio: false,
     })
+    previewTracks.current = pending
+    pending
       .then((t) => {
         if (dead) {
           t.forEach((x) => x.stop())
@@ -705,7 +660,8 @@ export default function GoLiveBroadcast() {
         }
         tracks = t
         const vt = t.find((x) => x.kind === Track.Kind.Video)
-        if (vt) syncPreviewVideo(vt)
+        if (!vt) throw new Error('no camera')
+        syncPreviewVideo(vt)
         // first-time visitors get blank device labels from the pre-permission enumerate -
         // now that the permission prompt resolved, list them again with real names
         navigator.mediaDevices
@@ -717,20 +673,18 @@ export default function GoLiveBroadcast() {
           })
           .catch(() => {})
       })
-      .catch(() => {})
+      .catch(() => {
+        if (dead) return
+        setPreviewError('could not start camera - check camera access')
+        setPreviewOff(true)
+      })
     return () => {
       dead = true
+      if (previewTracks.current !== pending) return
+      previewTracks.current = null
       tracks.forEach((x) => x.stop())
     }
-  }, [camId, live, loading])
-
-  useEffect(() => {
-    if (isCohost && live && remoteCohostLive) return
-    const wrap = previewWrap.current
-    const el = previewVideo.current
-    if (!wrap || !el) return
-    previewSync.current = wireDockPreview(wrap, el, mobile)
-  }, [live, remoteCohostLive, isCohost, loading])
+  }, [camId, live, loading, error, feature, canJoin, previewOff])
 
   const refreshViewers = () => {
     const hostWallet = (app.state.wallet || '').toLowerCase()
@@ -866,20 +820,13 @@ export default function GoLiveBroadcast() {
     if (!el || !mst || mst.readyState === 'ended') return
     el.srcObject = new MediaStream([mst])
     el.play().catch(() => {})
-    const bumpPreview = () => {
-      previewSync.current?.()
-      requestAnimationFrame(() => previewSync.current?.())
-    }
-    bumpPreview()
-    el.addEventListener('loadedmetadata', bumpPreview, { once: true })
-    el.addEventListener('resize', bumpPreview, { once: true })
   }
 
-  const stopThumb = () => {
-    if (thumbInterval.current) {
-      clearInterval(thumbInterval.current)
-      thumbInterval.current = null
-    }
+  const stopThumb = (othersLive: boolean) => {
+    if (!thumbInterval.current) return
+    clearInterval(thumbInterval.current)
+    thumbInterval.current = null
+    if (othersLive) return
     fetch(`/api/rooms/${roomName}/thumbnail`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -888,6 +835,7 @@ export default function GoLiveBroadcast() {
   }
 
   const startThumb = (videoEl: HTMLVideoElement | null) => {
+    if (!liveRef.current) return
     if (thumbInterval.current) {
       clearInterval(thumbInterval.current)
       thumbInterval.current = null
@@ -923,7 +871,8 @@ export default function GoLiveBroadcast() {
     const vt = liveVideoTrack.current
     if (!vt) return
     syncPreviewVideo(vt)
-    if (isCohost && cohostBag.current && !remoteCohostLive) {
+    // A remote guest can arrive before our own camera finishes publishing.
+    if (isCohost && cohostBag.current) {
       const bag = cohostBag.current
       if (!cohostPaneFor(bag, 'local')) wireLocalCohostVideo(bag, vt.attach() as HTMLVideoElement)
     }
@@ -936,7 +885,7 @@ export default function GoLiveBroadcast() {
 
   useEffect(() => {
     if (!live) return
-    requestAnimationFrame(() => requestAnimationFrame(armLivePreview))
+    armLivePreview()
   }, [live, remoteCohostLive, isCohost])
 
   const setShowboxLive = async (on: boolean) => {
@@ -957,12 +906,8 @@ export default function GoLiveBroadcast() {
 
   const onBroadcastLost = (reason: string) => {
     if (broadcastLost) return
-    broadcastReconnecting.current = false
-    broadcastDisconnectStrikes.current = 0
-    setCameraLost(false)
-    setBroadcastLost(true)
-    setHealthStatus(reason)
-    void setShowboxLive(false)
+    stopAll()
+    setStatus('stream ended - ' + reason)
   }
 
   const noteCameraHealthy = (room: Room) => {
@@ -1013,14 +958,32 @@ export default function GoLiveBroadcast() {
   }
 
   const wireBroadcastRoom = (room: Room) => {
+    syncMic.current = watchMic(room, () => {
+      if (broadcastRoom.current !== room) return
+      const paused = !!breakOwner.current
+      pauseAudio(liveTracks.current, pausedAudio.current, paused)
+      setMicLabel(paused ? 'mic paused' : micAction(room))
+    })
+    room.on(RoomEvent.DataReceived, (data, sender, _kind, topic) => {
+      if (broadcastRoom.current !== room || topic !== 'showbox-break:' + showUuid || !sender?.videoTracks.size) return
+      if (breakOwner.current && breakOwner.current !== sender.identity) return
+      breakOwner.current = data[0] ? sender.identity : ''
+      syncMic.current?.()
+    })
+    room.on(RoomEvent.ParticipantDisconnected, (p) => {
+      if (broadcastRoom.current !== room || breakOwner.current !== p.identity) return
+      breakOwner.current = ''
+      syncMic.current?.()
+    })
     room.on(RoomEvent.Disconnected, () => {
-      if (broadcastLost || !broadcastRoom.current || broadcastStopping.current) return
+      if (broadcastLost || broadcastRoom.current !== room || broadcastStopping.current) return
       maybeReconnectAfterDisconnect('connection lost')
     })
     const reconnected = (RoomEvent as any).Reconnected
     if (reconnected) {
       room.on(reconnected, () => {
-        if (broadcastLost || broadcastStopping.current) return
+        if (broadcastLost || broadcastStopping.current || broadcastRoom.current !== room) return
+        syncMic.current?.()
         broadcastReconnecting.current = false
         broadcastReconnectAttempts.current = 0
         broadcastDisconnectStrikes.current = 0
@@ -1069,7 +1032,7 @@ export default function GoLiveBroadcast() {
         broadcastReconnecting.current = false
         return
       }
-      broadcastRoom.current?.disconnect()
+      await broadcastRoom.current?.disconnect(false)
       const res = await fetchShowboxRoomToken(roomTokenUrl(roomName, true))
       if (!res?.token) throw new Error('no token')
       if (gen !== sessionGen.current) {
@@ -1077,7 +1040,7 @@ export default function GoLiveBroadcast() {
         return
       }
       saveShowboxPublisherIdentity(roomName, res.token)
-      const room = new Room()
+      const room = showboxRoom()
       broadcastRoom.current = room
       wireBroadcastRoom(room)
       await room.connect(LIVEKIT_URL, res.token)
@@ -1088,7 +1051,11 @@ export default function GoLiveBroadcast() {
         return
       }
       await setShowboxLive(true)
-      for (const t of tracks) await room.localParticipant.publishTrack(t)
+      for (const t of tracks) {
+        if (gen !== sessionGen.current) return
+        await room.localParticipant.publishTrack(t)
+      }
+      syncMic.current?.()
       broadcastReconnecting.current = false
       broadcastReconnectAttempts.current = 0
       broadcastDisconnectStrikes.current = 0
@@ -1104,6 +1071,7 @@ export default function GoLiveBroadcast() {
     const room = broadcastRoom.current
     if (!room || broadcastLost || broadcastStopping.current || !liveRef.current) return
     if (broadcastReconnecting.current) return
+    syncMic.current?.()
     const state = (room as any).state
     if (state === 'disconnected') {
       maybeReconnectAfterDisconnect('connection lost')
@@ -1142,10 +1110,11 @@ export default function GoLiveBroadcast() {
       if (!dead && vt?.restartTrack) {
         if (mobile) await restartMobileCameraTrack(vt, flipFacingRef.current)
         else await vt.restartTrack({})
-        if (gen !== cameraResumeGen.current || broadcastStopping.current || !broadcastRoom.current) return
+        if (vt !== liveVideoTrack.current) return vt.stop()
+        if (gen !== cameraResumeGen.current) return
       } else {
         const tracks = await createLocalTracks({
-          video: showboxCameraVideoConstraints(camId || undefined),
+          video: mobile ? showboxMobileCameraConstraints(flipFacingRef.current) : showboxCameraVideoConstraints(camId || undefined),
           audio: false,
         })
         const newVt = tracks.find((t) => t.kind === Track.Kind.Video)
@@ -1167,11 +1136,12 @@ export default function GoLiveBroadcast() {
             vt.stop()
           } catch {}
         }
-        if (mobile) await restartMobileCameraTrack(newVt, flipFacingRef.current)
-        await lp.publishTrack(newVt)
-        vt = newVt
+        if (gen !== cameraResumeGen.current) return newVt.stop()
         const rest = liveTracks.current.filter((t) => t.kind !== Track.Kind.Video)
         liveTracks.current = [...rest, newVt]
+        await lp.publishTrack(newVt)
+        if (gen !== cameraResumeGen.current) return newVt.stop()
+        vt = newVt
       }
       liveVideoTrack.current = vt
       wireCameraEndedListener(vt)
@@ -1201,10 +1171,15 @@ export default function GoLiveBroadcast() {
       clearTimeout(cameraEndedTimer.current)
       cameraEndedTimer.current = null
     }
+    const wasLive = !!broadcastRoom.current
+    const othersLive = Array.from(broadcastRoom.current?.participants.values() ?? []).some((p) => p.videoTracks.size > 0)
+    for (const t of liveTracks.current) t.stop()
     liveTracks.current = []
+    breakOwner.current = ''
+    pausedAudio.current.clear()
     setBroadcastLost(false)
     clearHealthUi()
-    stopThumb()
+    stopThumb(othersLive)
     if (cohostBag.current) stopCohost(cohostBag.current)
     cohostBag.current = null
     try {
@@ -1214,15 +1189,21 @@ export default function GoLiveBroadcast() {
     broadcastRoom.current = null
     viewerRoom.current = null
     liveVideoTrack.current = null
-    liveAudioTrack.current = null
+    syncMic.current = null
+    setMicBusy(false)
     setRemoteCohostLive(false)
     liveRef.current = false
+    if (previewVideo.current) previewVideo.current.srcObject = null
+    setPreviewOff(true)
     setLive(false)
+    setSharePickOpen(false)
+    setShareLinkKind('fan')
+    setPreparing(false)
     setViewerListOpen(false)
     setViewerLines([])
     radarNames.current = new Map()
     parcelPresence.current = new Map()
-    void setShowboxLive(false)
+    if (wasLive && !othersLive) void setShowboxLive(false)
     // stays true until the next goLive - async reconnects woken after a stop must see it
   }
 
@@ -1257,7 +1238,7 @@ export default function GoLiveBroadcast() {
               if (pub.isSubscribed && pub.track) routeCohostVideo(bag, pub.track, p.identity, broadcastRoom.current, room, onRemoteCohostVideo)
             }
             for (const pub of p.audioTracks?.values() ?? []) {
-              if (pub.isSubscribed && pub.track) routeCohostAudio(bag, pub.track, p.identity, broadcastRoom.current, room, room)
+              if (pub.isSubscribed && pub.track) routeCohostAudio(bag, pub.track, p.identity, broadcastRoom.current, room)
             }
           }
           updateCohostComposite(bag)
@@ -1312,9 +1293,9 @@ export default function GoLiveBroadcast() {
     if (!isCohost) return
     const gen = ++viewerConnectGen.current
     const res = await fetchShowboxRoomToken(roomTokenUrl(roomName))
-    if (!res?.token) return
+    if (!res?.token || gen !== viewerConnectGen.current || !cohostBag.current) return
 
-    const room = new Room()
+    const room = showboxRoom()
     viewerRoom.current = room
     wireViewerRoom(room)
     const bag = cohostBag.current!
@@ -1323,7 +1304,23 @@ export default function GoLiveBroadcast() {
       if (viewerRoom.current !== room) return
       const identity = participant?.identity ?? ''
       if (track.kind === Track.Kind.Video && !isAngleTrackPub(bag, _pub)) routeCohostVideo(bag, track, identity, broadcastRoom.current, room, onRemoteCohostVideo)
-      if (track.kind === Track.Kind.Audio) routeCohostAudio(bag, track, identity, broadcastRoom.current, room, room)
+      if (track.kind === Track.Kind.Audio) routeCohostAudio(bag, track, identity, broadcastRoom.current, room)
+    })
+    room.on(RoomEvent.TrackUnsubscribed, (track) => {
+      if (track.kind === Track.Kind.Audio) detachAudio(bag.players, track as any)
+    })
+    room.on(RoomEvent.Disconnected, () => {
+      if (viewerRoom.current === room) for (const track of bag.players.keys()) detachAudio(bag.players, track)
+    })
+    room.on(RoomEvent.AudioPlaybackStatusChanged, (playing) => {
+      if (playing || viewerRoom.current !== room) return
+      window.addEventListener(
+        'pointerdown',
+        () => {
+          if (viewerRoom.current === room) void room.startAudio().catch(() => {})
+        },
+        { once: true },
+      )
     })
 
     room.on(RoomEvent.ParticipantConnected, () => {
@@ -1348,7 +1345,7 @@ export default function GoLiveBroadcast() {
           if (pub.isSubscribed && pub.track) routeCohostVideo(bag, pub.track, p.identity, broadcastRoom.current, room, onRemoteCohostVideo)
         }
         for (const pub of p.audioTracks?.values() ?? []) {
-          if (pub.isSubscribed && pub.track) routeCohostAudio(bag, pub.track, p.identity, broadcastRoom.current, room, room)
+          if (pub.isSubscribed && pub.track) routeCohostAudio(bag, pub.track, p.identity, broadcastRoom.current, room)
         }
       }
       updateCohostComposite(bag)
@@ -1362,12 +1359,24 @@ export default function GoLiveBroadcast() {
   }
 
   const goLive = async () => {
-    if (live) {
+    if (startingRef.current) return
+    if (liveRef.current) {
       stopAll()
       setStatus('')
       return
     }
 
+    startingRef.current = true
+    setStarting(true)
+    try {
+      await startShow(sessionGen.current)
+    } finally {
+      startingRef.current = false
+      setStarting(false)
+    }
+  }
+
+  const startShow = async (gen: number) => {
     if (syntheticGuest) {
       const nextName = guestName.trim()
       if (!nextName) {
@@ -1394,44 +1403,56 @@ export default function GoLiveBroadcast() {
       }
     }
 
+    if (gen !== sessionGen.current) return
     broadcastStopping.current = false
     setBroadcastLost(false)
     clearHealthUi()
     setStatus('connecting...')
     // declared outside the try so a failed connect/publish can still stop them - otherwise
     // the camera light stays on after "could not go live"
-    let tracks: any[] = []
+    const tracks: any[] = []
     try {
       const tokenRes = await fetchShowboxRoomToken(roomTokenUrl(roomName, true))
+      if (gen !== sessionGen.current) return
       const res = tokenRes
       if (!res?.token) throw new Error(res?.error || 'could not get stream token - sign in again')
       if (res.canPublish === false) throw new Error('no permission to broadcast here')
       saveShowboxPublisherIdentity(roomName, res.token)
 
       try {
-        tracks = await createLocalTracks({
-          video: showboxCameraVideoConstraints(camId || undefined),
+        // Some phones can only open the camera once. Transfer the setup track to the room.
+        const pending = previewTracks.current
+        const camera = pending && (await pending)[0]
+        if (gen !== sessionGen.current) return
+        if (camera?.mediaStreamTrack.readyState === 'live' && pending === previewTracks.current) {
+          previewTracks.current = null
+          tracks.push(camera)
+          liveTracks.current = tracks
+        }
+        const captured = await createLocalTracks({
+          video: tracks.length ? false : showboxCameraVideoConstraints(camId || undefined),
           audio: showboxAudioConstraints(audioMode, micId || undefined),
         })
+        tracks.push(...captured)
       } catch (err) {
-        throw new Error(cameraErrorMessage(err))
+        throw new Error(captureError(err))
       }
 
+      if (gen !== sessionGen.current) return tracks.forEach((t) => t.stop())
       const videoTrack = tracks.find((t) => t.kind === Track.Kind.Video)
       if (!videoTrack) throw new Error('showbox needs a camera')
       if (mobile) {
-        await restartMobileCameraTrack(videoTrack, 'user')
-        // every go-live starts front-facing - reset the flip state or the flip button needs
-        // two taps and an auto camera-resume can silently switch to the rear camera
-        flipFacingRef.current = 'user'
-        setFlipFacing('user')
+        const facing = videoTrack.mediaStreamTrack.getSettings().facingMode === 'environment' ? 'environment' : 'user'
+        flipFacingRef.current = facing
+        setFlipFacing(facing)
       }
 
+      liveTracks.current = tracks
       if (isCohost) {
         cohostBag.current = {
           panes: [],
           cohostCanvas: null,
-          cohostMonitorEls: [],
+          players: new Map(),
           cohostCompositeRaf: null,
           cohostCompositeRetryRaf: null,
           editorWallets: parcelEditorWallets(parcel),
@@ -1452,31 +1473,30 @@ export default function GoLiveBroadcast() {
         }
       }
 
-      const room = new Room()
+      const room = showboxRoom()
       broadcastRoom.current = room
       wireBroadcastRoom(room)
 
-      let viewerConnect = Promise.resolve()
-      if (isCohost && !viewerRoom.current) viewerConnect = connectViewer()
+      if (isCohost && !viewerRoom.current) void connectViewer().catch(() => {})
 
       await room.connect(LIVEKIT_URL, res.token)
-      await setShowboxLive(true)
+      if (gen !== sessionGen.current) return void room.disconnect()
 
       const bumpViewers = () => refreshViewers()
       room.on(RoomEvent.ParticipantConnected, bumpViewers)
       room.on(RoomEvent.ParticipantDisconnected, bumpViewers)
       refreshViewers()
 
-      for (const t of tracks) await room.localParticipant.publishTrack(t)
-
-      liveTracks.current = tracks
+      for (const t of tracks) {
+        if (gen !== sessionGen.current) return
+        await room.localParticipant.publishTrack(t)
+      }
+      if (gen !== sessionGen.current) return
+      void setShowboxLive(true)
       liveStartedAt.current = Date.now()
       liveVideoTrack.current = videoTrack
-      liveAudioTrack.current = tracks.find((t) => t.kind === Track.Kind.Audio) ?? null
       wireCameraEndedListener(videoTrack)
-      setMicOn(!!liveAudioTrack.current)
-
-      if (isCohost && cohostBag.current) await viewerConnect
+      syncMic.current?.()
 
       liveRef.current = true
       setLive(true)
@@ -1499,6 +1519,7 @@ export default function GoLiveBroadcast() {
           t.stop()
         } catch {}
       }
+      if (gen !== sessionGen.current) return
       stopAll()
       setStatus((e as Error)?.message || 'could not go live')
     }
@@ -1510,6 +1531,7 @@ export default function GoLiveBroadcast() {
     setFlipFacing(next)
     const vt = liveVideoTrack.current
     if (vt && mobile) await restartMobileCameraTrack(vt, next)
+    if (vt !== liveVideoTrack.current) return vt?.stop()
     if (vt) wireCameraEndedListener(vt)
     if (broadcastRoom.current) noteCameraHealthy(broadcastRoom.current)
     syncPreviewVideo(vt)
@@ -1520,19 +1542,19 @@ export default function GoLiveBroadcast() {
   }
 
   const toggleMic = async () => {
-    if (!broadcastRoom.current) return
-    const next = !micOn
-    const lp = broadcastRoom.current.localParticipant
-    // mic is already published at go-live - passing deviceId on unmute can open a second audio track (echo).
-    // when there never was a mic, publish with the chosen room preset, not livekit defaults.
-    const opts = next && !liveAudioTrack.current ? showboxAudioConstraints(audioMode, micId || undefined) : undefined
-    await lp.setMicrophoneEnabled(next, opts).catch(() => {})
-    setMicOn(next)
+    const room = broadcastRoom.current
+    if (!room || micBusy || breakOwner.current) return
+    setMicBusy(true)
+    const on = !micLive(room)
+    const ok = await setMic(room, on, showboxAudioConstraints(audioMode, micId || undefined))
+    if (room !== broadcastRoom.current) return
+    setMicBusy(false)
+    syncMic.current?.()
+    if (!ok) app.showSnackbar(on ? 'could not start mic - check microphone access' : 'mic still live - stop streaming to silence it')
   }
 
-  const copyUrl = (url: string) => {
-    if (!url) return
-    navigator.clipboard?.writeText(url).catch(() => {})
+  const copyUrl = async (url: string) => {
+    if (url && (await shareLink(url)) === 'copied') app.showSnackbar('link copied')
   }
 
   const replyToChat = () => {
@@ -1543,8 +1565,8 @@ export default function GoLiveBroadcast() {
   }
 
   const onChatFocus = () => {
+    setSharePickOpen(false)
     setChatComposing(true)
-    requestAnimationFrame(() => chatInputRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
   }
 
   const onChatBlur = () => {
@@ -1554,85 +1576,25 @@ export default function GoLiveBroadcast() {
     }, 150)
   }
 
-  const createGuestPassToken = async () => {
-    if (!canManageGuests) return null
-    try {
-      const r = await fetch(`/api/parcels/${parcelId}/guest-passes`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        cache: 'no-store',
-        body: JSON.stringify({ feature_uuid: showUuid }),
-      })
-      const j = await r.json().catch(() => null)
-      if (!r.ok || !j?.success) return null
-      return j.pass?.token ?? null
-    } catch {
-      return null
-    }
-  }
-
-  const resolveGuestShareUrl = async () => {
-    if (guestUrl) return guestUrl
-    let token: string | null = null
-    try {
-      const gr = await fetch(`/api/parcels/${parcelId}/guest-passes?feature_uuid=${encodeURIComponent(showUuid)}`, { credentials: 'include', cache: 'no-store' })
-      const gj = await gr.json().catch(() => null)
-      const pass = (gj?.passes ?? []).find((x: any) => !x.revoked_at)
-      token = pass?.token ?? null
-    } catch {}
-    if (!token && canManageGuests) {
-      token = await createGuestPassToken()
-      if (!token) {
-        setStatus('could not create guest link')
-        return null
-      }
-    }
-    if (!token) return null
-    const url = `${window.location.origin}/live/${token}`
-    setGuestUrl(url)
-    return url
-  }
-
-  const copyGuestUrl = async () => {
-    const url = await resolveGuestShareUrl()
-    if (url) copyUrl(url)
-    else if (!canManageGuests) setStatus('ask someone with edit access for a co-host link')
+  const prepareGuest = async () => {
+    const room = broadcastRoom.current
+    if (!room || !canManageGuests || preparing) return
+    setPreparing(true)
+    const url = await guestLink(parcelId, showUuid)
+    if (room !== broadcastRoom.current) return
+    setPreparing(false)
+    setGuestUrl(url || '')
+    setShareLinkKind(url ? 'guest' : 'fan')
+    if (!url) return app.showSnackbar('could not get co-host link - try again')
+    if (!mobile) await copyUrl(url)
   }
 
   const shareShowUrl = async (kind: 'fan' | 'guest') => {
-    if (kind === 'guest') {
-      const url = await resolveGuestShareUrl()
-      if (!url) {
-        if (!canManageGuests) setStatus('no guest link yet - ask someone with edit access')
-        return
-      }
-      const text = `Join my show on camera in voxels: ${url}`
-      if (navigator.share) {
-        try {
-          await navigator.share({ title: 'voxels show', text, url })
-          return
-        } catch (e) {
-          if ((e as DOMException)?.name === 'AbortError') return
-        }
-      }
-      copyUrl(url)
-      return
-    }
-    if (!fanUrl) return
-    const text = `Going live in voxels - Teleport in! ${fanUrl}`
-    if (navigator.share) {
-      try {
-        await navigator.share({ title: 'voxels show', text, url: fanUrl })
-        return
-      } catch (e) {
-        if ((e as DOMException)?.name === 'AbortError') return
-      }
-    }
-    copyUrl(fanUrl)
+    const url = kind === 'fan' ? fanUrl : guestUrl
+    if (url && (await shareLink(url, kind)) === 'copied') app.showSnackbar('link copied')
   }
 
-  if (!isGuest && !signedIn) return <Login reason="go live" />
+  if (!canJoin) return <Login reason="go live" />
 
   if (loading) {
     return (
@@ -1651,10 +1613,10 @@ export default function GoLiveBroadcast() {
     )
   }
 
-  return (
-    <div ref={dockRef} class={dockClass(live, chatComposing)}>
-      <div class="showbox-dock-title">Showbox</div>
-      {isGuest && !live && <small class="showbox-dock-hint">{isCohost ? 'Co-host: go live when ready. Use headphones to reduce echo.' : `You're joining as a guest at ${parcelLabel}.`}</small>}
+  const controls = (
+    <div class="showbox-controls">
+      {!live && <div class="showbox-dock-title">{isGuest ? 'join as a guest' : 'camera and sound'}</div>}
+      {isCohost && !live && <small>Use headphones so your mic doesn't pick up the other speaker.</small>}
 
       {syntheticGuest && !live && (
         <div class="showbox-dock-device-row">
@@ -1665,41 +1627,7 @@ export default function GoLiveBroadcast() {
 
       {live && (
         <>
-          <div class="showbox-dock-live-head" style={broadcastLost ? 'color:#888' : ''}>
-            <span class="showbox-dock-live-dot" style={broadcastLost ? 'color:#888;animation:none' : ''}>
-              &#9679;
-            </span>{' '}
-            {broadcastLost ? 'offline' : 'live'}{' '}
-            {mobile ? (
-              <button type="button" class="showbox-dock-viewer-count" onClick={() => setViewerListOpen(!viewerListOpen)}>
-                {viewerCountLabel(viewers)}
-              </button>
-            ) : (
-              <span>{viewerCountLabel(viewers)}</span>
-            )}
-            <span class="showbox-dock-timer">{formatTimer(elapsed)}</span>
-          </div>
-          {mobile && viewerListOpen && <div class="showbox-dock-viewer-list">{viewerLines.length ? viewerLines.map((v) => <div key={v.id}>{v.name}</div>) : <div class="showbox-dock-viewer-empty">no one watching yet</div>}</div>}
-
-          <div ref={previewWrap} class={`showbox-dock-preview ${mobile ? 'mobile' : 'desktop'}`}>
-            {isCohost && remoteCohostLive ? (
-              <canvas ref={displayCanvas} width={640} height={360} style={{ position: 'absolute', top: '0', left: '0', width: '100%', height: '100%', display: 'block' }} />
-            ) : (
-              <video ref={previewVideo} playsInline muted autoplay />
-            )}
-            <div class="showbox-dock-preview-label">what your audience sees</div>
-          </div>
-
-          <div class="showbox-dock-live-tools">
-            <button type="button" class="showbox-dock-link-btn" onClick={toggleMic}>
-              {micOn ? 'mute mic' : 'unmute mic'}
-            </button>
-            {mobile && (
-              <button type="button" class="showbox-dock-link-btn" onClick={flipCamera}>
-                flip camera
-              </button>
-            )}
-          </div>
+          <div class="showbox-dock-title">audience chat</div>
           {!isGuest && canManageGuests && stageGuests.length > 0 && (
             <div class="f">
               <label>on stage</label>
@@ -1769,7 +1697,7 @@ export default function GoLiveBroadcast() {
       {!live && (
         <div class="showbox-dock-device-row">
           <label>camera</label>
-          <select value={camId} onChange={(e) => setCamId((e.target as HTMLSelectElement).value)}>
+          <select disabled={starting} value={camId} onChange={(e) => setCamId((e.target as HTMLSelectElement).value)}>
             <option value="">default</option>
             {cameras.map((d) => (
               <option key={d.deviceId} value={d.deviceId}>
@@ -1778,7 +1706,7 @@ export default function GoLiveBroadcast() {
             ))}
           </select>
           <label>microphone</label>
-          <select value={micId} onChange={(e) => setMicId((e.target as HTMLSelectElement).value)}>
+          <select disabled={starting} value={micId} onChange={(e) => setMicId((e.target as HTMLSelectElement).value)}>
             <option value="">default</option>
             {mics.map((d) => (
               <option key={d.deviceId} value={d.deviceId}>
@@ -1787,7 +1715,7 @@ export default function GoLiveBroadcast() {
             ))}
           </select>
           <label>what's your room like?</label>
-          <select value={audioMode} onChange={(e) => setAudioMode((e.target as HTMLSelectElement).value as ShowboxAudioMode)}>
+          <select disabled={starting} value={audioMode} onChange={(e) => setAudioMode((e.target as HTMLSelectElement).value as ShowboxAudioMode)}>
             {SHOWBOX_ROOM_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
                 {o.label}
@@ -1817,8 +1745,8 @@ export default function GoLiveBroadcast() {
                 <button
                   type="button"
                   onClick={() => {
-                    setShareLinkKind('guest')
                     setSharePickOpen(false)
+                    void prepareGuest()
                   }}
                 >
                   co-host link - for your DJ or guest on camera
@@ -1828,16 +1756,18 @@ export default function GoLiveBroadcast() {
             <button
               type="button"
               class="showbox-dock-share-main"
+              disabled={preparing}
               onClick={() => {
                 setSharePickOpen(false)
                 void shareShowUrl(shareLinkKind)
               }}
             >
-              {shareLinkKind === 'fan' ? 'share fan link' : 'share co-host link'}
+              {preparing ? 'loading co-host link...' : shareLinkKind === 'fan' ? 'share fan link' : 'share co-host link'}
             </button>
             <button
               type="button"
               class="showbox-dock-share-pick"
+              disabled={preparing}
               title="pick fan or guest link"
               onClick={(e) => {
                 e.stopPropagation()
@@ -1870,13 +1800,13 @@ export default function GoLiveBroadcast() {
             <label>co-host link - for your DJ or guest on camera</label>
             <div class="showbox-dock-share-row">
               <input type="text" readonly value={guestUrl || 'tap copy to get co-host link'} onClick={(e) => (e.target as HTMLInputElement).select()} />
-              <button type="button" onClick={() => void copyGuestUrl()}>
+              <button type="button" disabled={preparing} onClick={() => void prepareGuest()}>
                 copy
               </button>
             </div>
           </div>
         )}
-        {live && !isGuest && !canManageGuests && !mobile && fanUrl && (
+        {live && (isGuest || !canManageGuests) && !mobile && fanUrl && (
           <div class="showbox-dock-share-block">
             <label>fan link - share with your audience</label>
             <div class="showbox-dock-share-row">
@@ -1888,7 +1818,7 @@ export default function GoLiveBroadcast() {
           </div>
         )}
         <div class="showbox-dock-footer-row">
-          <button type="button" class={`showbox-dock-go${live ? ' stop' : ''}`} onClick={goLive}>
+          <button type="button" class={`showbox-dock-go${live ? ' stop' : ''}`} disabled={starting} onClick={goLive}>
             {live ? 'stop streaming' : 'go live'}
           </button>
           {!live && (
@@ -1898,6 +1828,61 @@ export default function GoLiveBroadcast() {
           )}
         </div>
       </div>
+      {isGuest && !live && !starting && <a href={`/play?${guestQuery(showboxGuestPlayCoordsFromRecord(parcel, feature), showUuid, mobile, params.get('guest_pass'))}`}>join in world instead</a>}
+    </div>
+  )
+
+  return (
+    <div ref={dockRef} class={dockClass(live, chatComposing)}>
+      <div class="showbox-stage">
+        {live ? (
+          <>
+            <div class="showbox-dock-live-head" style={broadcastLost ? 'color:#888' : ''}>
+              <span class="showbox-dock-live-dot" style={broadcastLost ? 'color:#888;animation:none' : ''}>
+                &#9679;
+              </span>{' '}
+              {broadcastLost ? 'offline' : 'live'}{' '}
+              {mobile ? (
+                <button type="button" class="showbox-dock-viewer-count" onClick={() => setViewerListOpen(!viewerListOpen)}>
+                  {viewerCountLabel(viewers)}
+                </button>
+              ) : (
+                <span>{viewerCountLabel(viewers)}</span>
+              )}
+              <span class="showbox-dock-timer">{formatTimer(elapsed)}</span>
+            </div>
+            {mobile && viewerListOpen && <div class="showbox-dock-viewer-list">{viewerLines.length ? viewerLines.map((v) => <div key={v.id}>{v.name}</div>) : <div class="showbox-dock-viewer-empty">no one watching yet</div>}</div>}
+          </>
+        ) : (
+          <div class="showbox-dock-title">Showbox / {parcelLabel}</div>
+        )}
+        <div class="showbox-dock-preview">
+          {live && isCohost && remoteCohostLive ? <canvas ref={displayCanvas} width={640} height={360} /> : <video ref={previewVideo} playsInline muted autoplay />}
+          {!live && previewOff ? (
+            <div class="showbox-retry">
+              <p>{previewError || 'camera off'}</p>
+              <button type="button" disabled={starting} onClick={() => setPreviewOff(false)}>
+                preview camera
+              </button>
+            </div>
+          ) : (
+            <div class="showbox-dock-preview-label">{live ? 'what your audience sees' : 'camera preview - only you can see this'}</div>
+          )}
+        </div>
+        {live && (
+          <div class="showbox-dock-live-tools">
+            <button type="button" class="showbox-dock-link-btn" disabled={micBusy || !!breakOwner.current} onClick={toggleMic}>
+              {micLabel}
+            </button>
+            {mobile && (
+              <button type="button" class="showbox-dock-link-btn" onClick={flipCamera}>
+                flip camera
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {controls}
     </div>
   )
 }

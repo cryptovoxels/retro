@@ -35,6 +35,10 @@ body {
   max-width: 23rem;
   margin: auto;
 
+  &:has(.showbox-stage) {
+    max-width: 100rem;
+  }
+
   @media (min-width: 50em) and (pointer: fine) {
     min-height: 100dvh;
     display: grid;
@@ -163,12 +167,19 @@ small {
   padding: 1rem;
   padding-bottom: max(1rem, env(safe-area-inset-bottom));
   box-sizing: border-box;
+  min-width: 0;
+
+  a {
+    color: var(--accent);
+  }
 
   &-live {
     height: 100dvh;
     overflow-y: auto;
   }
 
+  .showbox-stage,
+  .showbox-controls,
   &-device-row,
   &-chat-block,
   &-footer,
@@ -177,6 +188,25 @@ small {
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
+    min-width: 0;
+  }
+
+  &-live .showbox-controls {
+    min-height: 0;
+    flex: 1;
+    overflow-y: auto;
+  }
+
+  &-title {
+    overflow-wrap: anywhere;
+  }
+
+  &-viewer-list {
+    max-height: 5rem;
+  }
+
+  &-setup .showbox-dock-go {
+    flex: auto;
   }
 
   &-live-head,
@@ -234,13 +264,25 @@ small {
     position: relative;
     width: 100%;
     aspect-ratio: 16 / 9;
-    max-height: 30dvh;
+    max-height: 42dvh;
     min-height: 4rem;
     background: var(--scroll-track);
 
+    video,
     canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
       object-fit: contain;
     }
+  }
+
+  .showbox-retry {
+    position: absolute;
+    inset: 0;
+    text-align: center;
+    align-content: center;
   }
 
   &-preview-label {
@@ -265,13 +307,11 @@ small {
   }
 
   &-share-split {
-    position: relative;
+    flex-wrap: wrap;
   }
 
   &-share-menu {
-    position: absolute;
-    inset: auto 0 100%;
-    background: var(--bg);
+    width: 100%;
   }
 
   &-go,
@@ -297,9 +337,47 @@ small {
     text-decoration: underline;
   }
 
-  &-mobile.showbox-dock-live .showbox-dock-title,
-  &-mobile.showbox-dock-chat-focus :is(.showbox-dock-live-tools, .showbox-dock-footer) {
+  &-mobile.showbox-dock-chat-focus .showbox-dock-footer > :not(.showbox-dock-footer-row) {
     display: none;
+  }
+
+  @media (min-width: 46rem), (min-width: 36rem) and (orientation: landscape) {
+    &:has(.showbox-stage) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) clamp(17rem, 27vw, 23rem);
+      grid-template-rows: minmax(0, 1fr);
+      gap: 1rem;
+      height: 100dvh;
+    }
+
+    .showbox-stage {
+      align-self: center;
+      max-height: 100%;
+    }
+
+    .showbox-controls {
+      max-height: 100%;
+      overflow-y: auto;
+    }
+
+    &-setup .showbox-controls {
+      align-self: center;
+    }
+
+    &-preview {
+      max-height: none;
+      min-height: 0;
+    }
+  }
+
+  @media (max-width: 36rem) {
+    &-mobile {
+      padding: 0.75rem;
+    }
+
+    &-mobile.showbox-dock-chat-focus .showbox-dock-preview {
+      max-height: 16dvh;
+    }
   }
 
   @media (max-height: 28rem) {
@@ -307,12 +385,8 @@ small {
       gap: 0.25rem;
       padding: 0.5rem;
 
-      .showbox-dock-footer {
-        flex-direction: row;
-      }
-
-      .showbox-dock-footer-row {
-        flex: 1;
+      .showbox-dock-title {
+        display: none;
       }
     }
   }

@@ -9,6 +9,7 @@ import { decodeCoords } from '../../common/helpers/utils'
 export const getCoordsFromURL = (url?: string) => {
   const search = url ? url.replace(/^.+?\?/, '') : document.location.search.substring(1)
   const searchParams = new URLSearchParams(search)
+  if (searchParams.get('watch') === '1' && window.innerHeight > window.innerWidth && searchParams.has('portrait')) return searchParams.get('portrait')
   return searchParams.get('coords')
 }
 

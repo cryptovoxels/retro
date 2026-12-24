@@ -304,7 +304,7 @@ function roundHalf(value: number) {
   return Math.round(value * 2) / 2
 }
 
-type FeaturePlayCoordsOpts = { standoff?: number; lateral?: number }
+type FeaturePlayCoordsOpts = { standoff?: number; lateral?: number; inside?: boolean }
 
 // Parcel center + feature position/rotation -> play coords string (same math as inspect-feature teleport).
 export function featurePlayCoords(parcel: ParcelHelper, position: [number, number, number], rotation?: [number, number, number] | null, opts?: FeaturePlayCoordsOpts): string {
@@ -315,8 +315,13 @@ export function featurePlayCoords(parcel: ParcelHelper, position: [number, numbe
   const py = position[1]
   const pz = position[2] - Math.cos(yaw) * standoff - Math.sin(yaw) * lateral
 
-  const z = roundHalf(parcel.center[1] * 100 + pz)
-  const x = roundHalf(parcel.center[0] * 100 + px)
+  let z = roundHalf(parcel.center[1] * 100 + pz)
+  let x = roundHalf(parcel.center[0] * 100 + px)
+  // A screen can overhang the street, but Showbox joins audio only inside the parcel.
+  if (opts?.inside) {
+    if (parcel.x2 - parcel.x1 >= 2) x = Math.max(parcel.x1 + 1, Math.min(parcel.x2 - 1, x))
+    if (parcel.z2 - parcel.z1 >= 2) z = Math.max(parcel.z1 + 1, Math.min(parcel.z2 - 1, z))
+  }
   const y = roundHalf(parcel.y1 + (py - 0.25))
 
   const parts = [x < 0 ? `${Math.abs(x)}W` : `${x}E`, z < 0 ? `${Math.abs(z)}S` : `${z}N`]
@@ -348,11 +353,19 @@ function showboxFloorFeature(feature: { position?: number[] | null; rotation?: n
 }
 
 function showboxSpawnCoords(parcel: Partial<FullParcelRecord> | ParcelHelper, feature: { position?: number[] | null; rotation?: number[] | null }, opts: FeaturePlayCoordsOpts) {
-  return featurePlayCoordsFromRecord(parcel, showboxFloorFeature(feature), opts)
+  return featurePlayCoordsFromRecord(parcel, showboxFloorFeature(feature), { ...opts, inside: true })
 }
 
 export function showboxHostPlayCoordsFromRecord(parcel: Partial<FullParcelRecord> | ParcelHelper, feature: { position?: number[] | null; rotation?: number[] | null }) {
   return showboxSpawnCoords(parcel, feature, { standoff: SHOWBOX_BROADCAST_STANDOFF, lateral: SHOWBOX_HOST_LATERAL })
+}
+
+export function guestQuery(coords: string, show: string, mobile: boolean, pass?: string | null, fresh = false): string {
+  const qs = new URLSearchParams({ coords, show, isolate: 'true', distance: 'close' })
+  if (pass) qs.set('guest_pass', pass)
+  if (fresh) qs.set('guest_fresh', '1')
+  if (mobile) qs.set('ui', 'off')
+  return qs.toString()
 }
 
 // Host go-live: one parcel, close draw, optional bare UI on mobile (matches guest broadcast links).
@@ -372,8 +385,12 @@ export function showboxAudiencePlayCoordsFromRecord(parcel: Partial<FullParcelRe
 }
 
 // Fan share links (copy, share sheet, post). Lean boot for watchers: one parcel, close draw.
-export function showboxFanSharePlayQuery(coords: string, featureUuid: string): string {
-  const qs = new URLSearchParams({ coords, show: featureUuid, isolate: 'true', distance: 'close' })
+export function showboxFanSharePlayQuery(parcel: Partial<FullParcelRecord> | ParcelHelper, feature: { position?: number[] | null; rotation?: number[] | null; scale?: number[] | null }, featureUuid: string): string {
+  const coords = showboxAudiencePlayCoordsFromRecord(parcel, feature)
+  const qs = new URLSearchParams({ coords, show: featureUuid, watch: '1', isolate: 'true', distance: 'close' })
+  // A 390x844 phone fits the screen at 1.55 widths (70 deg FOV). Extra padding can put fans behind scenery.
+  const standoff = Math.min(8, Math.max(SHOWBOX_AUDIENCE_STANDOFF, Math.abs(feature.scale?.[0] || 0) * 1.55))
+  qs.set('portrait', showboxSpawnCoords(parcel, feature, { standoff, lateral: 0 }))
   return qs.toString()
 }
 
