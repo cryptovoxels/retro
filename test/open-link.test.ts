@@ -35,6 +35,25 @@ it('does not fetch NFT metadata for ordinary links', async () => {
   expect(el.querySelector('details')).toBeNull()
 })
 
+it.each(['www.voxels.com', 'voxels.com', 'www.cryptovoxels.com', 'cryptovoxels.com'])('keeps %s collection links in the current tab', async (host) => {
+  const href = `https://${host}/collections/polygon/0xf63897449e334f895dF66477087Cc9a59750c491/14`
+  await openLink(href)
+  const { el } = vi.mocked(openDialog).mock.results[0].value
+  expect(el.textContent).toContain('Open in this tab?')
+  expect(el.querySelector('a').href).toBe(href)
+  expect(el.querySelector('a').target).toBe('_self')
+})
+
+it.each(['notvoxels.com', 'voxels.com.example.org'])('keeps %s external', async (host) => {
+  await openLink(`https://${host}/`)
+  expect(vi.mocked(openDialog).mock.results[0].value.el.querySelector('a').target).toBe('_blank')
+})
+
+it.each(['not a url', 'javascript:void(0)', 'data:text/plain,test', 'ftp://voxels.com/'])('ignores invalid or unsupported links like %s', async (url) => {
+  await openLink(url)
+  expect(openDialog).not.toHaveBeenCalled()
+})
+
 it('shows the host and path with one explicit link to the full destination', async () => {
   const href = 'https://gallery.example.com:8443/shop?collection=summer#prints'
   await openLink(href)

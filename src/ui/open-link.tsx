@@ -6,24 +6,12 @@ import { opensea } from '../utils/proxy'
 import showNftView from './html-ui/nft-view'
 import { truncate } from '../../web/src/lib/string-utils'
 
-export function isExternal(url: string) {
-  if (!isURL(url)) {
-    return false
-  }
-
-  const u = new URL(url)
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') return false
-  return !u.hostname.endsWith('voxels.com') && !u.hostname.endsWith('cryptovoxels.com')
-}
-
 export default async function (url: string) {
-  if (!isExternal(url)) {
-    console.error('Not opening broken link:', url)
-    return
-  }
-
+  if (!isURL(url)) return
   const link = new URL(url)
+  if (link.protocol !== 'https:' && link.protocol !== 'http:') return
   const host = link.hostname
+  const internal = /(^|\.)(crypto)?voxels\.com$/.test(host)
   const nft = (host === 'objkt.com' || host === 'www.objkt.com') && readNftUrl(url)
   if (nft) {
     const asset = await opensea(nft.contract, nft.token, nft.chain).catch(() => null)
@@ -43,7 +31,7 @@ export default async function (url: string) {
     <>
       <div>
         <div id="link-prompt">
-          Open in a new tab?
+          {internal ? 'Open in this tab?' : 'Open in a new tab?'}
           <strong>{link.host}</strong>
         </div>
         {path !== '/' && <code>{path}</code>}
@@ -56,7 +44,7 @@ export default async function (url: string) {
       </div>
       <div class="actions">
         <button autoFocus>Cancel</button>
-        <a href={link.href} target="_blank" rel="noopener noreferrer">
+        <a href={link.href} target={internal ? '_self' : '_blank'} rel="noopener noreferrer">
           Open site
           <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
             <path fill="currentColor" d="M3 1h12v12h-3V6h-2v2H8v2H6v2H4v2H1v-3h2V9h2V7h2V5h2V4H3Z" />

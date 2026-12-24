@@ -57,6 +57,7 @@ export default class Button extends Feature3D<ButtonRecord> {
       if (signal.aborted) return
       this.mesh = this.labelMesh(label.trim() || 'Press')
     } else {
+      this.afterSetCommon = undefined
       const tint = color === 'blue' || color === 'green' || color === 'white' ? color : 'red'
       this.mesh = await voxImporter().import(`${process.env.ASSET_PATH}/models/button-${tint}.vox`, { signal })
       this.mesh.id = this.uniqueEntityName('mesh')
@@ -64,11 +65,11 @@ export default class Button extends Feature3D<ButtonRecord> {
     }
     this.setCommon()
     this.addEvents()
+    this.connector?.controls?.trackButton(this)
   }
 
-  private labelMesh(text: string) {
+  private drawLabel(texture: BABYLON.DynamicTexture, text: string, aspect: number) {
     // The top 192 pixels are the face. The remaining strip wraps the four sides.
-    const texture = new BABYLON.DynamicTexture(this.uniqueEntityName('texture'), { width: 512, height: 256 }, this.scene, true)
     const ctx = texture.getContext() as CanvasRenderingContext2D
     ctx.fillStyle = defaultColors[2]
     ctx.fillRect(0, 0, 512, 256)
@@ -87,21 +88,31 @@ export default class Button extends Feature3D<ButtonRecord> {
     ctx.globalAlpha = 1
 
     const link = this.website
+    // The face spans local X/Z. Undo the stretch for the lettering and icon only.
+    const sx = Math.min(1, 1 / aspect)
+    const sy = Math.min(1, aspect)
+    ctx.save()
+    ctx.scale(sx, sy)
     ctx.fillStyle = this.description.textColor || ink
-    const width = link ? 332 : 424
+    const width = (link ? 332 : 424) / sx
     ctx.font = font()
     const length = ctx.measureText(text).width
     if (length > width) ctx.font = font(Math.floor((maxSize * width) / length))
     ctx.textAlign = 'center'
     const { actualBoundingBoxAscent, actualBoundingBoxDescent } = ctx.measureText(text)
-    ctx.fillText(text, link ? 212 : 256, 96 + (actualBoundingBoxAscent - actualBoundingBoxDescent) / 2, width)
+    ctx.fillText(text, (link ? 212 : 256) / sx, 96 / sy + (actualBoundingBoxAscent - actualBoundingBoxDescent) / 2, width)
     if (link) {
+      ctx.translate(432 / sx - 432, 96 / sy - 96)
       ctx.fillRect(408, 64, 56, 12)
       ctx.fillRect(452, 76, 12, 44)
       for (let i = 0; i < 7; i++) ctx.fillRect(400 + i * 8, 116 - i * 8, 16, 16)
     }
+    ctx.restore()
     texture.update()
+  }
 
+  private labelMesh(text: string) {
+    const texture = new BABYLON.DynamicTexture(this.uniqueEntityName('texture'), { width: 512, height: 256 }, this.scene, true)
     const faceUV = Array(6).fill(new BABYLON.Vector4(0, 0, 1, 0.25))
     faceUV[4] = new BABYLON.Vector4(0, 0.25, 1, 1)
     const mesh = BABYLON.MeshBuilder.CreateBox(this.uniqueEntityName('mesh'), { width: 1.28, height: 0.16, depth: 0.48, faceUV, wrap: true, topBaseAt: 1 }, this.scene)
@@ -111,15 +122,43 @@ export default class Button extends Feature3D<ButtonRecord> {
     material.emissiveTexture = texture
     material.freeze()
     mesh.material = material
+    let aspect = 0
+    this.afterSetCommon = () => {
+      const ratio = Math.abs(mesh.scaling.x / mesh.scaling.z) || 1
+      if (ratio === aspect) return
+      aspect = ratio
+      this.drawLabel(texture, text, aspect)
+    }
     return mesh
   }
 
+  private spring?: BABYLON.Animatable | null
+  private down = false
+
+  feedback(hover: boolean, down: boolean) {
+    const mesh = this.mesh
+    if (!mesh) return
+    mesh.renderOverlay = hover || down
+    mesh.overlayColor.setAll(down ? 0 : 1)
+    mesh.overlayAlpha = down ? 0.25 : 0.18
+    if (down === this.down) return
+    this.down = down
+    if (down) {
+      this.spring?.stop()
+      mesh.scaling.y = this.scale.y * 0.7
+    } else this.rebound()
+  }
+
+  private rebound() {
+    if (!this.mesh) return
+    const y = this.scale.y
+    this.spring = BABYLON.Animation.CreateAndStartAnimation('button-press', this.mesh, 'scaling.y', 60, 10, y * 0.7, y, BABYLON.Animation.ANIMATIONLOOPMODE_CONSTANT, undefined, () => {
+      this.spring = null
+    })
+  }
+
   onClick(event: FeatureEvent) {
-    if (this.mesh) {
-      const y = this.scale.y
-      this.scene.stopAnimation(this.mesh)
-      BABYLON.Animation.CreateAndStartAnimation('button-press', this.mesh, 'scaling.y', 60, 10, y * 0.7, y, BABYLON.Animation.ANIMATIONLOOPMODE_CONSTANT)
-    }
+    if (!this.down && !this.spring) this.rebound()
     const sound = Number(this.description.soundId)
     if (Number.isInteger(sound) && sound >= 0) this.playSound(sound)
     this.behaviours?.dispatch(this.uuid, 'click', event)

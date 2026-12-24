@@ -7,9 +7,10 @@ import PlayerCamera from './utils/player-camera'
 import PlayerBody, { WALK, RUN } from './utils/player-body'
 import { isLoaded } from '../utils/loading-done'
 import Feature, { MeshExtended } from '../features/feature'
+import type Button from '../features/button'
 import Avatar from '../avatar'
 import { cameraPosition, cameraRotation } from '../utils/camera'
-import { hasPointerLock } from '../../common/helpers/ui-helpers'
+import { hasPointerLock, isFastviewBlocking } from '../../common/helpers/ui-helpers'
 import { IControls } from './iControls'
 import { Animations } from '../avatar-animations'
 
@@ -148,6 +149,12 @@ export default abstract class Controls implements IControls {
 
   MAX_PICK_DISTANCE = 20
   private xrPicks = new Map<number, BABYLON.AbstractMesh>()
+  private buttons = new Map<BABYLON.AbstractMesh, Button>()
+  private hovered?: Button
+  private pressed?: Button
+  private pressId?: number
+  private nextHover = 0
+  private hoverRay = BABYLON.Ray.Zero()
   audioContext: AudioContext = undefined!
   private cameraZoomed = false
   // parcels under our feet still waiting on colliders. [] = waiting on the worker, null = floor is solid
@@ -181,6 +188,12 @@ export default abstract class Controls implements IControls {
 
     // Enable feature clicking
     this.scene.onPointerObservable.add(this.featureClickHandler.bind(this))
+    const blur = this.scene.getEngine().onCanvasBlurObservable.add(this.releaseButton)
+    this.canvas.addEventListener('pointercancel', this.releaseButton)
+    this.scene.onDisposeObservable.addOnce(() => {
+      blur.remove()
+      this.canvas.removeEventListener('pointercancel', this.releaseButton)
+    })
 
     document.addEventListener('keydown', this.onDriveKeyDown)
     document.addEventListener('keyup', this.onDriveKeyUp)
@@ -327,19 +340,56 @@ export default abstract class Controls implements IControls {
     return pickInfo ?? null
   }
 
-  lockedLeftClick(pickInfo?: BABYLON.PickingInfo | null) {
-    if (!pickInfo) return
-    if (window.ui?.activeTool || (window.ui?.visible && !(this.scene.activeCamera instanceof BABYLON.WebXRCamera))) return
+  private canClick(pickInfo?: BABYLON.PickingInfo | null) {
+    if (!pickInfo || window.ui?.activeTool || (window.ui?.visible && !(this.scene.activeCamera instanceof BABYLON.WebXRCamera))) return false
     const distance = pickInfo.distance || Infinity
     const parcel = (pickInfo.pickedMesh as MeshExtended | undefined)?.feature?.parcel
-    if (distance > this.MAX_PICK_DISTANCE && !parcel?.canEdit) return
+    return distance <= this.MAX_PICK_DISTANCE || !!parcel?.canEdit
+  }
+
+  lockedLeftClick(pickInfo?: BABYLON.PickingInfo | null) {
+    if (!pickInfo || !this.canClick(pickInfo)) return
     const handler = (pickInfo.pickedMesh as MeshExtended | undefined)?.cvOnLeftClick
     if (handler) handler(pickInfo)
   }
 
+  trackButton(button: Button) {
+    const mesh = button.mesh!
+    this.buttons.set(mesh, button)
+    mesh.onDisposeObservable.addOnce(() => {
+      this.buttons.delete(mesh)
+      if (this.hovered === button) this.hovered = undefined
+      if (this.pressed === button) this.pressed = undefined
+    })
+  }
+
+  private buttonAt(pick?: BABYLON.PickingInfo | null) {
+    if (pick?.pickedMesh && this.canClick(pick)) return this.buttons.get(pick.pickedMesh)
+  }
+
+  private hoverButton(locked: boolean) {
+    if (this.orbitControl || window.ui?.activeTool || isFastviewBlocking() || (!locked && !this.canvas.matches(':hover'))) return
+    const x = locked ? undefined : this.scene.pointerX
+    const y = locked ? undefined : this.scene.pointerY
+    if (locked) this.camera.getForwardRayToRef(this.hoverRay)
+    else this.scene.createPickingRayToRef(x!, y!, null, this.hoverRay, this.camera)
+    // Only pick the whole scene for occlusion when the ray could hit a button.
+    for (const mesh of this.buttons.keys()) {
+      const box = mesh.getBoundingInfo().boundingBox
+      if (this.hoverRay.intersectsBoxMinMax(box.minimumWorld, box.maximumWorld)) return this.buttonAt(this.pickAtView(x, y))
+    }
+  }
+
+  private releaseButton = () => {
+    if (!this.pressed) return
+    this.pressed.feedback(this.pressed === this.hovered, false)
+    this.pressed = undefined
+  }
+
   featureClickHandler(eventData: BABYLON.PointerInfo) {
-    if (this.orbitControl) return
     const event = eventData.event as PointerEvent
+    if (eventData.type === BABYLON.PointerEventTypes.POINTERUP && event.pointerId === this.pressId) this.releaseButton()
+    if (this.orbitControl) return
     if (event.pointerType === 'xr') {
       const mesh = eventData.pickInfo?.pickedMesh
       if (eventData.type === BABYLON.PointerEventTypes.POINTERDOWN && event.button === 0) {
@@ -353,10 +403,17 @@ export default abstract class Controls implements IControls {
       }
       return
     }
-    if (isDesktop()) return
-    if (eventData.event.button === 0 && eventData.type === BABYLON.PointerEventTypes.POINTERPICK) {
-      this.lockedLeftClick(eventData.pickInfo)
+    if (this.buttons.size && event.button === 0 && eventData.type === BABYLON.PointerEventTypes.POINTERDOWN && !event.shiftKey && !isFastviewBlocking()) {
+      const button = this.buttonAt(hasPointerLock() ? this.pickAtReticule() : eventData.pickInfo)
+      if (button && !this.pressed) {
+        this.pressed = button
+        this.pressId = event.pointerId
+        button.feedback(true, true)
+      }
     }
+    if (event.button !== 0 || eventData.type !== BABYLON.PointerEventTypes.POINTERPICK) return
+    if (isDesktop() && (hasPointerLock() || event.shiftKey || !this.buttonAt(eventData.pickInfo))) return
+    this.lockedLeftClick(eventData.pickInfo)
   }
 
   handleContextClick(pickInfo?: BABYLON.PickingInfo | null) {
@@ -458,8 +515,16 @@ export default abstract class Controls implements IControls {
   }
 
   private updateReticule() {
-    this.reticule.visibility = this.firstPersonView && hasPointerLock() ? 1 : 0
+    const locked = hasPointerLock()
+    this.reticule.visibility = this.firstPersonView && locked ? 1 : 0
     ;(this.reticule.material as BABYLON.StandardMaterial).emissiveColor.setAll(this.reticuleActive ? 0 : 1)
+    if (!this.buttons.size || performance.now() < this.nextHover) return
+    this.nextHover = performance.now() + 60
+    const button = this.hoverButton(locked)
+    if (button === this.hovered) return
+    this.hovered?.feedback(false, this.hovered === this.pressed)
+    this.hovered = button
+    button?.feedback(true, button === this.pressed)
   }
 
   setFlying(value: boolean) {
