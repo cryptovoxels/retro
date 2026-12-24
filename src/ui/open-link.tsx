@@ -1,6 +1,7 @@
 import { render } from 'preact'
-import { openDialog } from '../../common/helpers/ui-helpers'
-import { isURL } from '../utils/helpers'
+import { route } from 'preact-router'
+import { exitPointerLock, openDialog } from '../../common/helpers/ui-helpers'
+import { getCoordsFromURL, isURL } from '../utils/helpers'
 import { readNftUrl } from '../../common/helpers/nft-url'
 import { opensea } from '../utils/proxy'
 import showNftView from './html-ui/nft-view'
@@ -11,7 +12,17 @@ export default async function (url: string) {
   const link = new URL(url)
   if (link.protocol !== 'https:' && link.protocol !== 'http:') return
   const host = link.hostname
-  const internal = /(^|\.)(crypto)?voxels\.com$/.test(host)
+  if (/^(www\.|retro\.)?(crypto)?voxels\.com$/.test(link.host) && !link.pathname.startsWith('//')) {
+    exitPointerLock()
+    if (link.pathname.startsWith('/collections/')) {
+      const coords = window.connector?.controls.getCoords() || getCoordsFromURL()
+      if (coords) link.searchParams.set('coords', coords)
+      else link.searchParams.delete('coords')
+    }
+    if (!route(link.pathname + link.search + link.hash)) location.assign(link.href)
+    return
+  }
+
   const nft = (host === 'objkt.com' || host === 'www.objkt.com') && readNftUrl(url)
   if (nft) {
     const asset = await opensea(nft.contract, nft.token, nft.chain).catch(() => null)
@@ -31,7 +42,7 @@ export default async function (url: string) {
     <>
       <div>
         <div id="link-prompt">
-          {internal ? 'Open in this tab?' : 'Open in a new tab?'}
+          Open in a new tab?
           <strong>{link.host}</strong>
         </div>
         {path !== '/' && <code>{path}</code>}
@@ -44,7 +55,7 @@ export default async function (url: string) {
       </div>
       <div class="actions">
         <button autoFocus>Cancel</button>
-        <a href={link.href} target={internal ? '_self' : '_blank'} rel="noopener noreferrer">
+        <a href={link.href} target="_blank" rel="noopener noreferrer">
           Open site
           <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
             <path fill="currentColor" d="M3 1h12v12h-3V6h-2v2H8v2H6v2H4v2H1v-3h2V9h2V7h2V5h2V4H3Z" />

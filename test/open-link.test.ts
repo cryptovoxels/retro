@@ -1,15 +1,21 @@
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { route } from 'preact-router'
 import openLink from '../src/ui/open-link'
 import { opensea } from '../src/utils/proxy'
 import showNftView from '../src/ui/html-ui/nft-view'
-import { openDialog } from '../common/helpers/ui-helpers'
+import { exitPointerLock, openDialog } from '../common/helpers/ui-helpers'
 
+vi.mock('preact-router', () => ({ route: vi.fn(() => true) }))
 vi.mock('../src/utils/proxy', () => ({ opensea: vi.fn() }))
 vi.mock('../src/ui/html-ui/nft-view', () => ({ default: vi.fn() }))
-vi.mock('../common/helpers/ui-helpers', () => ({ openDialog: vi.fn(() => ({ el: document.createElement('div'), close: vi.fn() })) }))
+vi.mock('../common/helpers/ui-helpers', () => ({ exitPointerLock: vi.fn(), openDialog: vi.fn(() => ({ el: document.createElement('div'), close: vi.fn() })) }))
 
 const url = 'https://objkt.com/asset/KT1RJ6PbjHpwc3M5rw5s2Nbmefwbuwbdxton/555'
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  history.replaceState(null, '', '/play')
+})
+afterEach(() => vi.unstubAllGlobals())
 
 it('opens objkt token links in the NFT detail display', async () => {
   const asset = { name: 'art' }
@@ -35,22 +41,42 @@ it('does not fetch NFT metadata for ordinary links', async () => {
   expect(el.querySelector('details')).toBeNull()
 })
 
-it.each(['www.voxels.com', 'voxels.com', 'www.cryptovoxels.com', 'cryptovoxels.com'])('keeps %s collection links in the current tab', async (host) => {
-  const href = `https://${host}/collections/polygon/0xf63897449e334f895dF66477087Cc9a59750c491/14`
-  await openLink(href)
-  const { el } = vi.mocked(openDialog).mock.results[0].value
-  expect(el.textContent).toContain('Open in this tab?')
-  expect(el.querySelector('a').href).toBe(href)
-  expect(el.querySelector('a').target).toBe('_self')
+const jersey = '/collections/polygon/0xf63897449e334f895dF66477087Cc9a59750c491/14'
+it.each(['www.voxels.com', 'voxels.com', 'www.cryptovoxels.com', 'cryptovoxels.com', 'retro.voxels.com'])('opens %s collectibles in place without a prompt', async (host) => {
+  history.replaceState(null, '', '/play?coords=W@688W,138N')
+  await openLink(`https://${host}${jersey}`)
+  expect(exitPointerLock).toHaveBeenCalled()
+  expect(route).toHaveBeenCalledWith(jersey + '?coords=W%40688W%2C138N')
+  expect(openDialog).not.toHaveBeenCalled()
 })
 
-it.each(['notvoxels.com', 'voxels.com.example.org'])('keeps %s external', async (host) => {
+it('uses the live position instead of copied or stale coordinates', async () => {
+  vi.stubGlobal('connector', { controls: { getCoords: () => 'W@688W,138N' } })
+  history.replaceState(null, '', '/play?coords=N@690W,142N')
+  await openLink('https://www.voxels.com' + jersey + '?coords=N@2W,5S&view=details#item')
+  expect(route).toHaveBeenCalledWith(jersey + '?coords=W%40688W%2C138N&view=details#item')
+})
+
+it('drops copied coordinates even before the first position update', async () => {
+  await openLink('https://voxels.com' + jersey + '?coords=N@2W,5S')
+  expect(route).toHaveBeenCalledWith(jersey)
+})
+
+it('keeps the destination of an explicit travel link', async () => {
+  await openLink('https://voxels.com/play?coords=N@2W,5S')
+  expect(route).toHaveBeenCalledWith('/play?coords=N@2W,5S')
+  expect(openDialog).not.toHaveBeenCalled()
+})
+
+it.each(['notvoxels.com', 'voxels.com.example.org', 'voxels.com@example.org', 'ugc.voxels.com', 'voxels.com:8443', 'voxels.com//example.org'])('keeps %s external', async (host) => {
   await openLink(`https://${host}/`)
+  expect(route).not.toHaveBeenCalled()
   expect(vi.mocked(openDialog).mock.results[0].value.el.querySelector('a').target).toBe('_blank')
 })
 
 it.each(['not a url', 'javascript:void(0)', 'data:text/plain,test', 'ftp://voxels.com/'])('ignores invalid or unsupported links like %s', async (url) => {
   await openLink(url)
+  expect(route).not.toHaveBeenCalled()
   expect(openDialog).not.toHaveBeenCalled()
 })
 
