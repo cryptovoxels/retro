@@ -116,6 +116,18 @@ type WoodyRest = {
   parentWorld: BABYLON.Quaternion
 }
 
+// Wave is Z-up. Hold the rig's standing pose instead of inheriting hip tilt from the last clip.
+function waveRest(track: BABYLON.TargetedAnimation, bone: BABYLON.TransformNode) {
+  if (!/^(hips|spine[12]?|neck|head)$/.test(track.target.name)) return false
+  const prop = track.animation.targetProperty
+  if (prop === 'rotationQuaternion' || (prop === 'position' && track.target.name === 'hips')) {
+    track.target = bone
+    track.animation = track.animation.clone()
+    track.animation.setKeys([{ frame: 0, value: bone[prop]?.clone() ?? BABYLON.Quaternion.Identity() }])
+  }
+  return true
+}
+
 export class AvatarAnimations {
   static rootAnimationGroups: BABYLON.AnimationGroup[] = []
   static woodyRest: Record<string, WoodyRest> | null = null
@@ -220,9 +232,8 @@ export class AvatarAnimations {
         targetedAnimationsKey.animation.enableBlending = true
         const boneNode = lookup[targetedAnimationsKey.target.name]
         if (!!boneNode) {
+          if (anim.name === 'Wave' && waveRest(targetedAnimationsKey, boneNode)) return
           if (boneNode!.id.split('.')[0] == 'Clone of hips') {
-            // wave.glb is Mixamo Z-up: hips ~90deg on X and y~0. Skip those tracks or you wave on your back.
-            if (anim.name === 'Wave') return
             // If its the hip bone, copy bone rotation and position (everything BUT scaling)
             if (targetedAnimationsKey.animation.targetProperty != 'scaling') {
               targetedAnimationsKey.target = boneNode
@@ -297,10 +308,10 @@ export class AvatarAnimations {
         if (!vrmNodeName) return
         const boneNode = byName[vrmNodeName]
         if (!boneNode) return
+        if (anim.name === 'Wave' && waveRest(ta, boneNode)) return
 
         const prop = ta.animation.targetProperty
         if (mixamoName === 'hips') {
-          if (anim.name === 'Wave') return
           if (prop === 'scaling') return
           if (prop === 'position') {
             const keys = ta.animation.getKeys()

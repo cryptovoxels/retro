@@ -36,6 +36,8 @@ function DanceActions({ children }: { children: ComponentChildren }) {
   }, [persona])
   useEffect(() => {
     if (!persona || !waving) return
+    const controls = window.connector?.controls
+    const changedView = isMobile() && controls?.enterThirdPerson()
     const stop = () => {
       if (persona.emote === Animations.Wave) persona.playEmote(null)
     }
@@ -43,6 +45,12 @@ function DanceActions({ children }: { children: ComponentChildren }) {
     return () => {
       clearTimeout(timer)
       stop()
+      if (changedView) {
+        // The normal camera toggle levels the view. Keep looking where the player aimed.
+        const pitch = controls.camera.rotation.x
+        controls.enterFirstPerson()
+        controls.camera.rotation.x = pitch
+      }
     }
   }, [waving, persona])
   const wave = () => {
