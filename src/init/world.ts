@@ -16,7 +16,6 @@ import { updateWorldScene } from './world-scene'
 export const createWorld = async function (scene: BABYLON.Scene, canvas: HTMLCanvasElement, controls: Controls) {
   const grid = new Grid(scene)
   window.grid = grid
-  controls.resetFloor()
 
   let audio: AudioEngine | null = null
 

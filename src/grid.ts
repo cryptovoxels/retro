@@ -485,12 +485,12 @@ export default class Grid extends SocketClient {
     return sortBy(this.nearestParcels.slice(0, count), (p: Parcel) => distanceToAABB(target, p.exteriorBounds, distanceOptions))
   }
 
-  // Calls out to the worker. Returns a promise to an array of parcel IDs, since multiple parcels can contain a point.
-  public queryParcelsAtPosition(pos: BABYLON.Vector3): Promise<number[]> {
-    return (this._workerReadyPromise || Promise.resolve()).then(async () => {
-      const lots = await this.workerAPI?.nearbyLots(pos.asArray(), 0)
-      return lots?.map((lot) => lot.id) || []
-    })
+  // Parcel features can extend 4m into the street.
+  public async queryParcelsAtPosition(pos: BABYLON.Vector3): Promise<number[]> {
+    if (this.isolating) return typeof this.mountedParcel?.id === 'number' ? [this.mountedParcel.id] : []
+    await this._workerReadyPromise
+    const lots = await this.workerAPI?.nearbyLots(pos.asArray(), 4)
+    return lots?.map((lot) => lot.id) || []
   }
 
   public loadWorker() {
@@ -563,9 +563,7 @@ export default class Grid extends SocketClient {
       await this._workerReadyPromise
       await this.mountParcelFromHTML()
       if (window.config.isMultiuser) window.connector?.connect()
-      const c = resumeCoords
-      if (c) window.persona?.moveTo(decodeCoords(c))
-      else if (window.connector?.controls) initialWorldSpawn(window.connector.controls)
+      if (!resumeCoords && window.connector?.controls) initialWorldSpawn(window.connector.controls)
     } else if (spaceId) {
       createSpaceScene(this.scene)
       if (window.connector?.isOpen) window.connector.disconnect()
@@ -577,9 +575,10 @@ export default class Grid extends SocketClient {
       this.nearestParcels = p ? [p] : []
       this.refreshEnteredParcel()
       spawnSpaceParcel(window.connector?.controls, p)
-      const c = resumeCoords
-      if (c) window.persona?.moveTo(decodeCoords(c))
-    }
+    } else return
+
+    if (resumeCoords) window.persona?.moveTo(decodeCoords(resumeCoords))
+    else window.connector?.controls.resetFloor()
   }
 
   protected onMessage(ev: MessageEvent<string>) {
