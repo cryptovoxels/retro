@@ -2,7 +2,11 @@ import { debounce } from 'lodash'
 import { Component } from 'preact'
 import { blocks, defaultColors } from '../../../common/content/blocks'
 import { tilesetRuntimeUrl } from '../../../common/helpers/parcel-compile'
+import { contentName } from '../../../common/helpers/ugc-upload-keys'
+import { uploadParcelBytes } from '../../../common/helpers/upload-media'
+import { PanelType } from '../../../web/src/components/panel'
 import { Spinner } from '../../../web/src/spinner'
+import { app } from '../../../web/src/state'
 import type Parcel from '../../parcel'
 
 const DEFAULT_TILESET = '/textures/atlas-ao.png?voxelscom'
@@ -10,26 +14,21 @@ const { setTimeout } = window
 
 interface Props {
   parcel: Parcel
-  scene: BABYLON.Scene
 }
 
 interface State {
   palette: string[] | undefined
-  tileset: string | undefined
   dragOverIndex?: number | null
   uploading: boolean
-  uploadingText?: string
   reloading?: boolean
   texture: number
   tint: number
 }
 
 export default class CustomizeVoxels extends Component<Props, State> {
-  image: HTMLImageElement | undefined
-  dynamicTexture: BABYLON.DynamicTexture | undefined
   dragOverTimer: number | undefined
-  controller: AbortController | null = null
   textureObserver: any = null
+  tilesetObserver: any = null
 
   setColor = (index: number, value: string) => {
     const palette = this.palette.slice()
@@ -46,7 +45,6 @@ export default class CustomizeVoxels extends Component<Props, State> {
   constructor(props: Props) {
     super(props)
     this.state = {
-      tileset: props.parcel.tileset,
       palette: props.parcel.palette || defaultColors,
       uploading: false,
       texture: window.ui?.voxelTool.texture ?? 0,
@@ -54,34 +52,13 @@ export default class CustomizeVoxels extends Component<Props, State> {
     }
   }
 
-  _ctx: CanvasRenderingContext2D | undefined
-
-  get ctx(): CanvasRenderingContext2D | undefined | null {
-    if (!this._ctx) {
-      const ctx = this.canvas?.getContext('2d')
-      if (!ctx) {
-        return null
-      }
-      this._ctx = ctx
-    }
-    return this._ctx
-  }
-
-  get canvas(): HTMLCanvasElement | null {
-    return document.querySelector('.CustomizeVoxels canvas') as HTMLCanvasElement | null
-  }
-
   get tileUploader(): HTMLInputElement | null {
     return document.querySelector('.CustomizeVoxels input[type=file].tile-uploader')
   }
 
-  get scene() {
-    return this.props.scene
-  }
-
   get tilesetUrl() {
-    if (typeof this.state.tileset !== 'string') return DEFAULT_TILESET
-    return tilesetRuntimeUrl(this.state.tileset)
+    const { tileset } = this.props.parcel
+    return tileset ? tilesetRuntimeUrl(tileset) : DEFAULT_TILESET
   }
 
   get palette() {
@@ -104,7 +81,7 @@ export default class CustomizeVoxels extends Component<Props, State> {
   }
 
   componentDidMount() {
-    this.loadImage()
+    this.tilesetObserver = this.props.parcel.onTileSetUpdate.add(() => this.forceUpdate())
     this.textureObserver =
       window.ui?.voxelTool.onCurrentTextureTintUpdate.add(({ texture, tint }) => {
         this.setState({ texture, tint })
@@ -112,16 +89,14 @@ export default class CustomizeVoxels extends Component<Props, State> {
   }
 
   componentWillUnmount() {
+    this.commitPalette.flush()
+    this.tilesetObserver?.remove()
     this.textureObserver?.remove()
     this.textureObserver = null
   }
 
   updatePalette() {
     this.props.parcel.setPalette(this.state.palette)
-  }
-
-  updateTileset() {
-    this.props.parcel.setTileset(this.state.tileset)
   }
 
   selectTexture(index: number) {
@@ -153,31 +128,16 @@ export default class CustomizeVoxels extends Component<Props, State> {
       alert("Currently you can't replace default glass texture.")
       return
     }
-    if (!this.tileUploader) {
-      return
-    }
-    this.tileUploader.onchange = () => {
-      if (this.tileUploader?.files && this.tileUploader.files[0] instanceof File) {
-        this.replaceTexture(index, this.tileUploader.files[0])
-      }
-    }
-    this.tileUploader.click()
+    const input = this.tileUploader
+    if (!input || this.state.uploading) return
+    input.value = ''
+    input.onchange = () => this.replaceTexture(index, input.files?.[0])
+    input.click()
   }
 
-  async resetTileSet() {
+  resetTileSet() {
     if (confirm('Would you like to reset the voxel textures to default? Any custom textures will be lost.')) {
-      await this.setStateAsync({ tileset: undefined, reloading: true })
-      this.updateTileset()
-
-      this.props.parcel.resetTileSet()
-
-      setTimeout(() => {
-        this.loadImage()
-      }, 200)
-
-      setTimeout(() => {
-        this.setState({ reloading: false })
-      }, 1000)
+      this.props.parcel.setTileset(false)
     }
   }
 
@@ -195,63 +155,49 @@ export default class CustomizeVoxels extends Component<Props, State> {
     }
   }
 
-  loadImage() {
-    this.image = new Image()
-    this.image.crossOrigin = 'Anonymous'
-    this.image.src = this.tilesetUrl
-    this.image.onload = () => {
-      if (this.canvas) {
-        this.canvas.width = 1024
-        this.canvas.height = 1024
-      }
-      this.image && this.ctx?.drawImage(this.image, 0, 0)
-    }
+  async replaceTexture(index: number, file?: File | null) {
+    if (!file || this.state.uploading) return
+    const { parcel } = this.props
+    const { id, tileset } = parcel
+    const url = URL.createObjectURL(file)
+    this.setState({ uploading: true, dragOverIndex: null })
+    try {
+      const atlas = new Image()
+      atlas.crossOrigin = 'anonymous'
+      atlas.src = this.tilesetUrl
+      const tile = new Image()
+      tile.src = url
+      await Promise.all([atlas.decode(), tile.decode()])
 
-    if (!this.dynamicTexture) {
-      this.dynamicTexture = new BABYLON.DynamicTexture('ui/tiles', { width: 1024, height: 1024 }, this.scene, true)
-    }
-  }
-
-  async replaceTexture(idx: number, file: File | null | undefined) {
-    idx++
-
-    await this.setStateAsync({ uploading: true, uploadingText: 'Uploading...' })
-
-    const x = Math.floor(idx % 4) * 256
-    const y = (Math.floor(idx / 4) * 256) % 1024
-
-    const image = new Image()
-
-    const reader = new FileReader()
-
-    if (!this.ctx) {
-      throw new Error("Can't find CanvasRenderingContext2D")
-    }
-
-    // clear out previous texture (just in case new one has alpha channel)
-    this.ctx.clearRect(x, y, 256, 256)
-
-    // lol callbacks
-    reader.onload = (event) => {
-      image.onload = () => {
-        // overdraw / bleed
-        for (let i = 16; i > 0; i--) {
-          this.ctx?.drawImage(image, x + 64 - i, y + 64 - i, 128 + i * 2, 128 + i * 2)
-        }
-
-        this.updateTexture()
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 1024
+      const ctx = canvas.getContext('2d')!
+      ctx.drawImage(atlas, 0, 0, 1024, 1024)
+      const slot = (index + 1) % 16
+      const x = (slot % 4) * 256
+      const y = Math.floor(slot / 4) * 256
+      ctx.clearRect(x, y, 256, 256)
+      // Bleed past the tile edges for mipmaps.
+      for (let i = 16; i > 0; i--) {
+        ctx.drawImage(tile, x + 64 - i, y + 64 - i, 128 + i * 2, 128 + i * 2)
       }
 
-      image.crossOrigin = 'Anonymous'
-      if (event.target && event.target['result']) {
-        image.src = event.target['result'] as any
+      if (typeof id !== 'number' || parcel.localOnly) {
+        parcel.setTileset(canvas.toDataURL())
+        return
       }
-    }
-
-    if (file) {
-      reader.readAsDataURL(file)
-    } else {
-      throw new Error("file can't be read")
+      const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+      if (!png) throw new Error()
+      const bytes = new Uint8Array(await png.arrayBuffer())
+      const result = await uploadParcelBytes(id, (await contentName(bytes)) + '.png', bytes, 'image/png')
+      if (!result.success) return app.showSnackbar(result.error, PanelType.Danger)
+      if (parcel.tileset !== tileset) return app.showSnackbar('Textures changed while saving. Try again.', PanelType.Danger)
+      parcel.setTileset(result.location)
+    } catch {
+      app.showSnackbar('Could not save the voxel texture. Try again.', PanelType.Danger)
+    } finally {
+      URL.revokeObjectURL(url)
+      this.setState({ uploading: false })
     }
   }
 
@@ -291,113 +237,6 @@ export default class CustomizeVoxels extends Component<Props, State> {
     this.replaceTexture(idx, file)
   }
 
-  updateTexture() {
-    if (!this.props.parcel.voxelMesh) {
-      console.warn('customize-voxels.updateTexture: Parcel not meshed')
-      this.setState({ uploading: false, uploadingText: '' })
-      return
-    }
-
-    this.setState({ uploadingText: 'Updating texture...' })
-
-    try {
-      const canvas = this.canvas
-      const ctx = this.dynamicTexture?.getContext()
-      if (!canvas || !ctx) {
-        console.error('customize-voxels.updateTexture: missing canvas')
-        this.setState({ uploading: false, uploadingText: '' })
-        return
-      }
-
-      ctx.drawImage(canvas, 0, 0)
-      this.dynamicTexture?.update(false)
-
-      const m = this.props.parcel.voxelMesh.material
-      if (this.dynamicTexture && m instanceof BABYLON.StandardMaterial) {
-        m.diffuseTexture = this.dynamicTexture
-      }
-
-      this.save()
-    } catch (e) {
-      console.error('customize-voxels.updateTexture', e)
-      this.setState({ uploading: false, uploadingText: '' })
-    }
-  }
-
-  save() {
-    if (!this.dynamicTexture) {
-      console.error('customize-voxels.save: missing dynamic texture')
-      this.setState({ uploading: false, uploadingText: '' })
-      return
-    }
-    this.setState({ uploading: true, uploadingText: 'Saving...' })
-
-    const formData = new FormData()
-    const canvas = (this.dynamicTexture.getContext() as CanvasRenderingContext2D)?.canvas
-    if (!canvas?.toBlob) {
-      console.error('customize-voxels.save: canvas.toBlob unavailable')
-      this.setState({ uploading: false, uploadingText: '' })
-      return
-    }
-
-    canvas.toBlob(
-      (blob) => {
-        if (!blob) {
-          console.error('customize-voxels.save: blob is null')
-          this.setState({ uploading: false, uploadingText: '' })
-          return
-        }
-        formData.append(`atlas`, blob, `atlas.png`)
-        this.upload(formData)
-      },
-      'image/png',
-      1,
-    )
-  }
-
-  upload(formData: FormData) {
-    if (this.controller) {
-      this.controller.abort('ABORT:uploading')
-    }
-
-    this.controller = new AbortController()
-
-    const signal = this.controller.signal
-    // img.cryptovoxels.com cert expired; IMG_URL points at the CDN which still proxies upload
-    const url = `${process.env.IMG_URL || 'https://cdn.cryptovoxels.com/node'}/upload/atlas`
-
-    fetch(url, {
-      method: 'POST',
-      body: formData,
-      mode: 'cors',
-      signal,
-    })
-      .then((r) => {
-        if (!r.ok) throw new Error(`upload failed: ${r.status}`)
-        return r.json()
-      })
-      .then((res) => {
-        this.controller = null
-
-        this.setState({
-          tileset: res.path,
-          dragOverIndex: null,
-          uploading: false,
-          uploadingText: '',
-        })
-
-        this.props.parcel.setTileset(res.path)
-
-        this.forceUpdate()
-      })
-      .catch((e) => {
-        if (signal.aborted) return
-        console.error('customize-voxels.upload', e)
-        this.controller = null
-        this.setState({ uploading: false, uploadingText: '' })
-      })
-  }
-
   render() {
     if (this.state.reloading) {
       return (
@@ -409,7 +248,7 @@ export default class CustomizeVoxels extends Component<Props, State> {
 
     const tint = this.state.tint || 0
     const images = blocks.map((b, index) => {
-      const j = index + 1
+      const j = (index + 1) % 16
       const y = Math.floor(j / 4)
       const x = j % 4
 
@@ -455,7 +294,7 @@ export default class CustomizeVoxels extends Component<Props, State> {
         <button type="button" title="Exit voxel editing" style="float:right" onClick={() => window.ui?.exitVoxels()}>
           exit
         </button>
-        <button title="Click to reset the voxel textures to default" style="float:right" onClick={() => this.resetTileSet()}>
+        <button title="Click to reset the voxel textures to default" style="float:right" disabled={this.state.uploading} onClick={() => this.resetTileSet()}>
           Reset
         </button>
         <h4>Voxels</h4>
@@ -469,7 +308,7 @@ export default class CustomizeVoxels extends Component<Props, State> {
         {this.state.uploading && (
           <div>
             <Spinner size={16} />
-            {this.state.uploadingText}
+            Saving...
           </div>
         )}
         <h4>Voxel tints</h4>
@@ -480,7 +319,6 @@ export default class CustomizeVoxels extends Component<Props, State> {
             Reset
           </button>
         </div>
-        <canvas className={`block ${this.state.dragOverIndex && 'dragover'}`} style={{ opacity: 0.001, width: 320, height: 320, position: 'absolute', pointerEvents: 'none' }} width={1024} height={1024} />
       </div>
     )
   }
