@@ -13,7 +13,7 @@ export default function Teleport({ children }: { children: ComponentChildren }) 
     const link = (e.target as Element).closest<HTMLAnchorElement>('a[href]')
     if (!link || link.hasAttribute('download') || (link.target && link.target !== '_self')) return
     const url = new URL(link.href)
-    if (url.origin !== location.origin) return
+    if (url.origin !== location.origin || url.searchParams.get('watch') === '1') return
     const parcel = url.pathname.match(/^\/parcels\/(\d+)(?:\/visit)?\/?$/)
     const womp = url.pathname.match(/^\/womps\/(\d+)\/?$/)
     const space = url.pathname.match(/^\/spaces\/([^/]+)(?:\/play)?\/?$/)

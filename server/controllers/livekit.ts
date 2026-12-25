@@ -8,6 +8,7 @@ import authParcel from '../auth-parcel'
 import { islandSlug } from '../island-board'
 import Parcel from '../parcel'
 import { loadGuestPass } from './guest-passes'
+import { updateShow } from './radar'
 import { VoxelsUser } from '../user'
 import { orderLiveStrip } from '../../common/helpers/utils'
 
@@ -123,10 +124,14 @@ export default async function LivekitController(db: Db, passport: PassportStatic
       // without an error listener a dropped socket throws uncaught and kills the process
       client.on('error', (e) => console.error('livekit redis', e?.toString?.() ?? e))
       sub.on('error', (e) => console.error('livekit redis sub', e?.toString?.() ?? e))
+      sub.on('reconnecting', () => updateShow({ type: 'reset' }))
       await Promise.all([client.connect(), sub.connect()])
       pub = client
 
       sub.subscribe(CHANNEL, (msg) => {
+        try {
+          updateShow(JSON.parse(msg))
+        } catch {}
         const line = `data: ${msg}\n\n`
         sseClients.forEach((r) => {
           try {

@@ -1,12 +1,42 @@
 import { createClient } from 'redis'
-import { Express } from 'express'
+import { Express, Response } from 'express'
+import { watchQuery } from '../../common/helpers/parcel-helper'
+import type { LiveShow } from '../../common/helpers/utils'
 
 const CHANNEL = 'radar:updates'
 const KEY_PREFIX = 'radar:'
 const SYNC_MS = 30_000
 
+const sseClients = new Set<Response>()
+const shows = new Map<string, LiveShow>()
+
+function broadcast(data: object) {
+  const line = `data: ${JSON.stringify(data)}\n\n`
+  sseClients.forEach((res) => {
+    try {
+      res.write(line)
+    } catch {}
+  })
+}
+
+// Showbox posts a frame every second. Only send the sidebar a change of shows.
+export function updateShow({ type, room, parcel, coord }: any) {
+  if (type === 'reset') {
+    shows.clear()
+  } else if (type === 'remove') {
+    if (!shows.delete(parcel)) return
+  } else {
+    if (!coord || !parcel?.id || room !== `parcel-${parcel.id}`) return
+    const name = String(parcel.name || parcel.address || `parcel ${parcel.id}`)
+    const query = watchQuery(coord, parcel.show, parcel.portrait)
+    const prev = shows.get(room)
+    if (prev?.name === name && prev.query === query) return
+    shows.set(room, { room, name, query })
+  }
+  broadcast({ type: 'shows', shows: [...shows.values()] })
+}
+
 export default async function RadarController(app: Express) {
-  const sseClients = new Set<any>()
   let pub: ReturnType<typeof createClient> | null = null
   let redisReady: Promise<void> = Promise.resolve()
 
@@ -47,21 +77,11 @@ export default async function RadarController(app: Express) {
     for (const uuid of knownUuids) {
       if (!live.has(uuid)) {
         knownUuids.delete(uuid)
-        const line = `data: ${JSON.stringify({ type: 'leave', uuid })}\n\n`
-        sseClients.forEach((r) => {
-          try {
-            r.write(line)
-          } catch {}
-        })
+        broadcast({ type: 'leave', uuid })
       }
     }
     for (const uuid of live) knownUuids.add(uuid)
-    const line = `data: ${JSON.stringify({ type: 'snapshot', users })}\n\n`
-    sseClients.forEach((r) => {
-      try {
-        r.write(line)
-      } catch {}
-    })
+    broadcast({ type: 'snapshot', users })
   }
 
   redisReady = (async () => {
@@ -106,7 +126,7 @@ export default async function RadarController(app: Express) {
     await redisReady
     const users = await getSnapshot()
     for (const u of users) knownUuids.add(u.uuid)
-    send(res, { type: 'snapshot', users })
+    send(res, { type: 'snapshot', users, shows: [...shows.values()] })
 
     sseClients.add(res)
     req.on('close', () => sseClients.delete(res))

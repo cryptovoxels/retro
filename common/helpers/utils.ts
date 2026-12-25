@@ -381,6 +381,13 @@ export const firstStringParam = <T>(param: T): string | undefined => {
 }
 
 /** Home page live strip: one card per row in Redis / SSE. */
+export type LiveShow = { room: string; name: string; query: string }
+
+export function liveInfo({ id, name, address }: any, fanUrl: string) {
+  const fan = new URL(fanUrl, location.origin).searchParams
+  return { parcel: { id, name, address, show: fan.get('show'), portrait: fan.get('portrait') }, coord: fan.get('coords') }
+}
+
 export type LiveStripEntry = {
   room: string
   ts?: number
