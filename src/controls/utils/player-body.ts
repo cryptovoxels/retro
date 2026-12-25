@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat'
-import { physics, PLAYER_QUERY, Vec3 } from '../../physics/world'
+import { MAX_DT, physics, PLAYER_QUERY, Vec3 } from '../../physics/world'
 const RADIUS = 0.2
 export const EYE = 1.65 // eye height above the feet
 const HALF = 0.6
@@ -94,6 +94,7 @@ export default class PlayerBody {
 
   /** move is unitless direction; speed is m/s; dt is seconds */
   step(move: Vec3, dt: number, instant = false): void {
+    dt = Math.min(dt, MAX_DT)
     // Smooth acceleration and deceleration
     const t = instant ? 1 : 1 - Math.exp(-10 * dt)
     this.vel.x += (move.x * this.speed - this.vel.x) * t
@@ -115,10 +116,10 @@ export default class PlayerBody {
       return
     }
 
-    // teleports and seat snaps move position behind our back: resync before querying
-    this.body.setTranslation({ x: this.position.x, y: this.position.y + this.rise - DROP, z: this.position.z }, true)
-
-    // console.log(this.vel.y)
+    // Rapier only syncs the collider on world.step(), which can lag behind player updates.
+    const at = { x: this.position.x, y: this.position.y + this.rise - DROP, z: this.position.z }
+    this.body.setTranslation(at, true)
+    this.collider.setTranslation(at)
 
     if (this.flying) {
       var y = d.y
@@ -128,7 +129,6 @@ export default class PlayerBody {
 
     this.controller.computeColliderMovement(this.collider, { x: d.x, y: y, z: d.z }, undefined, PLAYER_QUERY)
     let stepped = this.controller.computedMovement()
-    const at = this.body.translation()
     const next = { x: at.x + stepped.x, y: at.y + stepped.y, z: at.z + stepped.z }
 
     // Setting velocity
