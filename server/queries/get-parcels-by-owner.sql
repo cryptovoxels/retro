@@ -1,4 +1,5 @@
 select properties.id,
+       properties.minted,
        y2 - y1 as height,
        address,
        name,

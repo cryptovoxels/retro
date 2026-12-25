@@ -21,6 +21,7 @@ export const routes: RouteDef[] = [
   { path: '/not-found', component: 'notFound', server: false },
   { path: '/assets', component: 'assets' },
   { path: '/assets/new', component: 'assetsNew' },
+  { path: '/wearables/new', component: 'wearableNew' },
   { path: '/assets/:id', component: 'asset' },
   { path: '/assets/:id/edit', component: 'editAsset' },
   { path: '/assets/:id/render', component: 'renderAsset' },

@@ -151,7 +151,7 @@ export function CostumeEditor() {
             </div>
             {fieldError && <small role="alert">{fieldError}</small>}
             <h2>replace wearable</h2>
-            <WearableSelector attachment={attachment} bone={attachment.bone} onPick={(w) => tool.update({ ...attachment, wid: w.id, wearable: { id: w.id, name: w.name } })} />
+            <WearableSelector attachment={attachment} bone={attachment.bone} onPick={(a) => tool.update(a)} />
           </div>
         )}
       </fieldset>

@@ -599,7 +599,8 @@ export default class Costumer extends Component<Props, State> {
           <div class="add-wearable">
             <button type="button" disabled={attachments.length >= costumeLimit} onClick={() => this.setState({ bonePicker: !this.state.bonePicker })}>
               + add wearable
-            </button>
+            </button>{' '}
+            <a href="/wearables/new">Create wearable</a>
             {this.state.bonePicker && (
               <ul class="bone-list">
                 {BoneNames.filter((b) => !b.includes('index')).map((b) => (
@@ -647,19 +648,7 @@ export default class Costumer extends Component<Props, State> {
                   deleteAttachment={this.removeAttachment}
                   updateAttachment={(a) => this.updateAttachment(this.state.attachmentIdx!, a)}
                 />,
-                <WearableSelector
-                  attachment={attachments[this.state.attachmentIdx]}
-                  bone={attachments[this.state.attachmentIdx].bone}
-                  onPick={(w) => {
-                    const idx = this.state.attachmentIdx!
-                    const a = attachments[idx]
-                    void this.updateAttachment(idx, {
-                      ...a,
-                      wid: w.id,
-                      wearable: { id: w.id, name: w.name },
-                    })
-                  }}
-                />,
+                <WearableSelector attachment={attachments[this.state.attachmentIdx]} bone={attachments[this.state.attachmentIdx].bone} onPick={(a) => this.updateAttachment(this.state.attachmentIdx!, a)} />,
               ]
             : null}
         </aside>

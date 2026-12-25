@@ -47,7 +47,7 @@ export class Minimap {
     this.camera.viewport = new BABYLON.Viewport(0.9, 0.9, 0.1, 0.1)
     this.syncAspectRatio()
 
-    const ppp = new BABYLON.PassPostProcess('pass', 1, this.camera)
+    const ppp = new BABYLON.PassPostProcess('pass', 1, this.camera, undefined, engine)
     ppp.samples = engine.getCaps().maxMSAASamples
 
     this.playerMesh = this.createTriangleMesh('map_player')

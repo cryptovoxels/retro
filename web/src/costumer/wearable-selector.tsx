@@ -4,20 +4,22 @@ import cachedFetch from '../helpers/cached-fetch'
 import { app } from '../state'
 import { Attachment } from './index'
 import WearableIcon from '../components/wearable-icon'
+import { CostumeAttachment, Fit, wearableFit } from '../../../common/messages/costumes'
 
-type WearableRow = { id: string; name: string; is_free: boolean }
-type Mode = 'owned' | 'free'
+type WearableRow = { id: string; name: string; is_free: boolean; default_bone?: string; default_settings?: Fit }
+type Mode = 'owned' | 'free' | 'drafts'
 
 interface Props {
   attachment: Attachment
   bone: string
-  onPick: (w: WearableRow) => void
+  onPick: (a: CostumeAttachment) => void
 }
 
 interface State {
   query: string
   open: boolean
   owned: WearableRow[] | null
+  drafts: WearableRow[]
   incomplete: boolean
   free: WearableRow[] | null
   freeSearch: WearableRow[] | null
@@ -31,6 +33,7 @@ export default class WearableSelector extends Component<Props, State> {
     query: '',
     open: true,
     owned: null,
+    drafts: [],
     incomplete: false,
     free: null,
     freeSearch: null,
@@ -54,21 +57,23 @@ export default class WearableSelector extends Component<Props, State> {
 
   loadOwned = async () => {
     const wallet = this.wallet
-    this.setState({ owned: null, incomplete: false, query: '', mode: 'owned' })
+    this.setState({ owned: null, drafts: [], incomplete: false, query: '', mode: 'owned' })
     if (!wallet) return this.setMode('free')
     let owned: WearableRow[] = []
+    let drafts: WearableRow[] = []
     let incomplete = false
     try {
       const res = await cachedFetch(`/api/avatars/${wallet.toLowerCase()}/assets`, undefined, 5)
       const data = await res.json()
       owned = data.assets.filter((w: any) => w.is_owned === true && w.quantity > 0)
+      drafts = data.assets.filter((w: any) => w.token_id === null && w.author?.toLowerCase() === wallet.toLowerCase())
       incomplete = !!data.ownership_incomplete
     } catch {
       incomplete = true
     }
     if (wallet !== this.wallet) return
-    this.setState({ owned, incomplete })
-    if (!owned.length && this.state.mode === 'owned') this.setMode('free')
+    this.setState({ owned, drafts, incomplete })
+    if (!owned.length && this.state.mode === 'owned') this.setMode(drafts.length ? 'drafts' : 'free')
   }
 
   loadFree = async (query = '') => {
@@ -106,11 +111,16 @@ export default class WearableSelector extends Component<Props, State> {
     const q = query.trim().toLowerCase()
 
     const showingOwned = mode === 'owned'
-    const items = showingOwned ? (q ? owned?.filter((w) => w.name?.toLowerCase().includes(q)) : owned) : q ? freeSearch : free
+    const mine = showingOwned ? owned : this.state.drafts
+    const items = mode === 'free' ? (q ? freeSearch : free) : q ? mine?.filter((w) => w.name?.toLowerCase().includes(q)) : mine
 
+    const pick = (w: WearableRow) => {
+      const fit = !attachment.wid && w.default_bone === attachment.bone ? wearableFit(w.default_settings) : undefined
+      this.props.onPick({ ...attachment, ...fit, wid: w.id, wearable: { id: w.id, name: w.name } })
+    }
     const grid = (list: WearableRow[]) =>
       list.map((w) => (
-        <li key={w.id} class={attachment.wid === w.id ? 'active' : ''} onClick={() => this.props.onPick(w)}>
+        <li key={w.id} class={attachment.wid === w.id ? 'active' : ''} onClick={() => pick(w)}>
           <WearableIcon id={w.id} title={w.name} />
           <span>{w.name}</span>
         </li>
@@ -127,6 +137,11 @@ export default class WearableSelector extends Component<Props, State> {
           <button type="button" aria-pressed={mode === 'free'} onClick={() => this.setMode('free')}>
             free
           </button>
+          {!!this.state.drafts.length && (
+            <button type="button" aria-pressed={mode === 'drafts'} onClick={() => this.setMode('drafts')}>
+              drafts
+            </button>
+          )}
         </div>
         <div class="f">
           <input type="search" value={query} placeholder="search wearables..." onInput={this.onInput} />
@@ -140,7 +155,7 @@ export default class WearableSelector extends Component<Props, State> {
             {showingOwned && incomplete && <span>Could not load all owned wearables.</span>}
             {items && items.length > 0 && (
               <>
-                <h4>{mode === 'owned' ? 'owned' : 'free'}</h4>
+                <h4>{mode}</h4>
                 <ul>{grid(items)}</ul>
               </>
             )}

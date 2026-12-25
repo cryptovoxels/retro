@@ -4,6 +4,7 @@ select
   wearables.name,
   token_id,
   category,
+  default_bone,
   wearables.description,
   issues,
   COALESCE(
@@ -16,7 +17,7 @@ from
 where
   collection_id = $1
 order by
-  wearables.id
+  wearables.created_at desc nulls last, wearables.id
 limit
   $2::int
 offset

@@ -131,6 +131,7 @@ export function CostumePane({ onEdit }: { onEdit: () => void }) {
           Edit
         </button>
         <a href="/avatar">Upload avatar</a>
+        <a href="/wearables/new">Create wearable</a>
       </div>
       {error && <div role="alert">{error}</div>}
       {!costumes && !error && <div>Loading costumes...</div>}

@@ -99,7 +99,7 @@ Generated from `server/openapi.yaml` by `npm run docs:api`. Edit the spec, not t
 - [avatars](#avatars), 15 routes
 - [collectibles](#collectibles), 3 routes
 - [collections](#collections), 9 routes
-- [wearables](#wearables), 8 routes
+- [wearables](#wearables), 9 routes
 - [islands](#islands), 6 routes
 - [spaces](#spaces), 2 routes
 - [events](#events), 6 routes
@@ -498,6 +498,8 @@ The busiest parcels in a suburb
 ### GET /api/wallet/{address}/parcels.json
 
 Parcels a wallet owns
+
+Each parcel includes its minted flag.
 
 **parameters**
 
@@ -1003,7 +1005,7 @@ Wearable collections
 - `sort` (query) string, one of `popular`, `newest`, `oldest`, defaults to `popular`
 - `limit` (query) integer, defaults to `15`
 - `page` (query) integer, defaults to `0`: Zero-based.
-- `owner` (query) string: Exact match, so the wallet has to be cased as stored.
+- `owner` (query) string: Match the collection owner's wallet address, ignoring case.
 
 **answers**
 
@@ -1015,12 +1017,13 @@ Wearable collections
 
 Create a collection (parcel owners only)
 
-JWT required. Caller must own a minted parcel. Creates an undeployed Polygon ERC1155 collection row (`chainid` 137, `address` null).
+JWT required. Caller must own a minted parcel. Creates an undeployed ERC1155 collection with a null address. All wearables in the collection use its network. The network cannot be changed after creation.
 
 **body**
 
 - `application/json` object
   - `name` string
+  - `chainid` integer, one of `137`, `1`, defaults to `137`: Polygon (137) or Ethereum mainnet (1).
   - `description` string
 
 **answers**
@@ -1028,6 +1031,7 @@ JWT required. Caller must own a minted parcel. Creates an undeployed Polygon ERC
 - `200` object
   - `success` boolean
   - `collection_id` integer
+- `400` The lookup did not land. Some handlers send this with status 200.
 - `403` The lookup did not land. Some handlers send this with status 200.
 
 ### GET /api/collections/{id}
@@ -1071,7 +1075,7 @@ JWT required. Collection owner only. Name and description only.
 
 Stamp the on-chain contract address after MetaMask deploy
 
-JWT required. Collection owner only. `address` must still be null. Called after `launchCollection` on the Polygon factory succeeds.
+JWT required. Collection owner only. The server reads the address from the factory's NewCollectionCreated event for this ID on the collection's network (Polygon or Ethereum). Retry the same transaction if saving fails. An existing address cannot be changed.
 
 **parameters**
 
@@ -1080,20 +1084,22 @@ JWT required. Collection owner only. `address` must still be null. Called after 
 **body**
 
 - `application/json` object
-  - `address` string
+  - `tx` string: Deployment transaction hash on the collection's network.
 
 **answers**
 
 - `200` object
   - `success` boolean
   - `address` string
+- `400` The lookup did not land. Some handlers send this with status 200.
 - `403` The lookup did not land. Some handlers send this with status 200.
+- `409` Receipt unavailable. Retry the same transaction.
 
 ### GET /api/collections/{id}/collectibles
 
 Everything in a collection
 
-At most 256 rows a page. Unlike the other collectible routes this one filters neither `suppressed` nor unminted, so hidden wearables and wearables with a null `token_id` both come back.
+Newest first, at most 256 rows a page. Unlike the other collectible routes this one filters neither `suppressed` nor unminted, so hidden wearables and wearables with a null `token_id` both come back.
 
 **parameters**
 
@@ -1144,6 +1150,7 @@ An unrecognised chain identifier falls back to ethereum rather than erroring.
 
 ## wearables
 
+- [`POST /api/assets/upload`](#post-apiassetsupload) Upload an asset or create a wearable draft
 - [`POST /api/wearables/{uuid}/minted`](#post-apiwearablesuuidminted) Stamp token_id after MetaMask mint
 - [`GET /api/wearables/search`](#get-apiwearablessearch) Wearable name substring match, fifty at most
 - [`GET /api/wearables/suggest`](#get-apiwearablessuggest) Thirty wearables, the ones for a given bone first
@@ -1153,11 +1160,38 @@ An unrecognised chain identifier falls back to ethereum rather than erroring.
 - [`GET /w/{hash}/{format}`](#get-whashformat) A wearable's model by content hash
 - [`GET /c/v2/{chain_identifier}/{collection_address}/{token_id}/{format}`](#get-cv2chain_identifiercollection_addresstoken_idformat) A wearable's model by chain, contract and token id
 
+### POST /api/assets/upload
+
+Upload an asset or create a wearable draft
+
+JWT required. Without collection_id this only uploads an asset. A collection owner can send a .vox file or reuse their own uploaded .vox asset by ID. Wearables require one nonempty model with a sum of dimensions no greater than 96. Duplicate wearables are rejected.
+
+**body**
+
+- `multipart/form-data` object
+  - `file` bytes: A .vox or .png up to 10 MB. Use instead of asset_id.
+  - `asset_id` string, a uuid
+  - `collection_id` integer
+  - `name` string: Wearable name. Defaults to the filename without its extension.
+  - `description` string
+  - `category` string, one of `accessory`, `headwear`, `facewear`, `upperbody`, `lowerbody`, `feet`, `arms`, `hands`
+  - `default_bone` string: Lowercase bone name. Defaults to the usual bone for this category.
+  - `default_settings` string: Optional JSON fit relative to default_bone (required with a fit). Each field is an XYZ triple. Position is in metres (-2 to 2), rotation in degrees (-360 to 360) and scaling from 0.1 to 1.25.
+
+**answers**
+
+- `200` object
+  - `success` boolean
+  - `asset` object
+  - `wearable` object
+- `400` The lookup did not land. Some handlers send this with status 200.
+- `403` The lookup did not land. Some handlers send this with status 200.
+
 ### POST /api/wearables/{uuid}/minted
 
 Stamp token_id after MetaMask mint
 
-JWT required. Wearable author or collection owner. Wearable must still have null `token_id` and its collection must have an address. `issues` is the edition count from the form (1-9). No on-chain verify in v1.
+JWT required. Wearable author or collection owner. The server verifies the ERC1155 mint on the collection's network (Polygon or Ethereum) to the signed-in wallet and reads token_id and issues (1 to 1,000,000 editions per wearable) from TransferSingle. A retry with the same transaction and wearable is safe. A token cannot be assigned to another draft.
 
 **parameters**
 
@@ -1166,8 +1200,7 @@ JWT required. Wearable author or collection owner. Wearable must still have null
 **body**
 
 - `application/json` object
-  - `token_id` integer
-  - `issues` integer
+  - `tx` string: Mint transaction hash on the collection's network.
 
 **answers**
 
@@ -1175,7 +1208,9 @@ JWT required. Wearable author or collection owner. Wearable must still have null
   - `success` boolean
   - `token_id` integer
   - `issues` integer
+- `400` The lookup did not land. Some handlers send this with status 200.
 - `403` The lookup did not land. Some handlers send this with status 200.
+- `409` Receipt unavailable or token already assigned.
 
 ### GET /api/wearables/search
 

@@ -8,7 +8,9 @@ export default function AssetsNew({ path }: { path?: string }) {
     <section>
       <hgroup>
         <h1>Upload Asset</h1>
-        <p>Drop .vox files here. To mint wearables, create a collection first.</p>
+        <p>
+          Drop .vox files here or <a href="/wearables/new">create a wearable</a>.
+        </p>
       </hgroup>
 
       <article>

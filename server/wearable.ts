@@ -2,16 +2,7 @@ import Collectible from './collectible'
 
 import db from './pg'
 
-export enum WearableCategory {
-  Accessory = 'accessory',
-  Headwear = 'headwear',
-  Facewear = 'facewear',
-  Upperbody = 'upperbody',
-  Lowerbody = 'lowerbody',
-  Feet = 'feet',
-  Arms = 'arms',
-  Hands = 'hands',
-}
+import { WearableCategory } from '../web/types'
 
 export default class Wearable extends Collectible {
   id: string | undefined = undefined // is a UUID
@@ -182,50 +173,6 @@ where token_id=$1 and collection_id=1`,
     }
 
     return new Wearable(res.rows[0])
-  }
-
-  /**
-   * Create a wearable on the database
-   * Returns void
-   */
-  create = async () => {
-    const res = await db.query(
-      'embedded/insert-wearable',
-      `
-      insert into
-        wearables (name, description, author, issues, data, collection_id, custom_attributes, category)
-      values
-        ($1, $2, $3, $4, $5, $6, $7, $8)
-      returning
-        id;
-    `,
-      [this.name, this.description, this.author, this.issues, this.data, this.collection_id, this.custom_attributes, this.category],
-    )
-
-    this.id = res.rows[0]?.id
-    let res2
-    try {
-      res2 = await db.query(
-        'embedded/update-wearable-hash',
-
-        `update wearables set hash = encode(digest(data, 'sha1'), 'hex') where id=$1 and collection_id=$2 returning hash`,
-        [this.id, this.collection_id],
-      )
-    } catch {
-      return { success: false, message: 'Could not generate a hash for this wearable' }
-    }
-    this.hash = res2.rows[0]?.hash
-
-    // hash check to verify if that wearable has already been submitted or not
-    // This check somehow cannot be done before creating the wearables; `encode(digest(data, 'sha1'), 'hex')` returns something different.
-    const hashCheck = await db.query('embedded/get-wearable-by-hash', `select * from wearables where id <> $1 and hash=$2`, [this.id, this.hash])
-
-    if (hashCheck?.rows[0]) {
-      this.delete()
-      return { success: false, message: 'This wearable has already been submitted (same Vox model)' }
-    }
-
-    return { success: true }
   }
 
   /**

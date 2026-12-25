@@ -159,11 +159,11 @@ export const blackbody = (kelvin: number) => {
   return BABYLON.Color3.FromInts(byte(r), byte(g), byte(b))
 }
 
-export function setupScene(canvas: HTMLCanvasElement, engine: BABYLON.Engine, onClick?: (mesh: BABYLON.AbstractMesh | undefined) => void): BABYLON.Scene {
+export function setupScene(canvas: HTMLCanvasElement, engine: BABYLON.Engine, onClick: 'studio' | ((mesh: BABYLON.AbstractMesh | undefined) => void)): BABYLON.Scene {
   const scene = new BABYLON.Scene(engine)
   scene.clearColor = new BABYLON.Color4(0, 0.6, 0.8, 1)
 
-  if (onClick) {
+  if (onClick !== 'studio') {
     const pointerDown = new BABYLON.Vector2()
     let pointerMoved = false
 
@@ -213,7 +213,16 @@ export function setupScene(canvas: HTMLCanvasElement, engine: BABYLON.Engine, on
   camera.inertialRadiusOffset = 0
   camera.minZ = 0.003
 
-  createRingLight(scene, camera)
+  if (onClick !== 'studio') {
+    createRingLight(scene, camera)
+  } else {
+    // Neutral light keeps the uploaded palette visible while fitting.
+    const light = new BABYLON.HemisphericLight('studio', new BABYLON.Vector3(0.4, 1, -0.5), scene)
+    light.groundColor = light.diffuse.scale(0.45)
+    light.specular.setAll(0)
+    const bg = BABYLON.Color3.FromHexString(getComputedStyle(canvas).getPropertyValue('--hover').trim())
+    scene.clearColor = BABYLON.Color4.FromColor3(bg)
+  }
 
   scene.fogEnabled = true
   scene.fogMode = BABYLON.Scene.FOGMODE_EXP2
@@ -222,13 +231,13 @@ export function setupScene(canvas: HTMLCanvasElement, engine: BABYLON.Engine, on
   scene.fogStart = 10
   scene.fogEnd = 40
 
-  addCostumerGround(scene)
+  addCostumerGround(scene, onClick === 'studio')
 
   return scene
 }
 
 /** Infinite-ish studio floor (128 plane, 1024 repeats). */
-function addCostumerGround(scene: BABYLON.Scene): void {
+function addCostumerGround(scene: BABYLON.Scene, studio: boolean): void {
   if (scene.getMeshByName('costumer/ground')) {
     return
   }
@@ -252,6 +261,7 @@ function addCostumerGround(scene: BABYLON.Scene): void {
   mat.diffuseColor.set(1, 1, 1)
   mat.specularColor.set(0, 0, 0)
   mat.zOffset = -1
+  if (studio) mat.alpha = 0.12
 
   ground.material = mat
 }
