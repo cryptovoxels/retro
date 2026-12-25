@@ -1,10 +1,10 @@
-import { ethers, verifyMessage } from 'ethers'
 import Config from '../../common/config'
+import { guestMessage, signed } from '../../common/helpers/guest-book'
 import { GuestBookRecord } from '../../common/messages/feature'
 import { voxImporter } from '../../common/vox-import/vox-import'
 import { signMessage } from '../../web/src/auth/login-helper'
 import { Position, Rotation, Scale, EditorProps } from '../../web/src/components/editor'
-import Panel from '../../web/src/components/panel'
+import Panel, { PanelType } from '../../web/src/components/panel'
 import { app } from '../../web/src/state'
 import { Advanced, FeatureEditor, FeatureEditorProps, Toolbar } from '../ui/features'
 import { toggleGuestBookUi } from '../ui/guest-book-ui'
@@ -14,6 +14,7 @@ import { Feature3D } from './feature'
 
 interface GuestBookSharedState {
   signatures: { [wallet: string]: string }
+  revision?: number
 }
 
 export default class GuestBook extends Feature3D<GuestBookRecord> {
@@ -30,6 +31,9 @@ export default class GuestBook extends Feature3D<GuestBookRecord> {
     signature_text: 'Welcome!',
   }
   sharedState: GuestBookSharedState = { signatures: {} }
+  onSignatures?: () => void
+  private pending?: string
+  private signing = false
   ActionGui: ActionGui | null = null
 
   get signChatCommandEnabled() {
@@ -48,13 +52,12 @@ export default class GuestBook extends Feature3D<GuestBookRecord> {
     return this.sharedState?.signatures || {}
   }
 
-  get signatureText() {
-    return this.description.signature_text
+  get canReset() {
+    return this.parcel.socketAuth === 'Owner' || this.parcel.socketAuth === 'Collaborator'
   }
 
   get signatureMessage() {
-    // if this changes, all signatures on this guestbook will become invalid
-    return `Sign Guestbook for Parcel ${this.parcel.id}\n\n${this.signatureText}`
+    return guestMessage(this.parcel.id, this.description.signature_text)
   }
 
   whatIsThis() {
@@ -72,60 +75,50 @@ export default class GuestBook extends Feature3D<GuestBookRecord> {
   }
 
   clearSignatures() {
-    this.sendState({ signatures: {} })
+    if (this.canReset) this.submit({ reset: true })
   }
 
   verifySignature(wallet: string, signature: string | undefined) {
-    if (!signature) return false
-    try {
-      return verifyMessage(this.signatureMessage, ethers.Signature.from(signature)).toLowerCase() === wallet.toLowerCase()
-    } catch {
-      return false
-    }
+    return signed(this.signatureMessage, wallet, signature)
   }
 
   receiveState(state: GuestBookSharedState) {
-    this.sharedState = state
-  }
-
-  sendState(state: GuestBookSharedState) {
-    this.sharedState = state
-    this.parcel.sendStatePatch({ [this.uuid]: this.sharedState })
-  }
-
-  async signGuestBook(): Promise<boolean> {
-    if (!app.state.wallet) throw new Error('Must be signed in to sign guestbook')
-
-    if (this.hasUserSigned) {
-      return false
-    }
-
-    const wallet = app.state.wallet
-    if (!window.ethereum) throw new Error('Connect your wallet to sign.')
-    const signature = await signMessage(window.ethereum, wallet, this.signatureMessage)
-    if (!signature) {
-      // user cancelled signing guestbook or signature
-      return false
-    }
-
-    if (!this.verifySignature(wallet, signature)) {
-      throw new Error('Could not sign guestbook as signature verification failed.')
-    }
-
-    // add the user's signature
-    const signatures = this.signatures
-    signatures[wallet] = signature
-    this.sendState({ signatures })
-
+    if (this.sharedState.revision && (state?.revision ?? 0) <= this.sharedState.revision) return
+    this.sharedState = state || { signatures: {} }
+    this.onSignatures?.()
+    if (!this.pending || this.signatures[app.state.wallet || ''] !== this.pending) return
+    this.pending = undefined
     this.hideGui()
-
-    this.avatar?.emote('🌟', this.positionInGrid.subtract(new BABYLON.Vector3(0, 1, 0)))
+    app.showSnackbar('Guestbook signed.', PanelType.Success)
+    this.avatar?.emote('\u{1F31F}', this.positionInGrid.subtract(new BABYLON.Vector3(0, 1, 0)))
     if (GuestBook.signGuestbookSound) {
       GuestBook.signGuestbookSound.setPosition(this.absolutePosition)
       GuestBook.signGuestbookSound.play()
     }
+  }
 
-    return true
+  private submit(change: { signature: string } | { reset: true }) {
+    if (typeof this.parcel.id !== 'number' || !this.parcel.grid.isOpen || this.parcel.localOnly || this.disposed) return app.showSnackbar('Guestbook offline. Try again when connected.', PanelType.Warning)
+    // Only the server can replace the local book, after the write commits.
+    if ('signature' in change) this.pending = change.signature
+    this.parcel.grid.patchParcelState(this.parcel.id, { [this.uuid]: change })
+  }
+
+  async signGuestBook() {
+    const wallet = app.state.wallet
+    if (!wallet || !window.ethereum) return app.showSnackbar('Connect your wallet to sign.', PanelType.Warning)
+    if (this.signing || this.hasUserSigned) return
+    this.signing = true
+    try {
+      const signature = await signMessage(window.ethereum, wallet, this.signatureMessage)
+      if (!signature) return
+      if (wallet !== app.state.wallet || !this.verifySignature(wallet, signature)) return app.showSnackbar('Could not verify your signature.', PanelType.Warning)
+      this.submit({ signature })
+    } catch {
+      app.showSnackbar('Could not sign the guestbook.', PanelType.Warning)
+    } finally {
+      this.signing = false
+    }
   }
 
   async generate() {

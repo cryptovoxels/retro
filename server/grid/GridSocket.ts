@@ -19,17 +19,11 @@ const CLIENT_INACTIVITY_TIMEOUT = 40000
 
 const log = named('Grid')
 
-export type StatePersistQueueEntry = {
-  type: 'parcel'
-  parcelId: number
-}
-
 export default class GridSocket {
   private wss: WebSocketServer
   private worldGridShard: GridShard
   private patches: PatchSet
-  private parcelStateCache: Map<number, Record<string, unknown>> = new Map()
-  private statePersistQueue: StatePersistQueueEntry[] = []
+  private pendingState = new Map<number, Record<string, unknown>>()
   private gridCluster: GridClusterMessageBroker
 
   constructor(
@@ -132,10 +126,11 @@ export default class GridSocket {
     }, 5000)
 
     setInterval(() => {
-      const count = Math.min(10, this.statePersistQueue.length)
-      for (let i = 0; i < count; i++) {
-        const entry = this.statePersistQueue.shift()!
-        Parcel.setState(entry.parcelId, this.parcelStateCache.get(entry.parcelId)!)
+      let count = 0
+      for (const [id, patch] of this.pendingState) {
+        this.pendingState.delete(id)
+        Parcel.patchState(id, patch).catch((err) => log.error('Could not save parcel state', err))
+        if (++count === 10) break
       }
     }, 2000)
   }
@@ -168,13 +163,9 @@ export default class GridSocket {
     if (message.type === 'patchCreate') {
       this.patches.add(message.payload.parcelId, message.payload.patch)
     } else if (message.type === 'patchStateCreate') {
-      const state = (await Parcel.getState(message.payload.parcelId)) || {}
-      Object.assign(state, message.payload.patch)
-      this.parcelStateCache.set(message.payload.parcelId, state)
-
-      if (!this.statePersistQueue.some((entry) => entry.parcelId === message.payload.parcelId)) {
-        this.statePersistQueue.push({ type: 'parcel', parcelId: message.payload.parcelId })
-      }
+      // Queue only changed features. Replaying a whole parcel can erase a newer signature.
+      const { parcelId, patch } = message.payload
+      this.pendingState.set(parcelId, Object.assign(this.pendingState.get(parcelId) || {}, patch))
     }
 
     this.gridCluster.publish(message)

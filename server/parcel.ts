@@ -705,7 +705,6 @@ export default class Parcel extends AbstractParcel {
     return new Parcel(result.rows[0])
   }
 
-  // this value is debouced and cached in grid-socket
   static async getState(id: number): Promise<Record<string, unknown> | null> {
     const result = await db.query(
       'embedded/get-parcel-state',
@@ -719,19 +718,23 @@ export default class Parcel extends AbstractParcel {
     return (row && row.state) || null
   }
 
-  // this is called debounced from grid-socket
-  static async setState(id: number, state: Record<string, any>) {
-    return await db.query(
-      'embedded/update-parcel-state',
-      `
-      UPDATE properties
-      SET
-        state = $1
-      WHERE
-        id = $2
-    `,
-      [state, id],
+  static async patchState(id: number, patch: Record<string, unknown>) {
+    return db.query('embedded/patch-parcel-state', `UPDATE properties SET state = (coalesce(state::jsonb, '{}') || $2::jsonb)::json WHERE id = $1`, [id, patch])
+  }
+
+  // Merge under the database row lock. Only an authorized reset passes null.
+  static async updateBook(id: number, uuid: string, signature: Record<string, string> | null) {
+    const result = await db.query(
+      'embedded/update-guest-book',
+      `UPDATE properties SET state = jsonb_set(coalesce(state::jsonb, '{}'), ARRAY[$2::text], jsonb_build_object(
+         'signatures', CASE WHEN $3::jsonb IS NULL THEN '{}'::jsonb
+                            WHEN json_typeof(state -> $2 -> 'signatures') = 'object' THEN (state -> $2 -> 'signatures')::jsonb || $3::jsonb
+                            ELSE $3::jsonb END,
+         'revision', coalesce((state -> $2 ->> 'revision')::bigint, 0) + 1
+       ))::json WHERE id = $1 RETURNING state -> $2 AS book`,
+      [id, uuid, signature],
     )
+    return result.rows[0]?.book
   }
 }
 

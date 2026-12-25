@@ -51,8 +51,23 @@ afterEach(() => {
 
 it('keeps gifting out of visitor dialogs and loads no inventory', () => {
   toggleGuestBookUi({ ...book, parcel: { canEdit: false } })
+  expect(document.querySelector('details')).toBeNull()
   expect(buttons()).toHaveLength(0)
   expect(cachedFetch).not.toHaveBeenCalled()
+})
+
+it('updates the open table after a saved signature or reset', () => {
+  const live = { ...book, canReset: true }
+  toggleGuestBookUi(live)
+  expect(document.querySelector('details')).toBeTruthy()
+  live.getVerifiedWallets = () => [owner, guest, '0x' + '33'.repeat(20)]
+  act(() => live.onSignatures())
+  expect(document.querySelectorAll('tbody tr')).toHaveLength(3)
+  live.getVerifiedWallets = () => []
+  act(() => live.onSignatures())
+  expect(document.querySelector('table')).toBeNull()
+  toggleGuestBookUi(live)
+  expect(live.onSignatures).toBeUndefined()
 })
 
 it('gifts one held Polygon wearable to a current signer and waits for confirmation', async () => {

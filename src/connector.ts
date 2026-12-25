@@ -7,6 +7,7 @@ import { MessageType } from '../common/messages'
 import { PanelType } from '../web/src/components/panel'
 import { track } from '../web/src/helpers/umami'
 import { app, AppEvent } from '../web/src/state'
+import type GuestBook from './features/guest-book'
 import { Animations } from './avatar-animations'
 import Avatar, { AvatarRecord, LoadAvatar } from './avatar'
 import { AVATAR_VIEW_DISTANCE } from './constants'
@@ -824,6 +825,13 @@ export default class Connector extends TypedEventTarget<{ avatar_joined: string 
     }
 
     const trimmedLower = text.trim().toLowerCase()
+    if (trimmedLower === '/sign') {
+      const books = this.currentParcel()?.getFeaturesByType('guest-book') as GuestBook[] | undefined
+      const book = books?.find((b) => b.signChatCommandEnabled && !b.hasUserSigned)
+      if (book) void book.signGuestBook()
+      else app.showSnackbar('No unsigned guestbook here accepts /sign.', PanelType.Info)
+      return
+    }
     if (trimmedLower === '/e' || trimmedLower.startsWith('/e ')) {
       this.handleEmoteCommand(text)
       return

@@ -61,6 +61,7 @@ export class GuestBookUi extends Component<Props, State> {
 
   componentDidMount() {
     app.on(AppEvent.Change, this.onAppChange)
+    this.guestBookFeature.onSignatures = () => this.setState({ wallets: this.guestBookFeature.getVerifiedWallets() })
     if (GuestBookUi.lastGuestBookId !== this.props.guestBook.uuid) {
       // Guestbook has changed (we clicked on another one) nerf saved names
       GuestBookUi.namesByWallet = {}
@@ -80,40 +81,16 @@ export class GuestBookUi extends Component<Props, State> {
   }
 
   componentWillUnmount() {
-    app.removeListener('change', this.onAppChange)
+    this.guestBookFeature.onSignatures = undefined
+    app.removeListener(AppEvent.Change, this.onAppChange)
   }
 
   async signGuestBook() {
-    if (!app.signedIn) {
-      return
-    }
-
-    if (!this.guestBookFeature) {
-      return
-    }
-
-    if (this.guestBookFeature?.hasUserSigned) {
-      return
-    }
-    if (this.state.signing) {
-      return
-    }
     this.setState({ signing: true })
-
     try {
-      const success = await this.guestBookFeature.signGuestBook()
-
-      if (success) {
-        app.showSnackbar(`You have signed this parcel's Guestbook`, PanelType.Success)
-      }
-    } catch (e: any) {
-      console.error(e)
-      app.showSnackbar(`Error signing guestbook: ${e?.message}`, PanelType.Warning)
+      await this.guestBookFeature.signGuestBook()
     } finally {
-      this.setState({
-        signing: false,
-        wallets: this.guestBookFeature.getVerifiedWallets(),
-      })
+      this.setState({ signing: false })
     }
   }
 
@@ -122,7 +99,6 @@ export class GuestBookUi extends Component<Props, State> {
       return
     }
     this.guestBookFeature.clearSignatures()
-    this.setState({ wallets: this.guestBookFeature.getVerifiedWallets() })
   }
 
   render() {
@@ -296,7 +272,7 @@ function Signers({ wallets, book, cleanBook }: { wallets: string[]; book: GuestB
       </div>
       <div style="display: flex; justify-content: space-between; align-items: start">
         <input type="button" value="Copy all wallets" onClick={copyWallets} />
-        {book.parcel.canEdit && (
+        {book.canReset && (
           <details>
             <summary>manage book</summary>
             <input type="button" disabled={busy} value="Reset book" onClick={cleanBook} />

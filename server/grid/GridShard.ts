@@ -1,4 +1,6 @@
 import { performance } from 'perf_hooks'
+import { guestMessage, signed } from '../../common/helpers/guest-book'
+import type { GuestBookRecord } from '../../common/messages/feature'
 import { authFeature } from '../auth-parcel'
 import Parcel, { ParcelAuthRef } from '../parcel'
 import log from '../lib/logger'
@@ -60,6 +62,18 @@ export default class GridShard {
           patch: message.payload.patch,
         })
         break
+      case 'guestbook': {
+        // NOTIFY has an 8k limit. Only servers with readers need the book.
+        const { parcelId, uuid, sender } = message.payload
+        const readers = this.clientsByParcelId.get(parcelId)
+        if (!readers?.size || (readers.size === 1 && readers.has(sender))) break
+        this.getState(parcelId)
+          .then((state) => {
+            if (state?.[uuid]) this.broadcastGridMessage(parcelId, sender, { type: 'patch-state', parcelId, patch: { [uuid]: state[uuid] } })
+          })
+          .catch((err) => log.error('Could not refresh guestbook', err))
+        break
+      }
       case 'metaUpdate':
         this.broadcastParcelMeta(message.payload.parcelId)
         break
@@ -88,7 +102,10 @@ export default class GridShard {
         this.handlePatch(statefulClient, message)
         break
       case 'patch-state':
-        this.handlePatchState(statefulClient, message)
+        this.handlePatchState(statefulClient, message).catch((err) => {
+          log.error('Could not save parcel state', err)
+          client.send({ type: 'patch-error', parcelId: message.parcelId, patch: {}, error: 'Could not save. Please try again.' })
+        })
         break
       case 'delete-feature':
         this.handleDeleteFeature(statefulClient, message)
@@ -328,6 +345,31 @@ export default class GridShard {
     sendNerfLogToSlack(authFeatureResult, client.user?.wallet || '<no-wallet>')
   }
 
+  private async saveBook(client: StatefulGridClient, parcel: ParcelAuthRef, book: GuestBookRecord, value: any) {
+    const { id: parcelId } = parcel
+    const { uuid } = book
+    if (!uuid) return
+    const wallet = client.user?.wallet?.toLowerCase()
+    const reject = (error: string) => client.send({ type: 'patch-error', parcelId, patch: {}, error })
+    if (!wallet || client.user?.suspended) return reject('Sign in to update the guestbook.')
+
+    let entry = null
+    if (value?.reset === true) {
+      const role = await this.authParcel(parcel, client.user)
+      if (role !== 'Owner' && role !== 'Collaborator') return reject('Only parcel owners and collaborators can reset the guestbook.')
+    } else {
+      // Older clients send the whole book. Never trust entries for other wallets.
+      const signature = value?.signature ?? value?.signatures?.[wallet]
+      if (typeof signature !== 'string' || !signed(guestMessage(parcelId, book.signature_text), wallet, signature)) return reject('Invalid guestbook signature.')
+      entry = { [wallet]: signature }
+    }
+
+    const saved = await Parcel.updateBook(parcelId, uuid, entry)
+    if (!saved) return reject('Could not save the guestbook.')
+    client.send({ type: 'patch-state', parcelId, patch: { [uuid]: saved } })
+    await this.publishShardMessage({ type: 'guestbook', payload: { parcelId, uuid, sender: client.id } })
+  }
+
   private async handlePatchState(client: StatefulGridClient, msg: PatchStateMessage) {
     if (typeof msg.parcelId != 'number') return
 
@@ -353,8 +395,10 @@ export default class GridShard {
         broadcastResult[uuid] = value
         continue
       }
-      const feature = await this.getFeature(parcel, uuid)
-      if (feature) {
+      const feature = (await this.getFeature(parcel, uuid)) as any
+      if (feature?.type === 'guest-book') {
+        await this.saveBook(client, parcel, feature, value)
+      } else if (feature) {
         broadcastResult[uuid] = value
       }
     }
