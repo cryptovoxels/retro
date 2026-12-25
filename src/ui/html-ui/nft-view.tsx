@@ -17,6 +17,8 @@ const WHEEL_DISMISS = 400
  */
 export function NftMediaBox({ dialogEl, aspect, onDismiss, children }: { dialogEl: HTMLElement; aspect: number; onDismiss?: () => void; children: ComponentChildren | ((setAr: (ar: number) => void) => ComponentChildren) }) {
   const [ar, setAr] = useState(aspect || 1)
+  const [status, setStatus] = useState('Loading artwork...')
+  const ready = () => setStatus('')
   const acc = useRef(0)
 
   useEffect(() => {
@@ -37,8 +39,23 @@ export function NftMediaBox({ dialogEl, aspect, onDismiss, children }: { dialogE
   }, [dialogEl, onDismiss])
 
   return (
-    <figure class="nft-media" style={{ '--ar': String(ar > 0 ? ar : 1) }}>
+    <figure
+      class="nft-media"
+      style={{ '--ar': String(ar > 0 ? ar : 1) }}
+      onLoadCapture={ready}
+      onLoadedDataCapture={(e) => e.target instanceof HTMLVideoElement && ready()}
+      onErrorCapture={(e) => {
+        if (!(e.target instanceof HTMLImageElement)) return
+        e.target.style.visibility = 'hidden'
+        setStatus("Couldn't load artwork.")
+      }}
+    >
       {typeof children === 'function' ? children(setAr) : children}
+      {status && (
+        <span role="status" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', pointerEvents: 'none' }}>
+          {status}
+        </span>
+      )}
     </figure>
   )
 }
@@ -115,7 +132,7 @@ export function NftView({ asset, onClose, feature, dialogEl }: Props) {
       <button class="close" onClick={onClose} aria-label="Close">
         &times;
       </button>
-      <NftMediaBox dialogEl={dialogEl} aspect={aspect} onDismiss={onClose}>
+      <NftMediaBox key={type || 'preview'} dialogEl={dialogEl} aspect={aspect} onDismiss={onClose}>
         {media}
       </NftMediaBox>
       <div class="nft-meta">
