@@ -41,7 +41,7 @@ import Robots from './robots/robots'
 
 // Features
 import { type AudioEngine } from './audio/audio-engine'
-import { isBatterySaver, isDebug, isInspect, isMobile, isOculusQuest, wantsGateway, wantsNoUI } from '../common/helpers/detector'
+import { isBatterySaver, isDebug, isInspect, isMobile, isOculusQuest, wantsAudio, wantsGateway, wantsNoUI } from '../common/helpers/detector'
 import { DragDrop } from './tools/drag-drop'
 
 import { GraphicEngine } from './graphic/graphic-engine'
@@ -202,7 +202,12 @@ async function main() {
     doNotHandleContextLost: true, // we handle context lost ourselves *see below*
   }
   const engine = await createEngine(canvas, options)
-  if (isOculusQuest() && BABYLON.Engine.audioEngine) BABYLON.Engine.audioEngine.useCustomUnlockedButton = true
+  const audio = BABYLON.Engine.audioEngine
+  if (audio && (isMobile() || isOculusQuest())) audio.useCustomUnlockedButton = true
+  if (audio && isMobile() && wantsAudio()) {
+    // A touch only counts as a user gesture on release. Let the same tap reach the game.
+    window.addEventListener('touchend', () => audio.unlock(), { capture: true, passive: true, once: true })
+  }
   console.info('World renderer: Babylon WebGPU')
   // reload page on context lost, rather than trying to recover (which requires lots of extra memory)
   engine.onContextLostObservable.add(() => {
