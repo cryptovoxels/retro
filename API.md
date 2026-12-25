@@ -733,7 +733,7 @@ Chat uses this to turn every sender into an avatar in one hit. Exact match, case
 
 Wearables this wallet can wear or authored
 
-Combines wallet holdings on known Ethereum and Polygon collections, free wearables and items this wallet authored, including unminted drafts. If Alchemy cannot finish a chain, the server checks that chain on OpenSea when configured. OpenSea includes automatically hidden items but omits items the owner hid manually. Only a positive wallet balance sets `is_owned` to true. The same item can be both owned and free. Dedupes by collection_id and token_id (drafts by UUID).
+Combines wallet holdings on known Ethereum and Polygon collections, free wearables and items this wallet authored, including unminted drafts. If the dedicated Polygon lookup fails, the server checks the wallet through the shared Alchemy app when configured. OpenSea can recover partial results but omits items the owner hid manually. Only a positive wallet balance sets `is_owned` to true. The same item can be both owned and free. Dedupes by collection_id and token_id (drafts by UUID).
 
 **parameters**
 
@@ -743,7 +743,7 @@ Combines wallet holdings on known Ethereum and Polygon collections, free wearabl
 
 - `200` object
   - `success` boolean
-  - `ownership_incomplete` boolean: True if a chain could not be checked fully by either provider. Verified holdings are still included.
+  - `ownership_incomplete` boolean: True if a chain lookup was incomplete or relied on OpenSea. Verified holdings are still included.
   - `assets` array of [`Wearable`](#wearable)
 
 ### GET /api/avatars/{wallet}/wearables

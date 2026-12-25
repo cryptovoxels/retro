@@ -79,9 +79,28 @@ it('keeps verified results and reports an incomplete inventory if another chain 
   expect(assets.filter((a: any) => a.is_owned)).toEqual([{ ...polygon, quantity: 1, is_owned: true }])
 })
 
-it('recovers Polygon after an authorization error without mixing in unrelated tokens or losing Ethereum', async () => {
-  vi.stubEnv('ALCHEMY_ETH_API_KEY', 'eth')
+it('checks all Polygon wallet pages through the shared app if the dedicated lookup fails', async () => {
+  vi.stubEnv('ALCHEMY_ETH_API_KEY', 'shared')
   vi.stubEnv('ALCHEMY_MATIC_API_KEY', 'matic')
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ ownedNfts: [] }))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ ownedNfts: [], pageKey: 'more' }))
+    .mockResolvedValueOnce(Response.json({ ownedNfts: [{ contractAddress: address, tokenId: '10', balance: '8' }] }))
+  vi.stubGlobal('fetch', request)
+  const { assets, ownership_incomplete } = await inventory()
+  const url = new URL(request.mock.calls[3][0])
+  expect(url.host).toBe('polygon-mainnet.g.alchemy.com')
+  expect(url.pathname).toBe('/nft/v3/shared/getNFTsForOwner')
+  expect(url.searchParams.get('pageKey')).toBe('more')
+  expect(ownership_incomplete).toBe(false)
+  expect(assets.filter((a: any) => a.is_owned)).toEqual([{ ...polygon, quantity: 8, is_owned: true }])
+})
+
+it('reports OpenSea-only results as partial without mixing in unrelated tokens or losing Ethereum', async () => {
+  vi.stubEnv('ALCHEMY_ETH_API_KEY', 'eth')
+  vi.stubEnv('ALCHEMY_MATIC_API_KEY', 'eth')
   vi.stubEnv('OPENSEA_APIKEY', 'backup')
   const nft = { contract: address, identifier: '10', quantity: 3 }
   const request = vi
@@ -100,7 +119,7 @@ it('recovers Polygon after an authorization error without mixing in unrelated to
     .mockResolvedValueOnce(Response.json({ nfts: [nft] }))
   vi.stubGlobal('fetch', request)
   const { assets, ownership_incomplete } = await inventory()
-  expect(ownership_incomplete).toBe(false)
+  expect(ownership_incomplete).toBe(true)
   expect(request).toHaveBeenCalledTimes(4)
   const [url, options] = request.mock.calls[3]
   expect(new URL(url).pathname).toBe(`/api/v2/chain/polygon/account/${address}/nfts`)
@@ -120,6 +139,7 @@ it('keeps partial holdings and warns if the fallback cannot finish a chain with 
   const request = vi
     .fn()
     .mockResolvedValueOnce(Response.json({ ownedNfts: [] }))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
     .mockResolvedValueOnce(Response.json({ nfts: [{ contract: address, identifier: '10', quantity: 2 }], next: 'cursor' }))
     .mockResolvedValueOnce(new Response(null, { status: 429 }))
   vi.stubGlobal('fetch', request)
@@ -141,7 +161,7 @@ it('fills gaps without overwriting a primary balance or counting zero balances',
     .mockResolvedValueOnce(Response.json({ ownedNfts: [] }))
   vi.stubGlobal('fetch', request)
   const { assets, ownership_incomplete } = await inventory()
-  expect(ownership_incomplete).toBe(false)
+  expect(ownership_incomplete).toBe(true)
   expect(assets.filter((a: any) => a.is_owned)).toEqual([
     { ...item, quantity: 3, is_owned: true, is_free: false },
     { ...item, token_id: 16, quantity: 1, is_owned: true },
