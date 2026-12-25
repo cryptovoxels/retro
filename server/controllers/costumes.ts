@@ -1,6 +1,6 @@
 import { Express } from 'express'
 import { PassportStatic } from 'passport'
-import { BoneNames, Costume } from '../../common/messages/costumes'
+import { boneName, Costume } from '../../common/messages/costumes'
 import cache from '../cache'
 import { createRequestHandlerForQuery } from '../lib/query-helpers'
 import { Db } from '../pg'
@@ -28,9 +28,7 @@ export default function CostumesController(db: Db, passport: PassportStatic, app
     const attachments = req.body.attachments || []
     let errors = []
     for (const a of attachments) {
-      if (!a.bone || !BoneNames.includes(a.bone)) {
-        a.bone = 'Hips'
-      }
+      a.bone = boneName(a.bone)
       if (!a.wid || typeof a.wid !== 'string') {
         errors.push(`Attachment missing wid, OBJECT: ${JSON.stringify(a)}`)
         continue
@@ -64,14 +62,6 @@ export default function CostumesController(db: Db, passport: PassportStatic, app
   `,
       [req.body.name, JSON.stringify(attachments), req.body.skin, req.body.default_color, id, wallet],
     )
-
-    // check to see if this is the current costume, if so notify users that costume has changed
-    const currentCostumeResult = await db.query('embedded/get-costume', `select costume_id from avatars where lower(avatars.owner) = lower($1) AND costume_id = $2 limit 1`, [wallet, parseInt(req.params.id, 10)])
-
-    // if (currentCostumeResult.rowCount !== null && currentCostumeResult.rowCount > 0) {
-    //   // broadcast realtime updates to costumes in world
-    //   await publishCostumeChange(wallet)
-    // }
 
     res.json({ success: result.rowCount == 1 })
   })
@@ -146,6 +136,7 @@ export default function CostumesController(db: Db, passport: PassportStatic, app
       }
 
       attchs = validWearables.map((a) => {
+        a.bone = boneName(a.bone)
         a.position = enforceLimit(a.position, positionLimit)
         a.scaling = enforceLimit(a.scaling, scaleLimit)
         if (typeof a.rotation != 'object') {

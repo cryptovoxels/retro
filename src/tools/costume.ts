@@ -1,5 +1,6 @@
 import { signal } from '@preact/signals'
-import type { Costume, CostumeAttachment } from '../../common/messages/costumes'
+import { placeWearable } from '../../common/helpers/utils'
+import { Costume, CostumeAttachment, costumeLimit, costumeParts } from '../../common/messages/costumes'
 import { Animations } from '../avatar-animations'
 import Orbit from '../controls/orbit'
 import Transform from './transform'
@@ -25,10 +26,7 @@ export default class CostumeTool {
   private pose: Array<{ node: BABYLON.TransformNode; rotation: BABYLON.Quaternion }> = []
 
   constructor(costume: Costume) {
-    this.draft = {
-      ...costume,
-      attachments: costume.attachments?.map(({ bone, wid, position, rotation, scaling, wearable }) => ({ bone: bone.toLowerCase(), wid, position: [...position], rotation: [...rotation], scaling: [...scaling], wearable })) ?? [],
-    }
+    this.draft = { ...costume, attachments: costumeParts(costume.attachments) }
     this.selected.value = this.draft.attachments?.length ? 0 : -1
   }
 
@@ -121,18 +119,13 @@ export default class CostumeTool {
       const current = this.manager.attachments[index]
       if (current) Object.assign(current, attachment)
       const mesh = current?.mesh
-      if (mesh) {
-        mesh.position.fromArray(attachment.position)
-        mesh.scaling.fromArray(attachment.scaling)
-        mesh.rotationQuaternion = null
-        mesh.rotation.fromArray(attachment.rotation.map((v) => (v * Math.PI) / 180))
-      }
+      if (mesh) placeWearable(mesh, attachment)
     }
     this.revision.value++
   }
 
   add(bone: string) {
-    if ((this.draft.attachments?.length ?? 0) >= 12) return
+    if ((this.draft.attachments?.length ?? 0) >= costumeLimit) return
     this.draft.attachments!.push({ bone, wid: '', position: [0, 0, 0], rotation: [0, 0, 0], scaling: [0.5, 0.5, 0.5] })
     this.selected.value = this.draft.attachments!.length - 1
     this.revision.value++

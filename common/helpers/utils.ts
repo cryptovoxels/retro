@@ -434,6 +434,13 @@ export function orderLiveStrip<T extends LiveStripEntry>(entries: T[]): T[] {
   return out
 }
 
+export function placeWearable(mesh: BABYLON.Mesh, { position, rotation, scaling }: Pick<import('../messages/costumes').CostumeAttachment, 'position' | 'rotation' | 'scaling'>) {
+  mesh.position.fromArray(position)
+  mesh.scaling.fromArray(scaling)
+  mesh.rotationQuaternion = null
+  mesh.rotation.set(rotation[0], rotation[1], rotation[2]).scaleInPlace(Math.PI / 180)
+}
+
 export function applySkin(material: BABYLON.StandardMaterial, svg?: string) {
   material.diffuseTexture?.dispose()
   material.diffuseTexture = null

@@ -1,10 +1,8 @@
-import { applySkin, createEngine } from '../../../common/helpers/utils'
-import { Component, Fragment, createRef } from 'preact'
-import TextInput from '../../src/components/inplace/text'
-import Skin from './skin'
+import { createEngine } from '../../../common/helpers/utils'
+import { Component, createRef } from 'preact'
 import { app } from '../../src/state'
 import Avatar from './avatar'
-import { BoneNames, Costume, CostumeAttachment } from '../../../common/messages/costumes'
+import { BoneNames, Costume, CostumeAttachment, costumeLimit, costumeParts } from '../../../common/messages/costumes'
 
 export type Attachment = Omit<CostumeAttachment, 'wid'> & {
   wid?: string
@@ -14,7 +12,8 @@ import { debounce, isEqual, sortBy } from 'lodash'
 import { Editor } from './editor'
 import { PanelType } from '../../src/components/panel'
 import { route } from 'preact-router'
-import { pending, setupGizmos, setupScene } from './utils'
+import { clearCostumes, fetchParams, pending, saveCostume, setupGizmos, setupScene, wearCostume } from './utils'
+import cachedFetch from '../helpers/cached-fetch'
 import { Wearable } from './wearable'
 import Redirect from '../../src/components/redirect'
 import WearableSelector from './wearable-selector'
@@ -26,11 +25,6 @@ if (process.env.NODE_ENV === 'development') {
 }
 
 const ContentType = 'application/json'
-
-const fetchParams = {
-  headers: { Accept: ContentType, 'Content-Type': ContentType },
-  credentials: 'include',
-} as const
 
 interface Props {
   costumeId?: string
@@ -53,7 +47,9 @@ export default class Costumer extends Component<Props, State> {
   private scene: BABYLON.Scene | null = null
   private gizmoManager: BABYLON.GizmoManager | null = null
   private editor = createRef()
-  private canvas = createRef()
+  private canvas: HTMLCanvasElement | null = null
+  private saving = Promise.resolve(true)
+  private dirty = new Map<number, Costume>()
 
   state: State = {
     attachmentIdx: null,
@@ -64,20 +60,28 @@ export default class Costumer extends Component<Props, State> {
     unowned: [],
   }
 
-  async componentDidMount() {
-    if (!this.canvas.current) {
-      console.error('Could not find canvas')
+  // A direct link can mount before the signed-in player's canvas exists.
+  private mountCanvas = (canvas: HTMLCanvasElement | null) => {
+    this.canvas = canvas
+    if (canvas) void this.start(canvas)
+  }
+
+  private async start(canvas: HTMLCanvasElement) {
+    const engine = await createEngine(canvas, { stencil: true })
+    if (this.canvas !== canvas) {
+      engine.dispose()
       return
     }
 
-    this.engine = await createEngine(this.canvas.current, { stencil: true })
+    this.engine = engine
     this.resizeObserver = new ResizeObserver(() => this.engine?.resize())
-    this.resizeObserver.observe(this.canvas.current)
-    this.scene = setupScene(this.canvas.current, this.engine, this.onClick)
+    this.resizeObserver.observe(canvas)
+    this.scene = setupScene(canvas, engine, this.onClick)
 
     this.gizmoManager = setupGizmos(this.scene, this.onDragEnd)
 
     this.fetch().then((avatarCostumeId) => {
+      if (this.canvas !== canvas) return
       if (!this.props.costumeId && avatarCostumeId) {
         route(`/costumer/${avatarCostumeId}`, true)
       }
@@ -88,6 +92,7 @@ export default class Costumer extends Component<Props, State> {
   }
 
   componentWillUnmount() {
+    this.throttledUpdate.flush()
     this.resizeObserver?.disconnect()
     this.gizmoManager?.dispose()
     this.scene?.dispose()
@@ -98,6 +103,7 @@ export default class Costumer extends Component<Props, State> {
 
   componentDidUpdate(prevProps: Props) {
     if (!isEqual(this.props.costumeId, prevProps.costumeId)) {
+      this.throttledUpdate.flush()
       this.setState({ attachmentIdx: null })
       this.forceUpdate()
     }
@@ -123,7 +129,7 @@ export default class Costumer extends Component<Props, State> {
     }
 
     const position = mesh.position.asArray().map(trunc)
-    const rotation = mesh.rotation.asArray().map(degrees)
+    const rotation = (mesh.rotationQuaternion?.toEulerAngles() ?? mesh.rotation).asArray().map(degrees)
     const scaling = mesh.scaling.asArray().map(trunc)
 
     await editor.setStateAsync({ position, rotation, scaling })
@@ -138,34 +144,7 @@ export default class Costumer extends Component<Props, State> {
       return
     }
 
-    if (!this.scene) {
-      return
-    }
-
-    const material = this.scene.getMaterialByName(`material/costume`) as BABYLON.StandardMaterial | null
-
-    if (!material) {
-      console.error('Could not find material')
-      return
-    }
-
-    applySkin(material, skin)
-
-    // Update state / save skin
-    const costume = { ...this.costume }
-    costume.skin = skin
-
-    const costumes = this.state.costumes?.map((c) => {
-      if (c.id == this.costumeId) {
-        return costume
-      } else {
-        return c
-      }
-    })
-
-    this.setState({ costumes })
-
-    await this.throttledUpdate(costume)
+    this.editCostume({ ...this.costume, skin })
   }
   onClick = (mesh: BABYLON.AbstractMesh | undefined) => {
     if (mesh?.id === 'bonesphere' && mesh.metadata) {
@@ -180,15 +159,16 @@ export default class Costumer extends Component<Props, State> {
     if (!this.costume) return
     const b = bone.toLowerCase()
     const attachment: Attachment = { position: [0, 0, 0], rotation: [0, 0, 0], scaling: [0.5, 0.5, 0.5], bone: b }
-    const attachments = [...((this.costume.attachments || []) as Attachment[])].filter((a) => a.bone !== b)
+    const attachments: Attachment[] = [...(this.costume.attachments || [])]
+    if (attachments.length >= costumeLimit) return
     attachments.push(attachment)
     const idx = attachments.length - 1
     this.setState({ attachmentIdx: idx })
-    void this.updateCostume({ ...this.costume, attachments: attachments as any })
+    this.replaceCostume({ ...this.costume, attachments: attachments as CostumeAttachment[] })
   }
 
   onCanvasPointerMove = (ev: MouseEvent) => {
-    if (!this.scene || !this.canvas.current) return
+    if (!this.scene || !this.canvas) return
     const info = this.scene.pick(ev.offsetX, ev.offsetY, (m: BABYLON.AbstractMesh) => m.id == 'bonesphere')
     const hb = info?.hit && info.pickedMesh?.metadata ? String(info.pickedMesh.metadata) : null
     this.resetBoneSphereHighlights(hb)
@@ -213,38 +193,21 @@ export default class Costumer extends Component<Props, State> {
     })
   }
   setActive = async () => {
-    const costume_id = this.props.costumeId
-    if (!costume_id) {
-      throw new Error("can't set active costume without a costumeId")
-    }
-
-    const id = parseInt(costume_id, 10)
-    const name = this.costume?.name || `costume #${id}`
-
+    const costume = this.costume
+    if (!costume || !(await this.flush())) return
     try {
-      const response = await fetch('/api/avatar/appearance', {
-        ...fetchParams,
-        method: 'POST',
-        body: JSON.stringify({ costume_id }),
-      })
-      if (!response.ok) {
-        throw new Error(response.status + ' ' + response.statusText)
-      }
-      this.setState({ avatarCostumeId: id })
-      app.showSnackbar(`You're wearing ${name}`, PanelType.Success, 4000)
-      await app.loadAvatar(true)
-      window.connector?.sendChangeCostume(id)
-      await window.connector?.persona?.avatar?.attachmentManager?.loadCostume(undefined, id)
-    } catch (err) {
+      await wearCostume(costume)
+      this.setState({ avatarCostumeId: costume.id })
+      app.showSnackbar(`You're wearing ${costume.name || 'costume #' + costume.id}`, PanelType.Success, 4000)
+    } catch {
       app.showSnackbar('Could not wear that costume', PanelType.Warning)
-      console.error(err)
     }
   }
 
   deleteCostume = async (id?: number) => {
     const cid = id ?? this.props.costumeId
     const answer = confirm(`Are you sure you want to delete costume #${cid}?`)
-    if (!answer) {
+    if (!answer || !(await this.flush())) {
       return
     }
     this.setState({ loading: true })
@@ -256,6 +219,7 @@ export default class Costumer extends Component<Props, State> {
       .then((data) => {
         if (!data.success) throw new Error('Could not delete costume')
       })
+      .then(clearCostumes)
       .then(() => this.fetch())
       .then((costumeID) => {
         app.showSnackbar('Costume deleted', PanelType.Info)
@@ -271,6 +235,7 @@ export default class Costumer extends Component<Props, State> {
   }
 
   createCostume = async (costume: Event | null | Partial<Costume>) => {
+    if (!(await this.flush())) return
     if (!costume || costume instanceof Event) {
       let id = 1
 
@@ -301,6 +266,7 @@ export default class Costumer extends Component<Props, State> {
       app.showSnackbar('Could not create new costume, please retry', PanelType.Warning, 7500)
       return
     }
+    await clearCostumes()
     await this.fetch()
 
     app.showSnackbar('Costume created', PanelType.Info)
@@ -309,6 +275,7 @@ export default class Costumer extends Component<Props, State> {
   }
 
   duplicateCostume = async (id?: number) => {
+    if (!(await this.flush())) return
     const src = id ? this.state.costumes?.find((c) => c.id === id) : this.costume
     const costume = { ...src }
     if (costume.name) {
@@ -334,6 +301,7 @@ export default class Costumer extends Component<Props, State> {
       return
     }
 
+    await clearCostumes()
     await this.fetch()
 
     app.showSnackbar('Duplicated costume', PanelType.Success)
@@ -341,28 +309,31 @@ export default class Costumer extends Component<Props, State> {
     route(`/costumer/${createdCostume.id}`, true)
   }
 
-  updateCostume = async (costume: Costume, blocking?: boolean) => {
-    const clean = {
-      ...costume,
-      attachments: costume.attachments?.map(({ wearable: _, ...a }) => a).filter((a) => a.wid) ?? null,
-    }
-    const body = JSON.stringify(clean)
+  private replaceCostume(costume: Costume) {
+    this.setState({ costumes: this.state.costumes?.map((c) => (c.id === costume.id ? costume : c)) })
+  }
 
-    const costumes = this.state.costumes?.map((c: Costume) => {
-      if (c.id == costume.id) {
-        return costume
-      } else {
-        return c
+  private editCostume(costume: Costume) {
+    this.replaceCostume(costume)
+    this.dirty.set(costume.id, costume)
+    this.throttledUpdate()
+  }
+
+  // Serialize snapshots so an older PUT cannot bring back a removed item.
+  private flush = () => {
+    this.throttledUpdate.cancel()
+    this.saving = this.saving.then(async () => {
+      for (const [id, costume] of this.dirty) {
+        try {
+          await saveCostume(costume)
+          if (this.dirty.get(id) === costume) this.dirty.delete(id)
+        } catch {
+          app.showSnackbar('Could not save costume. Try again.', PanelType.Warning)
+        }
       }
+      return !this.dirty.size
     })
-
-    if (blocking) {
-      await fetch(`/api/costumes/${costume.id}`, { ...fetchParams, method: 'PUT', body })
-      await this.fetch()
-    } else {
-      this.setState({ costumes })
-      await fetch(`/api/costumes/${costume.id}`, { ...fetchParams, method: 'PUT', body })
-    }
+    return this.saving
   }
 
   downloadCostume = (id?: number) => {
@@ -401,8 +372,8 @@ export default class Costumer extends Component<Props, State> {
     if (!c) return
     const name = prompt('Rename costume', c.name ?? '')
     if (!name) return
-    await this.updateCostume({ ...c, name })
-    await this.fetch()
+    this.editCostume({ ...c, name })
+    await this.flush()
   }
 
   setName = async (name: string) => {
@@ -413,8 +384,8 @@ export default class Costumer extends Component<Props, State> {
     const costume = { ...this.costume }
     costume.name = name
 
-    await this.updateCostume(costume)
-    await this.fetch()
+    this.editCostume(costume)
+    await this.flush()
   }
 
   removeAttachment = async (attachmentIdx: number) => {
@@ -427,15 +398,12 @@ export default class Costumer extends Component<Props, State> {
 
     const costume = { ...this.costume, attachments: attachments as any }
 
-    await this.updateCostume(costume, true)
+    this.editCostume(costume)
     this.setState({ attachmentIdx: null })
-
-    app.showSnackbar('Removed attachment', PanelType.Success)
+    if (await this.flush()) app.showSnackbar('Removed attachment', PanelType.Success)
   }
 
-  throttledUpdate = debounce(async (costume) => {
-    await this.updateCostume(costume)
-  }, 1000)
+  private throttledUpdate = debounce(this.flush, 1000)
 
   updateAttachment = async (idx: number, attachment: Attachment) => {
     if (!this.costume) {
@@ -447,10 +415,7 @@ export default class Costumer extends Component<Props, State> {
 
     const costume = { ...this.costume, attachments: attachments as any }
 
-    const costumes: Costume[] | undefined = this.state.costumes?.map((c: Costume) => (c.id == this.costumeId ? costume : c))
-
-    this.setState({ costumes })
-    await this.throttledUpdate(costume)
+    this.editCostume(costume)
   }
 
   private get attachment(): Attachment | null {
@@ -487,25 +452,18 @@ export default class Costumer extends Component<Props, State> {
 
     const wallet = app.state.wallet.toLowerCase()
     try {
-      const avatarRes = await fetch(`/api/avatars/${wallet}.json`)
-      if (avatarRes.ok) {
-        const r = await avatarRes.json()
-        if (r.success) {
-          avatarCostumeId = r.avatar?.costume_id
-          this.setState({ avatarCostumeId })
-        }
+      const avatarRes = await cachedFetch(`/api/avatars/${wallet}.json`, { cache: 'reload' })
+      const r = await avatarRes.json()
+      if (r.success) {
+        avatarCostumeId = r.avatar?.src ? undefined : r.avatar?.costume_id
+        this.setState({ avatarCostumeId })
       }
     } catch {
       app.showSnackbar('Failed to load avatar costume', PanelType.Warning)
     }
 
     // Wait for this... (must match CostumesController GET /api/avatars/:wallet/costumes)
-    const f = await fetch(`/api/avatars/${wallet}/costumes`)
-    if (!f.ok) {
-      this.setState({ loading: false })
-      throw new Error('Could not fetch costumes')
-    }
-
+    const f = await cachedFetch(`/api/avatars/${wallet}/costumes`)
     const { costumes, success } = (await f.json()) as { costumes: Costume[]; success: boolean }
 
     if (!success) {
@@ -513,7 +471,7 @@ export default class Costumer extends Component<Props, State> {
       this.setState({ loading: false })
       throw new Error('Could not fetch costumes')
     }
-    this.setState({ costumes: costumes, loading: false })
+    this.setState({ costumes: costumes.map((c) => ({ ...c, attachments: costumeParts(c.attachments) })), loading: false })
 
     return avatarCostumeId
   }
@@ -524,7 +482,7 @@ export default class Costumer extends Component<Props, State> {
 
   private getWearablesForRender() {
     return (
-      this.costume?.attachments?.map((attachment, idx) => {
+      this.costume?.attachments?.slice(0, costumeLimit).map((attachment, idx) => {
         if (!attachment.wid) return null
         const length = this.costume?.attachments?.length ?? 0
         const key = [idx, attachment.bone, attachment.wid, length].join('-')
@@ -536,6 +494,7 @@ export default class Costumer extends Component<Props, State> {
 
   render() {
     if (!app.signedIn) {
+      if (app.state.loading) return null
       return <Redirect to="/account" />
     }
 
@@ -558,7 +517,7 @@ export default class Costumer extends Component<Props, State> {
             <button type="button" class="secondary" onClick={pending(this.createCostume)}>
               New
             </button>
-            <button type="button" disabled={worn || this.state.unowned.length > 0} onClick={pending(this.setActive)}>
+            <button type="button" disabled={!this.costume || worn || this.state.unowned.length > 0} onClick={pending(this.setActive)}>
               Wear
             </button>
           </div>
@@ -631,14 +590,14 @@ export default class Costumer extends Component<Props, State> {
               </button>
             </div>
 
-            <canvas onWheel={this.onWheel} onMouseMove={this.onCanvasPointerMove} onMouseLeave={this.onCanvasLeave} class="costumer" ref={this.canvas} />
+            <canvas onWheel={this.onWheel} onMouseMove={this.onCanvasPointerMove} onMouseLeave={this.onCanvasLeave} class="costumer" ref={this.mountCanvas} />
           </figure>
           {avatar}
         </article>
 
         <aside>
           <div class="add-wearable">
-            <button type="button" onClick={() => this.setState({ bonePicker: !this.state.bonePicker })}>
+            <button type="button" disabled={attachments.length >= costumeLimit} onClick={() => this.setState({ bonePicker: !this.state.bonePicker })}>
               + add wearable
             </button>
             {this.state.bonePicker && (
@@ -678,31 +637,31 @@ export default class Costumer extends Component<Props, State> {
               )
             })}
           </div>
-          {this.state.attachmentIdx !== null && attachments[this.state.attachmentIdx] ? (
-            <>
-              <Editor
-                ref={this.editor}
-                key={editorKey}
-                attachmentIdx={this.state.attachmentIdx}
-                costume={this.costume}
-                deleteAttachment={this.removeAttachment}
-                updateAttachment={(a) => this.updateAttachment(this.state.attachmentIdx!, a)}
-              />
-              <WearableSelector
-                attachment={attachments[this.state.attachmentIdx]}
-                bone={attachments[this.state.attachmentIdx].bone}
-                onPick={(w) => {
-                  const idx = this.state.attachmentIdx!
-                  const a = attachments[idx]
-                  void this.updateAttachment(idx, {
-                    ...a,
-                    wid: w.id,
-                    wearable: { id: w.id, name: w.name },
-                  })
-                }}
-              />
-            </>
-          ) : null}
+          {this.state.attachmentIdx !== null && attachments[this.state.attachmentIdx]
+            ? [
+                <Editor
+                  ref={this.editor}
+                  key={editorKey}
+                  attachmentIdx={this.state.attachmentIdx}
+                  costume={this.costume}
+                  deleteAttachment={this.removeAttachment}
+                  updateAttachment={(a) => this.updateAttachment(this.state.attachmentIdx!, a)}
+                />,
+                <WearableSelector
+                  attachment={attachments[this.state.attachmentIdx]}
+                  bone={attachments[this.state.attachmentIdx].bone}
+                  onPick={(w) => {
+                    const idx = this.state.attachmentIdx!
+                    const a = attachments[idx]
+                    void this.updateAttachment(idx, {
+                      ...a,
+                      wid: w.id,
+                      wearable: { id: w.id, name: w.name },
+                    })
+                  }}
+                />,
+              ]
+            : null}
         </aside>
       </section>
     )

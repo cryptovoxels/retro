@@ -74,7 +74,7 @@ dump_table "avatars" "
   LIMIT 500
 "
 
-dump_table "costumes" "
+costumes="
   SELECT c.* FROM costumes c
   WHERE LOWER(c.wallet) IN (
     SELECT DISTINCT LOWER(owner) FROM properties WHERE island = '$ISLAND_NAME'
@@ -83,12 +83,18 @@ dump_table "costumes" "
     JOIN properties p ON w.parcel_id = p.id
     WHERE p.island = '$ISLAND_NAME'
   )
+  ORDER BY c.id
   LIMIT 500
 "
 
-# bnolan wearables (costumes already captured above via Poneke dump)
-dump_table "wearables" "SELECT DISTINCT ON (w.id) w.* FROM wearables w JOIN (SELECT e->>'wid' AS wid FROM costumes c JOIN avatars a ON lower(a.owner) = lower(c.wallet) CROSS JOIN LATERAL jsonb_array_elements(c.attachments::jsonb) e WHERE a.name = 'bnolan') wids ON w.id::text = wids.wid LIMIT 500"
-dump_table "collections" "SELECT DISTINCT ON (col.id) col.* FROM collections col JOIN wearables w ON w.collection_id = col.id JOIN (SELECT e->>'wid' AS wid FROM costumes c JOIN avatars a ON lower(a.owner) = lower(c.wallet) CROSS JOIN LATERAL jsonb_array_elements(c.attachments::jsonb) e WHERE a.name = 'bnolan') wids ON w.id::text = wids.wid LIMIT 500"
+wearables="
+  SELECT w.* FROM wearables w WHERE w.id::text IN (
+    SELECT e->>'wid' FROM ($costumes) c CROSS JOIN LATERAL json_array_elements(c.attachments) e
+  )
+"
+dump_table "costumes" "$costumes"
+dump_table "wearables" "$wearables"
+dump_table "collections" "SELECT * FROM collections WHERE id IN (SELECT collection_id FROM ($wearables) w)"
 dump_table "parcel_users" "SELECT pu.* FROM parcel_users pu JOIN properties p ON pu.parcel_id = p.id WHERE p.island = '$ISLAND_NAME' LIMIT 500"
 dump_table "asset_library" "SELECT * FROM asset_library WHERE name ILIKE '%fish%' OR name ILIKE '%toilet%' LIMIT 500"
 dump_table "spaces" "

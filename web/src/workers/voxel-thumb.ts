@@ -58,10 +58,11 @@ async function readCache(key: string): Promise<ArrayBuffer | null> {
     const dir = await getOpfsDir()
     if (!dir) return null
     const fh = await dir.getFileHandle(`${key}.webp`)
-    const sync = (fh as any).createSyncAccessHandle?.()
+    const sync = await (fh as any).createSyncAccessHandle?.()
     if (sync) {
       try {
         const size = sync.getSize()
+        if (!size) return null
         const buf = new ArrayBuffer(size)
         sync.read(new Uint8Array(buf), { at: 0 })
         mem.set(key, buf)
@@ -71,6 +72,7 @@ async function readCache(key: string): Promise<ArrayBuffer | null> {
       }
     }
     const file = await fh.getFile()
+    if (!file.size) return null
     const buf = await file.arrayBuffer()
     mem.set(key, buf)
     return buf
@@ -85,7 +87,7 @@ async function writeCache(key: string, bytes: ArrayBuffer) {
     const dir = await getOpfsDir()
     if (!dir) return
     const fh = await dir.getFileHandle(`${key}.webp`, { create: true })
-    const sync = (fh as any).createSyncAccessHandle?.()
+    const sync = await (fh as any).createSyncAccessHandle?.()
     if (sync) {
       try {
         sync.write(new Uint8Array(bytes), { at: 0 })

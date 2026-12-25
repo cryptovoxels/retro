@@ -1585,6 +1585,7 @@ paths:
         attachment carries besides its bone and transform. For what the piece
         is called, who made it and which collection it belongs to, put the same
         wid through `/api/collectibles/wearable/{uuid}.json`.
+        Returns 404 if the wearable or its model is missing.
       parameters:
         - name: uuid
           in: path

@@ -101,3 +101,23 @@ export const Costume = t.type(
   'Costume',
 )
 export type Costume = t.TypeOf<typeof Costume>
+
+export const costumeLimit = 12
+
+export function boneName(name?: string) {
+  const bone = name?.toLowerCase() as BoneNames
+  return BoneNames.includes(bone) ? bone : 'hips'
+}
+
+// Legacy outfits can have missing bones or incomplete transforms.
+export function costumeParts(parts?: CostumeAttachment[] | null) {
+  const vector = (v: number[], fallback = 0) => [v?.[0] ?? fallback, v?.[1] ?? fallback, v?.[2] ?? fallback]
+  return (parts ?? []).map(({ bone, wid, position, rotation, scaling, wearable }) => ({
+    bone: boneName(bone),
+    wid,
+    position: vector(position),
+    rotation: vector(rotation),
+    scaling: vector(scaling, 0.5),
+    wearable,
+  }))
+}
