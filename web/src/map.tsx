@@ -61,7 +61,8 @@ export default class WorldMap extends Component<Props, State> {
     if (!canvas) return
 
     const { VoxelsMap } = await loadVoxelsMap()
-    this.map = await VoxelsMap.create(canvas, {
+    if (!canvas.isConnected) return
+    const map = await VoxelsMap.create(canvas, {
       ortho: this.props.onForSaleSelect ? SHOP_LIST_ORTHO : PAGE_ORTHO,
       parcels: true,
       nav: true,
@@ -69,6 +70,8 @@ export default class WorldMap extends Component<Props, State> {
       onClick: this.onMapClick,
       onMove: this.notifyForSaleViewport,
     })
+    if (!canvas.isConnected) return map.dispose()
+    this.map = map
 
     if (this.coords) {
       // center on you, but keep the wide page zoom - DETAIL_ORTHO is for shop parcel focus
@@ -86,6 +89,7 @@ export default class WorldMap extends Component<Props, State> {
     }
 
     await this.map.load()
+    if (!this.map) return
     this.parcels = this.map.getParcels() as MapParcelRecord[]
     this.addForSaleMarkers()
   }
