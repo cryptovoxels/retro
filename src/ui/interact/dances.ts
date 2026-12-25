@@ -22,6 +22,7 @@ export const dances: Dance[] = [
   { name: 'Shocked', slug: 'shocked', animation: Animations.Shocked },
   { name: 'Wipe', slug: 'wipe', animation: Animations.Wipe },
   { name: 'Applause', slug: 'applause', animation: Animations.Applause },
+  { name: 'The Reject', slug: 'reject', animation: Animations.Reject },
 ]
 
 const aliases: Record<string, string> = {
