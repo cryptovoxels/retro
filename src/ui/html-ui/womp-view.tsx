@@ -46,11 +46,11 @@ function WompGallery({ womps, start, dialogEl, onClose }: { womps: WompLite[]; s
       <button class="close" onClick={onClose}>
         &times;
       </button>
-      <NftMediaBox dialogEl={dialogEl} aspect={1} onDismiss={onClose}>
+      <NftMediaBox key={womp.id} dialogEl={dialogEl} aspect={1} onDismiss={onClose}>
         {(setAr) => (
           <>
             <a href={`/womps/${womp.id}`} target="_blank" rel="noopener">
-              <img key={womp.id} src={wompSrc(womp)} alt="womp" onLoad={mediaAspect(setAr)} />
+              <img src={wompSrc(womp)} alt="womp" onLoad={mediaAspect(setAr)} />
             </a>
             {womps.length > 1 && (
               <>
