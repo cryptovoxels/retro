@@ -1,4 +1,4 @@
-import { Component, h } from 'preact'
+import { Component } from 'preact'
 import { applySkin } from '../../../common/helpers/utils'
 import { Costume } from '../../../common/messages/costumes'
 
@@ -27,9 +27,11 @@ export default class Avatar extends Component<Props, State> {
   }
 
   componentDidUpdate(previousProps: Readonly<Props>): void {
-    if (previousProps.dance != this.props.dance || previousProps.costume?.id !== this.props.costume?.id) {
+    if (previousProps.dance != this.props.dance) {
       this.dispose()
       this.generateAvatar()
+    } else if (this.material && previousProps.costume?.skin !== this.props.costume?.skin) {
+      applySkin(this.material, this.props.costume?.skin)
     }
   }
 
@@ -61,7 +63,6 @@ export default class Avatar extends Component<Props, State> {
 
           const material = new BABYLON.StandardMaterial(`material/costume`, scene)
           material.diffuseColor.set(0.82, 0.81, 0.8)
-          material.emissiveColor.set(0.1, 0.1, 0.1)
           material.specularPower = 1000
           this.material = material
 

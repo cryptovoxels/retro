@@ -4,7 +4,7 @@ import { setupScene } from './utils'
 import Avatar from './avatar'
 import { Wearable } from './wearable'
 import { ApiAvatar } from '../../../common/messages/api-avatars'
-import { CostumeAttachment } from '../../../common/messages/costumes'
+import { costumeLimit, costumeParts } from '../../../common/messages/costumes'
 
 const fetchParams = {
   headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
@@ -75,17 +75,11 @@ export default class AvatarCanvas extends Component<Props, State> {
   }
 
   render() {
-    let wearables = []
-
-    if (this.scene && this.costume?.attachments) {
-      wearables = this.costume.attachments.map((attachment: CostumeAttachment) => {
-        return <Wearable key={`${this.costume.id}-${attachment.wid}-${this.state.dance}`} scene={this.scene} attachment={attachment} selected={false} />
-      })
-    }
-
     const avatar = this.scene && (
       <Avatar key={`${this.costume?.id}-${this.state.dance}`} scene={this.scene} costume={this.costume} dance={this.state.dance}>
-        {wearables}
+        {costumeParts(this.costume?.attachments?.slice(0, costumeLimit)).map((attachment, i) => (
+          <Wearable key={`${i}-${attachment.wid}`} scene={this.scene} attachment={attachment} selected={false} />
+        ))}
       </Avatar>
     )
 

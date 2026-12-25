@@ -1,3 +1,40 @@
+import type { Costume } from '../../../common/messages/costumes'
+import { invalidateUrl } from '../helpers/cached-fetch'
+import { app } from '../state'
+
+export const fetchParams = {
+  headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+  credentials: 'include',
+} as const
+
+export function clearCostumes() {
+  return invalidateUrl(`/api/avatars/${app.state.wallet?.toLowerCase()}*`)
+}
+
+function applyCostume(costume: Costume) {
+  const manager = window.connector?.persona?.avatar?.attachmentManager
+  if (manager) manager.generateCostume(costume)
+  else app.setState({ costume })
+  window.connector?.sendChangeCostume(costume.id)
+}
+
+export async function saveCostume(costume: Costume) {
+  const attachments = costume.attachments?.filter((a) => a.wid).map(({ bone, wid, position, rotation, scaling }) => ({ bone, wid, position, rotation, scaling })) ?? []
+  const clean = { ...costume, attachments }
+  const res = await fetch(`/api/costumes/${costume.id}`, { ...fetchParams, method: 'PUT', body: JSON.stringify(clean) })
+  if (!res.ok || !(await res.json()).success) throw new Error('Could not save costume')
+  await clearCostumes()
+  if (app.state.costume?.id === costume.id && !window.connector?.persona?.avatar?.src) applyCostume(clean)
+}
+
+export async function wearCostume(costume: Costume) {
+  const res = await fetch('/api/avatar/appearance', { ...fetchParams, method: 'POST', body: JSON.stringify({ costume_id: costume.id, src: null }) })
+  if (!res.ok || !(await res.json()).success) throw new Error('Could not wear costume')
+  await clearCostumes()
+  window.connector?.persona?.avatar?.clearPreview(null)
+  applyCostume(costume)
+}
+
 export function setupGizmos(scene: BABYLON.Scene, onDragEnd: () => void) {
   const gizmoManager = new BABYLON.GizmoManager(scene, 3.5)
   gizmoManager.positionGizmoEnabled = true
@@ -235,9 +272,11 @@ export const pending = (f: (e: Event) => Promise<void>) => {
     el.disabled = true
     // el.classList.add('pending')
 
-    await Promise.resolve(f(e))
-
-    el.disabled = false
+    try {
+      await f(e)
+    } finally {
+      el.disabled = false
+    }
     // el.classList.remove('pending')
   }
 }

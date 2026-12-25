@@ -1,5 +1,8 @@
 import { Component } from 'preact'
-import voxImport from '../../../common/vox-import/sync-vox-import'
+import { placeWearable } from '../../../common/helpers/utils'
+import { VoxImporter } from '../../../common/vox-import/vox-import'
+import { PanelType } from '../components/panel'
+import { app } from '../state'
 import { Attachment } from './index'
 
 interface Props {
@@ -18,7 +21,7 @@ interface State {
 let selectionBoxMat: BABYLON.StandardMaterial | null = null
 
 function getSelectionBoxMat(scene: BABYLON.Scene): BABYLON.StandardMaterial {
-  if (!selectionBoxMat) {
+  if (!selectionBoxMat || selectionBoxMat.getScene() !== scene) {
     selectionBoxMat = new BABYLON.StandardMaterial('selection-box-mat', scene)
     selectionBoxMat.diffuseColor.set(0.9, 0.0, 0.6)
     // selectionBoxMat.emissiveColor.set(0.7, 0.7, 0.7)
@@ -76,7 +79,8 @@ export class Wearable extends Component<Props, State> {
   mesh: BABYLON.Mesh | null = null
   origin: BABYLON.TransformNode | null = null
   selectionBox: BABYLON.Mesh | null = null
-  mounted = false
+  private model?: BABYLON.Mesh
+  private controller = new AbortController()
 
   constructor(props: Props) {
     super(props)
@@ -129,15 +133,15 @@ export class Wearable extends Component<Props, State> {
   }
 
   private showSelectionBox() {
-    if (!this.mesh || !this.scene) return
+    if (!this.model || !this.scene) return
     this.selectionBox?.dispose()
 
-    const bb = this.mesh.getBoundingInfo().boundingBox
+    const bb = this.model.getBoundingInfo().boundingBox
     const size = bb.maximum.subtract(bb.minimum)
     const center = bb.minimum.add(size.scale(0.5))
 
-    this.selectionBox = createBoxFrame('selection-box', size.x, size.y, size.z, 0.01, this.scene)
-    this.selectionBox.parent = this.mesh
+    this.selectionBox = createBoxFrame('selection-box', size.x, size.y, size.z, 0.5, this.scene)
+    this.selectionBox.parent = this.model
     this.selectionBox.position.copyFrom(center)
     this.selectionBox.material = getSelectionBoxMat(this.scene)
     this.selectionBox.isPickable = false
@@ -145,42 +149,26 @@ export class Wearable extends Component<Props, State> {
   }
 
   async componentDidMount() {
-    this.mounted = true
-
-    if (!this.scene) {
-      throw new Error('No scene')
-    }
-
-    if (!this.props.attachment.wid) return
-
-    const mat = new BABYLON.StandardMaterial(`material`, this.scene)
-    mat.emissiveColor.set(0.3, 0.3, 0.3) // need a little light otherwise dark wearables
-    mat.diffuseColor.set(1, 1, 1)
-
-    this.mesh = await voxImport(this.voxUrl, this.scene)
-
-    if (!this.mounted) {
-      this.mesh.dispose()
+    if (!this.scene || !this.props.attachment.wid) return
+    const importer = new VoxImporter()
+    importer.initialize(this.scene)
+    const { signal } = this.controller
+    try {
+      this.model = await importer.import(this.voxUrl, { invertX: false, signal })
+    } catch {
+      if (!signal.aborted) app.showSnackbar('Could not load wearable', PanelType.Warning)
       return
     }
-
-    this.mesh.name = 'vox-instance'
-    this.mesh.id = this.props.attachment.wid
-    // this.mesh.material = mat
-
-    this.mesh.rotationQuaternion = BABYLON.Quaternion.Identity()
-    this.mesh.position.set(0, 0, 0)
-    this.mesh.scaling.set(1, 1, 1)
-
+    // Keep the importer's voxel scale out of the editable gizmo transform.
     this.origin = new BABYLON.TransformNode('Node/wearable', this.scene)
-    this.mesh.setParent(this.origin)
-
-    if (this.props.selected) this.focus(true)
-
-    this.mesh.actionManager = new BABYLON.ActionManager(this.scene)
+    this.mesh = new BABYLON.Mesh('wearable-transform', this.scene)
+    this.mesh.parent = this.origin
+    this.model.parent = this.mesh
+    this.model.id = this.props.attachment.wid
+    this.model.actionManager = new BABYLON.ActionManager(this.scene)
 
     if (this.props.onSelect) {
-      this.mesh.actionManager.registerAction(new BABYLON.ExecuteCodeAction(BABYLON.ActionManager.OnPickUpTrigger, this.props.onSelect))
+      this.model.actionManager.registerAction(new BABYLON.ExecuteCodeAction(BABYLON.ActionManager.OnPickUpTrigger, this.props.onSelect))
     }
 
     // proxy the mesh with transform node
@@ -191,21 +179,22 @@ export class Wearable extends Component<Props, State> {
     }
 
     this.setTransform()
+    if (this.props.selected) this.focus(true)
 
     if (this.props.onLoad && this.props.attachment.wid) {
-      this.props.onLoad(this.props.attachment.wid, this.mesh)
+      this.props.onLoad(this.props.attachment.wid, this.model)
     }
   }
 
   componentWillUnmount() {
-    this.mounted = false
+    this.controller.abort()
     this.selectionBox?.dispose()
-    this.mesh?.dispose()
+    this.mesh?.dispose(false, true)
     this.origin?.dispose()
   }
 
   componentDidUpdate(prevProps: Props) {
-    if (this.origin && this.avatar) {
+    if (this.origin && this.avatar && prevProps.attachment.bone !== this.props.attachment.bone) {
       const bone = this.bone(this.props.attachment.bone)
 
       if (bone) {
@@ -225,11 +214,7 @@ export class Wearable extends Component<Props, State> {
     if (!this.mesh) {
       return
     }
-    const attachment = this.props.attachment
-    this.mesh.position.fromArray(attachment.position)
-    this.mesh.scaling.fromArray(attachment.scaling)
-    this.mesh.rotationQuaternion = null
-    this.mesh.rotation.fromArray(attachment.rotation.map((x) => (x * Math.PI) / 180))
+    placeWearable(this.mesh, this.props.attachment)
   }
 
   render() {

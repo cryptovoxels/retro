@@ -1,10 +1,12 @@
-import { Costume, CostumeAttachment } from '../common/messages/costumes'
+import { Costume, CostumeAttachment, costumeLimit, costumeParts } from '../common/messages/costumes'
+import { placeWearable } from '../common/helpers/utils'
 import { app } from '../web/src/state'
 import { voxImporter } from '../common/vox-import/vox-import'
 import type Avatar from './avatar'
 
 export interface AttachmentWithMesh extends CostumeAttachment {
   mesh?: BABYLON.Mesh
+  load?: number
 }
 
 export class AvatarAttachmentManager {
@@ -30,7 +32,7 @@ export class AvatarAttachmentManager {
 
   dispose() {
     if (this.attached) {
-      this.attached.forEach((a) => a.dispose())
+      this.attached.forEach((a) => a.dispose(false, true))
     }
     if (this.attachments) {
       this.attachments.length = 0
@@ -44,17 +46,24 @@ export class AvatarAttachmentManager {
    * @see /web/src/state.ts
    */
   async loadCostume(costume?: Costume, costumeId?: number) {
-    if (costume) {
-      this.costume_id = costume.id
-      this.generateCostume(costume)
-    } else if (costumeId) {
-      // honor id even for local user - app.state.costume can be stale until loadAvatar finishes
-      await this.fetchCostume(costumeId)
-    } else if (this.avatar.isUser) {
+    if (costume) return this.generateCostume(costume)
+    this.abortController.abort()
+    this.abortController = new AbortController()
+    const { signal } = this.abortController
+    if (!costumeId && this.avatar.isUser) {
       const state = await app.getState()
-      this.generateCostume(state.costume)
-    } else {
-      this.fetchCostume(this.costume_id ?? undefined)
+      if (!signal.aborted) this.generateCostume(state.costume)
+      return
+    }
+    const id = costumeId ?? this.costume_id
+    const url = id ? `${process.env.API}/costumes/${id}` : `${process.env.API}/avatars/${this.wallet}/costume.json`
+    try {
+      const r = await fetch(url, { signal })
+      if (!r.ok) return
+      const data = await r.json()
+      if (!signal.aborted && data.success && data.costume) this.generateCostume(data.costume)
+    } catch {
+      return
     }
   }
 
@@ -73,21 +82,9 @@ export class AvatarAttachmentManager {
     this.avatar.setSkin(costume?.skin || '')
 
     this.costume_id = costume?.id || null
-    this.attachments = ((costume && costume.attachments) || []).slice(0, 12)
+    this.attachments = costumeParts(costume?.attachments?.slice(0, costumeLimit))
     this.avatar.isUser && !preview && app.setState({ costume: costume })
     this.loadAttachments()
-  }
-
-  async fetchCostume(costumeId?: number) {
-    const url = costumeId ? `${process.env.API}/costumes/${costumeId}` : `${process.env.API}/avatars/${this.wallet}/costume.json`
-
-    const r = await fetch(url)
-    const { success, costume } = await r.json()
-
-    if (success && costume) {
-      this.costume = costume
-      this.generateCostume(costume)
-    }
   }
 
   /**
@@ -97,11 +94,11 @@ export class AvatarAttachmentManager {
   async loadAttachments() {
     const signal = this.abortController.signal
     if (this.attached) {
-      this.attached.forEach((a) => a.dispose())
+      this.attached.forEach((a) => a.dispose(false, true))
     }
     this.attached = []
 
-    for (const attachment of this.attachments) {
+    for (const attachment of this.attachments.slice()) {
       if (signal.aborted) return
       try {
         await this.loadAttachment(attachment)
@@ -134,9 +131,10 @@ export class AvatarAttachmentManager {
 
     const url = `/api/collectibles/${attachment.wid}/vox`
 
+    const load = (attachment.load = (attachment.load ?? 0) + 1)
     const mesh = await voxImporter().import(url, { invertX: false, signal })
-    if (signal.aborted) {
-      mesh.dispose()
+    if (signal.aborted || attachment.load !== load || !this.attachments.includes(attachment)) {
+      mesh.dispose(false, true)
       return
     }
     mesh.name = 'wearable'
@@ -155,16 +153,7 @@ export class AvatarAttachmentManager {
 
     mesh.addLODLevel(this.avatarViewDistance, null)
 
-    const position = new BABYLON.Vector3(attachment.position[0], attachment.position[1], attachment.position[2])
-    mesh.position.copyFrom(position)
-
-    // eulers
-    const rotation = new BABYLON.Vector3(BABYLON.Angle.FromDegrees(attachment.rotation[0]).radians(), BABYLON.Angle.FromDegrees(attachment.rotation[1]).radians(), BABYLON.Angle.FromDegrees(attachment.rotation[2]).radians())
-    mesh.rotationQuaternion = null
-    mesh.rotation = rotation
-
-    // scale
-    mesh.scaling.set(attachment.scaling[0], attachment.scaling[1], attachment.scaling[2])
+    placeWearable(mesh, attachment)
 
     if (!this.visible) {
       mesh.setEnabled(false)
@@ -172,27 +161,18 @@ export class AvatarAttachmentManager {
   }
 
   refreshSingleAttachment(wid: string) {
-    const attachment = this.attachments.find((col) => col.wid == wid)
-    if (!attachment) {
-      console.warn(`Attachment with wid ${wid} not found`)
-      return
-    }
-    // No attachment found, just generate new one
-    if (!attachment.mesh) {
-      this.loadAttachment(attachment)
-      return
-    }
-    const collectibleMesh = this.attached.find((col) => col.uniqueId == attachment.mesh!.uniqueId)
-    // Attachment was found, nerf the previous mesh, clean the attached array and generate a new collectible.
-    if (collectibleMesh) {
-      this.attached.splice(this.attached.indexOf(collectibleMesh), 1)
-      collectibleMesh.dispose()
-    }
-    this.loadAttachment(attachment)
+    const attachment = this.getAttachmentByWid(wid)
+    if (!attachment) return
+    this.detach(attachment)
+    this.loadAttachment(attachment).catch(() => {})
   }
 
   getAttachmentByWid(wid: string): AttachmentWithMesh | null {
-    return this.attachments.find((a) => a.wid == wid) ?? null
+    // A temporary try-on can have the same id as an equipped wearable.
+    for (let i = this.attachments.length - 1; i >= 0; i--) {
+      if (this.attachments[i].wid === wid) return this.attachments[i]
+    }
+    return null
   }
 
   wear = (attachment: CostumeAttachment) => {
@@ -208,10 +188,16 @@ export class AvatarAttachmentManager {
     if (!wearable) return
 
     this.attachments.splice(this.attachments.indexOf(wearable), 1)
+    this.detach(wearable)
+  }
+
+  private detach(wearable: AttachmentWithMesh) {
     const mesh = wearable.mesh
     if (!mesh) return
-    this.attached.splice(this.attached.indexOf(mesh), 1)
-    mesh.dispose()
+    const index = this.attached.indexOf(mesh)
+    if (index >= 0) this.attached.splice(index, 1)
+    mesh.dispose(false, true)
+    wearable.mesh = undefined
   }
 
   hideAllWearables() {

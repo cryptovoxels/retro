@@ -131,9 +131,11 @@ export default class Avatar extends Entity {
   }
 
   /** Drop preview override and reload from saved src. */
-  clearPreview() {
+  clearPreview(src = this._src) {
+    const current = this.src
+    this._src = src
     this._previewSrc = undefined
-    void this.loadAvatarMesh()
+    if (current !== src) void this.loadAvatarMesh()
   }
 
   protected _isUser = false

@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'preact/hooks'
-import { BoneNames } from '../../common/messages/costumes'
+import { BoneNames, costumeLimit } from '../../common/messages/costumes'
 import { costumeTool } from '../tools/costume'
 import WearableSelector from '../../web/src/costumer/wearable-selector'
-import { invalidateUrl } from '../../web/src/helpers/cached-fetch'
-import { app } from '../../web/src/state'
+import { saveCostume } from '../../web/src/costumer/utils'
 import { VectorField } from '../../web/src/components/editor/fields/vector-field'
 import WearableIcon from '../../web/src/components/wearable-icon'
 import { getNextScale } from '../../web/src/components/editor/helpers/get-next-scale'
@@ -22,15 +21,7 @@ export function CostumeEditor() {
     setBusy(true)
     setError('')
     try {
-      const costume = { ...tool.draft, attachments: tool.draft.attachments?.filter((a) => a.wid).map(({ bone, wid, position, rotation, scaling }) => ({ bone, wid, position, rotation, scaling })) }
-      const res = await fetch(`/api/costumes/${costume.id}`, { method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(costume) })
-      if (!res.ok || !(await res.json()).success) throw new Error('save failed')
-      await invalidateUrl(`/api/avatars/${app.state.wallet?.toLowerCase()}/costumes`)
-      await invalidateUrl(`/api/costumes/${costume.id}`)
-      if (app.state.costume?.id === costume.id) {
-        app.setState({ costume: costume as any })
-        window.connector.sendChangeCostume(costume.id)
-      }
+      await saveCostume(tool.draft)
       tool.commit()
     } catch {
       setError('Could not save costume. Try again.')
@@ -88,7 +79,7 @@ export function CostumeEditor() {
           <label>Add</label>
           <select
             value=""
-            disabled={(tool.draft.attachments?.length ?? 0) >= 12}
+            disabled={(tool.draft.attachments?.length ?? 0) >= costumeLimit}
             onChange={(e) => {
               setFieldError(undefined)
               tool.add(e.currentTarget.value)

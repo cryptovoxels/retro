@@ -938,7 +938,7 @@ Forty rows a page, fixed in the query. There is no `limit` parameter.
 
 A collectible's MagicaVoxel model
 
-The geometry behind the wid on an avatar attachment, which is all an attachment carries besides its bone and transform. For what the piece is called, who made it and which collection it belongs to, put the same wid through `/api/collectibles/wearable/{uuid}.json`.
+The geometry behind the wid on an avatar attachment, which is all an attachment carries besides its bone and transform. For what the piece is called, who made it and which collection it belongs to, put the same wid through `/api/collectibles/wearable/{uuid}.json`. Returns 404 if the wearable or its model is missing.
 
 **parameters**
 
