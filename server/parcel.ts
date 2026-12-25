@@ -1,5 +1,6 @@
 import 'babylonjs' // BABYLON
 import { EventEmitter } from 'events'
+import type { PoolClient } from 'pg'
 import { ParcelUser } from '../common/helpers/parcel-helper'
 import { HTTP2WSBaseURL, isValidUrl, imageDraft } from '../common/helpers/utils'
 import { ParcelKind, ParcelRecord, ParcelSettings } from '../common/messages/parcel'
@@ -517,6 +518,28 @@ export default class Parcel extends AbstractParcel {
     this.spaceId = undefined
   }
 
+  // Builders on different grid servers can edit the same parcel at once.
+  static async edit(id: number, apply: (parcel: Parcel) => void) {
+    const client = await db.connect()
+    try {
+      await client.query('BEGIN')
+      const { rows } = await client.query('SELECT id, content, x1, y1, z1, x2, y2, z2 FROM properties WHERE id = $1 FOR UPDATE', [id])
+      if (rows[0]) {
+        const parcel = new Parcel(rows[0])
+        apply(parcel)
+        parcel.cleanNullFeatures()
+        await parcel.createNewParcelVersion(false, undefined, client)
+        await client.query('UPDATE properties SET content = $1::json, memoized_hash = md5($1::json::text), updated_at = now() WHERE id = $2', [JSON.stringify(parcel.content), id])
+      }
+      await client.query('COMMIT')
+    } catch (err) {
+      await client.query('ROLLBACK')
+      throw err
+    } finally {
+      client.release()
+    }
+  }
+
   public override async save(options?: ParcelSaveOptions): Promise<boolean> {
     this.cleanNullFeatures()
 
@@ -598,7 +621,7 @@ export default class Parcel extends AbstractParcel {
 
   // will only create a new parcel version if isSnapshot or if the parcel hasn't been changed for 30 seconds
   // If a version record is created, its snapshot_name will be set to snapshotName, or to the parcel name if that is undefined.
-  private async createNewParcelVersion(isSnapshot: boolean, snapshotName?: string) {
+  private async createNewParcelVersion(isSnapshot: boolean, snapshotName?: string, client?: PoolClient) {
     const result = await db.query(
       'embedded/insert-parcel-version',
       `
@@ -617,6 +640,7 @@ export default class Parcel extends AbstractParcel {
         RETURNING id
       `,
       [this.id, isSnapshot, snapshotName],
+      client,
     )
     return { success: !!result?.rows[0]?.id, id: result?.rows[0]?.id }
   }
