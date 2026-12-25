@@ -21,6 +21,7 @@ export enum Animations {
   Jump = 19,
   Flyingkick = 20,
   Tpose = 21,
+  Reject = 22,
 }
 
 export function AnimationYOffset(animation: Animations): number {
@@ -49,6 +50,7 @@ export function isCongaSyncedDance(a: Animations): boolean {
     case Animations.Applause:
     case Animations.Jump:
     case Animations.Flyingkick:
+    case Animations.Reject:
       return true
     default:
       return false
@@ -352,7 +354,7 @@ export class AvatarAnimations {
 export async function loadAnimation(scene: BABYLON.Scene): Promise<void> {
   const basicAnimationsPromise = loadBasicAnimations(scene)
 
-  const EXTRA_AVATAR_ANIMATIONS = ['Wave', 'Sitting', 'Spin', 'Savage', 'Kick', 'Uprock', 'Floss', 'Backflip', 'Celebration', 'Orange', 'Hype', 'Shocked', 'Wipe', 'Applause'] as const
+  const EXTRA_AVATAR_ANIMATIONS = ['Wave', 'Sitting', 'Spin', 'Savage', 'Kick', 'Uprock', 'Floss', 'Backflip', 'Celebration', 'Orange', 'Hype', 'Shocked', 'Wipe', 'Applause', 'Reject'] as const
   const extraAnimationsPromise = Promise.all(EXTRA_AVATAR_ANIMATIONS.map((name) => loadExtraAnimation(scene, name)))
 
   const [basicAnimations, extraAnimations] = await Promise.all([basicAnimationsPromise, extraAnimationsPromise])
