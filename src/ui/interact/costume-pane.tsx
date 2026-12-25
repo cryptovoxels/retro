@@ -1,3 +1,4 @@
+import { useSignal } from '@preact/signals'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { Costume } from '../../../common/messages/costumes'
 import cachedFetch from '../../../web/src/helpers/cached-fetch'
@@ -14,10 +15,27 @@ export function CostumePane({ onEdit }: { onEdit: () => void }) {
   const [selected, setSelected] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [highlighted, setHighlighted] = useState<number | null>(null)
+  const highlighted = useSignal<number | null>(null)
+  const worn = costumes?.find((c) => c.id === selected)
   const original = useRef<Costume | undefined>(undefined)
   const list = useRef<HTMLUListElement>(null)
   const wallet = app.state.wallet?.toLowerCase()
+
+  const restore = () => {
+    if (highlighted.value === null) return
+    highlighted.value = null
+    const avatar = window.connector?.persona?.avatar
+    if (previewVrm.current) {
+      previewVrm.current = false
+      avatar?.clearPreview()
+    } else avatar?.attachmentManager?.generateCostume(original.current, true)
+  }
+
+  const leave = (id: number, next: EventTarget | null) => {
+    if (highlighted.value !== id) return
+    if (next instanceof HTMLElement && next.parentElement === list.current) return
+    restore()
+  }
 
   useEffect(() => {
     const controls = window.connector?.controls
@@ -25,17 +43,19 @@ export function CostumePane({ onEdit }: { onEdit: () => void }) {
     const changedView = controls?.enterThirdPerson()
     firstPerson.current = !!changedView
     original.current = avatar?.attachmentManager?.costume ?? app.state.costume
+    window.addEventListener('blur', restore)
     return () => {
+      window.removeEventListener('blur', restore)
       if (editing.current) return
-      if (previewVrm.current) avatar?.clearPreview()
-      else avatar?.attachmentManager?.generateCostume(original.current, true)
+      restore()
       if (changedView) controls?.enterFirstPerson()
     }
   }, [])
 
   const preview = (costume: Costume) => {
-    if (busy || highlighted === costume.id) return
-    setHighlighted(costume.id)
+    if (busy || highlighted.value === costume.id) return
+    if (costume.id === selected) return restore()
+    highlighted.value = costume.id
     const avatar = window.connector?.persona?.avatar
     if (avatar?.src) {
       previewVrm.current = true
@@ -65,7 +85,7 @@ export function CostumePane({ onEdit }: { onEdit: () => void }) {
   }, [wallet])
 
   useEffect(() => {
-    ;(list.current?.querySelector<HTMLElement>('.selected') ?? list.current?.querySelector<HTMLElement>('[tabindex]'))?.focus({ preventScroll: true })
+    list.current?.querySelector<HTMLElement>('.selected')?.focus({ preventScroll: true })
   }, [costumes])
 
   const wear = async (costume: Costume) => {
@@ -77,6 +97,7 @@ export function CostumePane({ onEdit }: { onEdit: () => void }) {
       previewVrm.current = false
       original.current = costume
       setSelected(costume.id)
+      highlighted.value = null
     } catch {
       setError('Could not wear that costume. Try again.')
     } finally {
@@ -85,47 +106,48 @@ export function CostumePane({ onEdit }: { onEdit: () => void }) {
   }
 
   return (
-    <section onKeyDown={onListArrowKeys}>
+    <section>
       <h2>Costumes</h2>
-      <button
-        type="button"
-        disabled={busy || !costumes?.some((c) => c.id === (highlighted ?? selected))}
-        onClick={() => {
-          const costume = costumes?.find((c) => c.id === (highlighted ?? selected))
-          const avatar = window.connector?.persona?.avatar
-          const controls = window.connector?.controls
-          if (!costume || !avatar?.attachmentManager || !avatar.avatarMesh || !controls || !window.ui) return
-          if (avatar.src || previewVrm.current || controls.vehicleFeature || controls.congaTarget) {
-            setError('Leave your vehicle or conga and use the voxel avatar to edit a costume.')
-            return
-          }
-          editing.current = true
-          avatar.attachmentManager.generateCostume(original.current, true)
-          if (firstPerson.current) controls.enterFirstPerson()
-          onEdit()
-          window.ui.setTool(new CostumeTool(costume))
-          window.ui.setPane('costume')
-        }}
-      >
-        edit
-      </button>
+      <div class="costume-actions">
+        <button
+          type="button"
+          disabled={busy || !worn}
+          onClick={() => {
+            const avatar = window.connector?.persona?.avatar
+            const controls = window.connector?.controls
+            if (!worn || !avatar?.attachmentManager || !avatar.avatarMesh || !controls || !window.ui) return
+            if (avatar.src || previewVrm.current || controls.vehicleFeature || controls.congaTarget) {
+              setError('Leave your vehicle or conga and use the voxel avatar to edit a costume.')
+              return
+            }
+            editing.current = true
+            avatar.attachmentManager.generateCostume(original.current, true)
+            if (firstPerson.current) controls.enterFirstPerson()
+            onEdit()
+            window.ui.setTool(new CostumeTool(worn))
+            window.ui.setPane('costume')
+          }}
+        >
+          Edit
+        </button>
+        <a href="/avatar">Upload avatar</a>
+      </div>
       {error && <div role="alert">{error}</div>}
       {!costumes && !error && <div>Loading costumes...</div>}
       {costumes?.length === 0 && <div>No costumes yet.</div>}
-      <ul ref={list} class="costume-list" aria-busy={busy}>
-        <li>
-          <a href="/avatar">Upload Avatar</a>
-        </li>
+      <ul ref={list} class="costume-list" aria-busy={busy} onKeyDown={onListArrowKeys}>
         {costumes?.map((costume) => (
           <li
             key={costume.id}
             role="button"
             tabIndex={0}
-            class={(highlighted ?? selected) === costume.id ? 'selected' : ''}
+            class={(highlighted.value ?? selected) === costume.id ? 'selected' : ''}
             aria-pressed={selected === costume.id}
             aria-disabled={busy}
             onMouseEnter={() => preview(costume)}
+            onMouseLeave={(e) => leave(costume.id, e.relatedTarget)}
             onFocus={() => preview(costume)}
+            onBlur={(e) => leave(costume.id, e.relatedTarget)}
             onClick={() => wear(costume)}
           >
             {costume.name || `Costume #${costume.id}`}

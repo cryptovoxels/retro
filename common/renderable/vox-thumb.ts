@@ -2,6 +2,7 @@ import { createEngine, renderFrame } from '../helpers/utils'
 // ABOUTME: Shared Babylon vox -> webp thumb render. Used by browser worker and Playwright page.
 
 import { loadVox } from '../../src/monoworker/vox'
+import { applyBuffers } from '../vox-import/utils'
 import type { Renderable, RenderedImage, ThumbScene } from './types'
 
 function parseBg(hex: string) {
@@ -11,14 +12,14 @@ function parseBg(hex: string) {
   return new BABYLON.Color4(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, 1)
 }
 
-function zoomCamera(cam: BABYLON.ArcRotateCamera, scn: BABYLON.Scene) {
+function zoomCamera(cam: BABYLON.ArcRotateCamera, scn: BABYLON.Scene, padding = 1.5) {
   const extents = scn.getWorldExtends()
   const bounds = new BABYLON.BoundingBox(extents.min, extents.max)
   cam.alpha = Math.PI / 4
   cam.beta = Math.acos(1 / Math.sqrt(3))
   cam.target = bounds.center.clone()
   cam.mode = BABYLON.Camera.ORTHOGRAPHIC_CAMERA
-  const orthoSize = Math.max(bounds.extendSize.length() * 1.5, 0.5)
+  const orthoSize = bounds.extendSize.length() * padding
   cam.orthoLeft = -orthoSize
   cam.orthoRight = orthoSize
   cam.orthoTop = orthoSize
@@ -48,22 +49,13 @@ async function meshFromBuffer(scene: BABYLON.Scene, buf: ArrayBuffer): Promise<B
   if (!data?.positions) throw new Error('vox parse failed')
 
   const mesh = new BABYLON.Mesh('thumb', scene)
-  const vd = new BABYLON.VertexData()
-  vd.positions = data.positions as any
-  vd.indices = data.indices
-  vd.colors = data.colors as any
-  vd.applyToMesh(mesh)
+  applyBuffers(mesh, scene.getEngine(), data.positions, data.colors, data.indices)
 
   const mat = new BABYLON.StandardMaterial('thumb', scene)
-  mat.diffuseColor.set(1, 1, 1)
   mat.specularColor.set(0, 0, 0)
-  mat.emissiveColor.set(0.25, 0.25, 0.25)
+  mat.disableLighting = true
+  mat.emissiveColor.set(1, 1, 1)
   mesh.material = mat
-
-  mesh.computeWorldMatrix(true)
-  mesh.refreshBoundingInfo()
-  const center = mesh.getBoundingInfo().boundingBox.centerWorld
-  mesh.position.set(-center.x, -center.y, center.z)
   return mesh
 }
 
@@ -92,7 +84,7 @@ export async function renderVoxThumb(ctx: ThumbScene, renderable: Renderable): P
   let mesh: BABYLON.Mesh | undefined
   try {
     mesh = await meshFromBuffer(scene, renderable.bytes)
-    zoomCamera(camera, scene)
+    zoomCamera(camera, scene, 1.05)
     await renderFrame(scene)
     const bytes = await blobFromCanvas(canvas)
     return { bytes, contentType: 'image/webp' }

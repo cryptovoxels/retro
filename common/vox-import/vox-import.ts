@@ -1,4 +1,5 @@
 import { runCompute } from '../../src/mono-pool'
+import { applyBuffers } from './utils'
 import { unpackVoxelbr } from './voxelbr'
 
 export interface Options {
@@ -9,7 +10,7 @@ export interface Options {
   colorMap?: Record<number, [number, number, number]>
 }
 
-export const VOX_SCALE = 0.02
+export { VOX_SCALE } from './utils'
 
 let _instance: VoxImporter | null = null
 export const voxImporter = (): VoxImporter => {
@@ -18,31 +19,6 @@ export const voxImporter = (): VoxImporter => {
   }
   _instance.initialize(window.scene)
   return _instance
-}
-
-function applyBuffers(mesh: BABYLON.Mesh, engine: BABYLON.AbstractEngine, positions: Int8Array, colors: Uint8Array, indices: Uint16Array | Uint32Array, voxels?: Int32Array) {
-  // feature.ts syncPhysics reads this for the rapier voxel collider
-  ;(mesh as any).voxels = voxels
-  mesh.setVerticesBuffer(
-    new BABYLON.VertexBuffer(engine, positions, BABYLON.VertexBuffer.PositionKind, {
-      updatable: false,
-      size: 3,
-      type: BABYLON.VertexBuffer.BYTE,
-      normalized: false,
-    }),
-  )
-  mesh.setVerticesBuffer(
-    new BABYLON.VertexBuffer(engine, colors, BABYLON.VertexBuffer.ColorKind, {
-      updatable: false,
-      size: 4,
-      type: BABYLON.VertexBuffer.UNSIGNED_BYTE,
-      normalized: true,
-    }),
-  )
-  mesh.setIndices(indices)
-  // Scale int8 voxel units to world without touching mesh.scaling (feature/attachment scale stays clean)
-  mesh.setPreTransformMatrix(BABYLON.Matrix.Scaling(VOX_SCALE, VOX_SCALE, VOX_SCALE))
-  mesh.refreshBoundingInfo()
 }
 
 export class VoxImporter {

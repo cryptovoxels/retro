@@ -128,7 +128,7 @@ async function init(c: OffscreenCanvas | HTMLCanvasElement) {
 }
 
 function render(src: string, background: string): Promise<ArrayBuffer> {
-  const key = hashKey(`${src}|${background}`)
+  const key = hashKey(`v2|${src}|${background}`)
   const existing = pending.get(key)
   if (existing) return existing
 

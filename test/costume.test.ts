@@ -1,18 +1,22 @@
 import { readFileSync } from 'node:fs'
+import { h, render } from 'preact'
+import { act } from 'preact/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import { costumeParts } from '../common/messages/costumes'
 import { AvatarAttachmentManager } from '../src/attachment-manager'
+import { CostumePane } from '../src/ui/interact/costume-pane'
 import Costumer from '../web/src/costumer'
 import { Wearable } from '../web/src/costumer/wearable'
 import { runCompute } from '../src/mono-pool'
 import { loadVox } from '../src/monoworker/vox'
 import { app } from '../web/src/state'
 
-vi.mock('../web/src/state', () => ({ app: { state: { wallet: 'test' }, setState: vi.fn(), showSnackbar: vi.fn() } }))
+vi.mock('../web/src/state', () => ({ app: { signedIn: true, state: { wallet: 'test' }, setState: vi.fn(), showSnackbar: vi.fn() } }))
 vi.mock('../web/src/costumer/wearable-selector', () => ({ default: () => null }))
 vi.mock('../web/src/components/panel', () => ({ PanelType: { Success: 'success', Warning: 'warning' } }))
 vi.mock('../web/src/costumer/editor', () => ({ Editor: () => null }))
 vi.mock('../src/mono-pool', () => ({ runCompute: vi.fn() }))
+vi.mock('../src/tools/costume', () => ({ default: vi.fn() }))
 
 const hat = { wid: 'hat', bone: 'Head', position: [0, 0, 0], rotation: [0, 0, 0], scaling: [1, 1, 1] }
 const suit = { id: 1, name: 'test', skin: '', wallet: 'test', default_color: undefined, attachments: [hat] }
@@ -38,6 +42,34 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.clearAllMocks()
   vi.useRealTimers()
+})
+
+it('restores the worn costume on mouse leave, focus loss and window blur', async () => {
+  const other = { ...suit, id: 2 }
+  const manager = { costume: suit, generateCostume: vi.fn() }
+  vi.stubGlobal('connector', { persona: { avatar: { attachmentManager: manager } } })
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ success: true, costumes: [suit, other], avatar: { costume_id: suit.id } })))
+  const root = document.body.appendChild(document.createElement('div'))
+  try {
+    act(() => render(h(CostumePane, { onEdit: vi.fn() }), root))
+    await vi.waitFor(() => expect(root.querySelectorAll('li')).toHaveLength(2))
+    const row = root.querySelectorAll('li')[1]
+    row.dispatchEvent(new MouseEvent('mouseenter'))
+    expect(manager.generateCostume).toHaveBeenLastCalledWith(other, true)
+    row.dispatchEvent(new MouseEvent('mouseleave'))
+    expect(manager.generateCostume).toHaveBeenLastCalledWith(suit, true)
+    row.focus()
+    expect(manager.generateCostume).toHaveBeenLastCalledWith(other, true)
+    row.blur()
+    expect(manager.generateCostume).toHaveBeenLastCalledWith(suit, true)
+    row.dispatchEvent(new MouseEvent('mouseenter'))
+    expect(manager.generateCostume).toHaveBeenLastCalledWith(other, true)
+    window.dispatchEvent(new Event('blur'))
+    expect(manager.generateCostume).toHaveBeenLastCalledWith(suit, true)
+  } finally {
+    render(null, root)
+    root.remove()
+  }
 })
 
 it('keeps mixed-case bones and repairs incomplete transforms without changing the original', () => {
