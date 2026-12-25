@@ -153,7 +153,7 @@ const Main = () => {
     <MainApp>
       <main
         onClick={travel}
-        class={[quest ? 'quest' : '', lightBroadcast ? 'showbox-light-shell' : '', play ? 'play' : '', watching ? 'watching' : '', floor ? 'floor' : '', fallback ? 'world-error' : ''].filter(Boolean).join(' ') || undefined}
+        class={[quest && 'quest', mobile && 'mobile', lightBroadcast && 'showbox-light-shell', play && 'play', watching && 'watching', floor && 'floor', fallback && 'world-error'].filter(Boolean).join(' ') || undefined}
       >
         {!lightBroadcast && !quest && !noUI && (
           <WebHeader
@@ -189,7 +189,7 @@ const Main = () => {
               <button
                 class="closer"
                 onClick={() => {
-                  if (collection || (mobile && (currentPath === '/chat' || currentPath === '/map'))) {
+                  if (collection || (mobile && /^\/(chat|map|shop|settings|parcels\/\d+)\/?$/.test(currentPath))) {
                     const coords = window.connector?.controls.getCoords()
                     route(coords ? '/play?coords=' + encodeURIComponent(coords) : '/play')
                   } else setClosed(true)

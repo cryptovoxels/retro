@@ -5495,7 +5495,7 @@ body:has(main.floor) .fps-stats {
   bottom: auto !important;
 }
 
-body:has(main.floor .interact-popout) .fps-stats {
+body:has(main.mobile .interact-popout) .fps-stats {
   visibility: hidden;
 }
 
@@ -5669,20 +5669,6 @@ main.floor {
       left: 20px;
     }
 
-    li {
-      display: flex;
-      align-items: center;
-      min-height: 44px;
-      box-sizing: border-box;
-    }
-
-    .EmoteList ul {
-      grid-template-columns: repeat(5, 1fr);
-      li {
-        justify-content: center;
-      }
-    }
-
     &[data-pane='menu'] {
       position: fixed;
       top: calc(var(--floor-top) + 3rem);
@@ -5726,15 +5712,147 @@ main.floor {
   }
 }
 
+main.mobile {
+  &:not(.floor):not(.world-error) {
+    --menu-top: ~'max(0.5rem, env(safe-area-inset-top))';
+    --menu-right: ~'max(1rem, env(safe-area-inset-right))';
+    grid-template-rows: auto 50vh minmax(0, 1fr);
+
+    > header.menu {
+      grid-row: 1;
+      display: flex;
+      flex-direction: column;
+
+      .menu-toggle {
+        align-self: flex-start;
+        margin: var(--menu-top) 1rem 0.5rem ~'max(1rem, env(safe-area-inset-left))';
+      }
+
+      nav {
+        min-height: 0;
+        overflow-y: auto;
+      }
+    }
+
+    > .client,
+    > .canvasdom {
+      grid-row: 2;
+    }
+
+    > .page {
+      grid-area: 3 / 1;
+      overflow-y: auto;
+    }
+
+    .closer {
+      position: fixed;
+      top: var(--menu-top);
+      right: var(--menu-right);
+      z-index: 101;
+    }
+
+    body.chat-route &,
+    &:has(.worldmap, > header.expanded) {
+      grid-template-rows: auto 0 minmax(0, 1fr);
+
+      > .client,
+      > .canvasdom {
+        visibility: hidden;
+      }
+    }
+  }
+
+  header.menu :is(.menu-toggle, .pane-logo),
+  header.menu input[type='search'],
+  .chat-page input,
+  .closer,
+  .voxels-map-nav button,
+  &:not(.floor) .interact-bar button {
+    box-sizing: border-box;
+    min-width: 44px;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+  }
+
+  header.menu nav :is(li > a, summary),
+  .radar a,
+  .settings label,
+  .map-for-sale-cta {
+    display: flex;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .settings input[type='checkbox'] {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  .interact-popout li {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+
+  .EmoteList ul {
+    grid-template-columns: repeat(5, 1fr);
+    li {
+      justify-content: center;
+    }
+  }
+
+  // Split view only has half a screen above the toolbar.
+  &:not(.floor) .canvasdom:has(.interact-popout) {
+    z-index: 102;
+
+    .interact-popout {
+      position: fixed;
+      top: var(--menu-top);
+      right: var(--menu-right);
+      left: auto;
+      bottom: auto;
+      .popout-close {
+        top: 0;
+        right: 0;
+      }
+      section.emote {
+        max-height: ~'min(24rem, calc(100dvh - 1rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)))';
+      }
+      &::after {
+        display: none;
+      }
+    }
+  }
+
+  // Only the choices scroll. Keep them out of the close button's hit area.
+  .interact-popout section.emote {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    overflow: hidden;
+
+    h2 {
+      min-height: 2rem;
+    }
+
+    .AnimateList,
+    .EmoteList {
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+  }
+}
+
 // The phone dock has its own chat. Keep the world toolbar out of the tab order.
 body:has(> [data-showbox-dock]) .canvasdom div.chat {
   display: none;
 }
 
-// Aside bottom bar
-
 @media (pointer: coarse) and (orientation: landscape) {
-  body.chat-route main:not(.quest):not(.world-error) {
+  body.chat-route main:not(.mobile):not(.quest):not(.world-error) {
     grid-template-rows: 0 auto minmax(0, 1fr);
 
     > .client,

@@ -68,7 +68,7 @@ export class SettingsUI extends Component<Props, State> {
       graphic: this.graphicsEngine.getSettings(),
       fov: this.fov.value,
       minimap: this.minimap,
-      showMinimapSettings: true,
+      showMinimapSettings: !isMobile(),
       // we reverse the value as higher values are lower sensitivities
       mouseSensitivityPercentage: toReversedPercentage(this.cameraSettings.angularSensitivity, MIN_SENSITIVITY, MAX_SENSITIVITY),
       voiceEnabled: voiceSettings.enabled,
@@ -397,14 +397,15 @@ export class SettingsUI extends Component<Props, State> {
               </>
             )}
 
-            <dt>Show chat</dt>
+            {toggleLabel('show-chat', 'Show chat')}
             <dd>
-              <input type="checkbox" onChange={(e) => this.onToggleChat(e.target as HTMLInputElement)} checked={chatSettings.enabled} />
+              <input id="show-chat" type="checkbox" onChange={(e) => this.onToggleChat(e.target as HTMLInputElement)} checked={chatSettings.enabled} />
             </dd>
 
-            <dt>Show ghosts</dt>
+            {toggleLabel('show-ghosts', 'Show ghosts')}
             <dd>
               <input
+                id="show-ghosts"
                 type="checkbox"
                 onChange={(e) => {
                   ghostSettings.enabled = (e.target as HTMLInputElement).checked
@@ -414,9 +415,9 @@ export class SettingsUI extends Component<Props, State> {
               />
             </dd>
 
-            <dt>Dark mode</dt>
+            {toggleLabel('dark-mode', 'Dark mode')}
             <dd>
-              <input type="checkbox" onChange={(e) => this.onToggleDark(e.target as HTMLInputElement)} checked={this.state.darkMode} />
+              <input id="dark-mode" type="checkbox" onChange={(e) => this.onToggleDark(e.target as HTMLInputElement)} checked={this.state.darkMode} />
             </dd>
           </dl>
         </section>
@@ -467,6 +468,10 @@ export class SettingsUI extends Component<Props, State> {
       </section>
     )
   }
+}
+
+function toggleLabel(id: string, name: string) {
+  return <dt>{isMobile() ? <label for={id}>{name}</label> : name}</dt>
 }
 
 function VolumeControl({ channel, settingsUI, label, minVolume, maxVolume }: { channel: AudioChannel; settingsUI: SettingsUI; label: string; minVolume?: number | undefined; maxVolume?: number | undefined }) {
