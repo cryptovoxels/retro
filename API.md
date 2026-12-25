@@ -733,7 +733,7 @@ Chat uses this to turn every sender into an avatar in one hit. Exact match, case
 
 Wearables this wallet can wear or authored
 
-Merge of (1) Alchemy holdings on known collection contracts, (2) `is_free` wearables, (3) wearables this wallet authored including unminted drafts. Dedupe by collection_id + token_id (drafts by uuid).
+Combines wallet holdings on known Ethereum and Polygon collections, free wearables and items this wallet authored, including unminted drafts. Only a positive wallet balance sets `is_owned` to true. The same item can be both owned and free. Dedupes by collection_id and token_id (drafts by UUID).
 
 **parameters**
 
@@ -743,6 +743,7 @@ Merge of (1) Alchemy holdings on known collection contracts, (2) `is_free` weara
 
 - `200` object
   - `success` boolean
+  - `ownership_incomplete` boolean: True if any collection batch or page of wallet holdings could not be checked. Verified holdings are still included.
   - `assets` array of [`Wearable`](#wearable)
 
 ### GET /api/avatars/{wallet}/wearables
@@ -1963,6 +1964,7 @@ A wearable collectible.
 - `custom_attributes` object or null
 - `offer_prices` object or null
 - `issues` integer or null: How many were minted.
+- `is_owned` boolean: On the avatar assets route, true if this wallet holds the token on its collection's chain.
 - `is_free` boolean
 - `hash` string or null
 - `suppressed` boolean

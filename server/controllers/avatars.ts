@@ -30,7 +30,7 @@ export default function AvatarsController(db: Db, passport: PassportStatic, app:
   // Avatars
 
   app.get('/api/avatars/:wallet/assets', cache('5 seconds'), async (req, res) => {
-    const wallet = req.params.wallet
+    const wallet = req.params.wallet?.toLowerCase()
     if (!wallet) {
       res.status(400).json({ success: false, assets: [] })
       return
@@ -109,7 +109,7 @@ export default function AvatarsController(db: Db, passport: PassportStatic, app:
       [],
     )
 
-    const contracts = await db.query('sql/avatar/collection-addresses', `select address, chainid from collections where address is not null`, [])
+    const contracts = await db.query('sql/avatar/collection-addresses', `select distinct lower(address) as address, chainid from collections where address is not null`, [])
 
     const byChain: Record<number, string[]> = { 1: [], 137: [] }
     for (const row of contracts.rows) {
@@ -120,13 +120,17 @@ export default function AvatarsController(db: Db, passport: PassportStatic, app:
       }
     }
 
-    const alchemyOwned: any[] = []
+    const balances = new Map<string, number>()
+    let incomplete = false
     if (ethers.isAddress(wallet)) {
       for (const chain of [1, 137] as const) {
         const addrs = byChain[chain]
         if (!addrs.length) continue
         const key = chain === 1 ? process.env.ALCHEMY_ETH_API_KEY : process.env.ALCHEMY_MATIC_API_KEY
-        if (!key) continue
+        if (!key) {
+          incomplete = true
+          continue
+        }
         const host = chain === 1 ? 'eth-mainnet' : 'polygon-mainnet'
         // Alchemy caps contractAddresses at 45 per request
         for (let i = 0; i < addrs.length; i += 45) {
@@ -134,30 +138,32 @@ export default function AvatarsController(db: Db, passport: PassportStatic, app:
           const params = new URLSearchParams({ owner: wallet, withMetadata: 'false' })
           for (const a of batch) params.append('contractAddresses[]', a)
           try {
-            const p = await fetch(`https://${host}.g.alchemy.com/v2/${key}/getNFTs/?${params}`)
-            const j = (await p.json()) as { ownedNfts?: any[] }
-            for (const nft of j.ownedNfts || []) {
-              const contract = (nft.contract?.address || '').toLowerCase()
-              const tokenIdRaw = nft.id?.tokenId ?? nft.tokenId
-              let tokenId = NaN
-              if (typeof tokenIdRaw === 'string') {
-                tokenId = tokenIdRaw.startsWith('0x') ? parseInt(tokenIdRaw, 16) : parseInt(tokenIdRaw, 16)
-              } else {
-                tokenId = Number(tokenIdRaw)
+            const pages = new Set<string>()
+            while (true) {
+              const response = await fetch(`https://${host}.g.alchemy.com/nft/v3/${key}/getNFTsForOwner?${params}`)
+              if (!response.ok) throw Error('Could not load holdings')
+              const { ownedNfts, pageKey } = await response.json()
+              for (const nft of ownedNfts) {
+                const contract = (nft.contract?.address ?? nft.contractAddress)?.toLowerCase()
+                const token = nft.tokenId ?? nft.id?.tokenId
+                const quantity = Number(nft.balance ?? 1)
+                if (!contract || token == null || token === '' || !Number.isSafeInteger(Number(token)) || !(quantity > 0)) continue
+                balances.set(`${chain}:${contract}:${Number(token)}`, quantity)
               }
-              if (!contract || isNaN(tokenId)) continue
-              const qty = parseInt(String(nft.balance ?? '1'), 10) || 1
-              alchemyOwned.push({ contract, tokenId, quantity: qty, chain })
+              if (!pageKey) break
+              if (pages.has(pageKey)) throw Error('Repeated holdings page')
+              pages.add(pageKey)
+              params.set('pageKey', pageKey)
             }
           } catch {
-            // fail soft - authored + free still return
+            incomplete = true
           }
         }
       }
     }
 
     const joined: any[] = []
-    if (alchemyOwned.length) {
+    if (balances.size) {
       // Join one query: all wearables with an address
       const minted = await db.query(
         'sql/avatar/assets-by-contracts',
@@ -192,13 +198,9 @@ export default function AvatarsController(db: Db, passport: PassportStatic, app:
         `,
         [],
       )
-      const lookup = new Map<string, any>()
       for (const row of minted.rows) {
-        lookup.set(`${String(row.collection_address).toLowerCase()}:${row.token_id}`, row)
-      }
-      for (const o of alchemyOwned) {
-        const row = lookup.get(`${o.contract}:${o.tokenId}`)
-        if (row) joined.push({ ...row, quantity: o.quantity })
+        const quantity = balances.get(`${Number(row.chain_id) || 1}:${row.collection_address.toLowerCase()}:${row.token_id}`)
+        if (quantity) joined.push({ ...row, quantity, is_owned: true })
       }
     }
 
@@ -207,7 +209,7 @@ export default function AvatarsController(db: Db, passport: PassportStatic, app:
       const key = row.token_id == null ? `draft:${row.id}` : `${row.collection_id}:${row.token_id}`
       const prev = byKey.get(key)
       if (!prev) {
-        byKey.set(key, { ...row, quantity: row.quantity ?? 1 })
+        byKey.set(key, { is_owned: false, ...row, quantity: row.quantity ?? 1 })
         return
       }
       byKey.set(key, {
@@ -221,7 +223,7 @@ export default function AvatarsController(db: Db, passport: PassportStatic, app:
     for (const row of joined) put(row)
     for (const row of authored.rows) put(row)
 
-    res.status(200).json({ success: true, assets: [...byKey.values()] })
+    res.status(200).json({ success: true, assets: [...byKey.values()], ownership_incomplete: incomplete })
   })
 
   app.get('/api/wearables/free.json', cache('60 seconds'), async (_req, res) => {

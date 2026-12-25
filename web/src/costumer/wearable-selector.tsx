@@ -1,9 +1,8 @@
 import { Component } from 'preact'
 import { debounce } from 'lodash'
-import { fetchUsersCollectiblesData } from '../../../common/helpers/collections-helpers'
+import cachedFetch from '../helpers/cached-fetch'
 import { app } from '../state'
 import { Attachment } from './index'
-import { wearablesForBone } from './bone-wearables'
 import WearableIcon from '../components/wearable-icon'
 
 type WearableRow = { id: string; name: string; is_free: boolean }
@@ -18,28 +17,24 @@ interface Props {
 interface State {
   query: string
   open: boolean
-  owned: WearableRow[]
-  free: WearableRow[]
-  freeLoaded: boolean
+  owned: WearableRow[] | null
+  incomplete: boolean
+  free: WearableRow[] | null
   freeSearch: WearableRow[] | null
   mode: Mode
-  loading: boolean
-}
-
-function toRow(w: { id?: string | null; name?: string | null; is_free?: boolean }): WearableRow {
-  return { id: String(w.id || ''), name: w.name || '', is_free: !!w.is_free }
 }
 
 export default class WearableSelector extends Component<Props, State> {
+  private wallet = app.state.wallet
+
   state: State = {
     query: '',
     open: true,
-    owned: [],
-    free: [],
-    freeLoaded: false,
+    owned: null,
+    incomplete: false,
+    free: null,
     freeSearch: null,
     mode: 'owned',
-    loading: true,
   }
 
   componentDidMount() {
@@ -47,85 +42,71 @@ export default class WearableSelector extends Component<Props, State> {
   }
 
   componentDidUpdate(prev: Props) {
-    if (prev.bone !== this.props.bone) {
-      this.setState({ query: '', free: [], freeLoaded: false, freeSearch: null })
+    if (this.wallet !== app.state.wallet) {
+      this.wallet = app.state.wallet
       void this.loadOwned()
+    }
+    if (prev.bone !== this.props.bone) {
+      this.setState({ query: '', free: null, freeSearch: null })
+      if (this.state.mode === 'free') void this.loadFree()
     }
   }
 
   loadOwned = async () => {
-    this.setState({ loading: true })
-    const wallet = app.state.wallet
-    const raw = wallet ? await fetchUsersCollectiblesData(wallet) : []
-    const owned = wearablesForBone(this.props.bone, raw).map(toRow)
-    if (owned.length === 0) {
-      await this.loadFree(true)
-      return
+    const wallet = this.wallet
+    this.setState({ owned: null, incomplete: false, query: '', mode: 'owned' })
+    if (!wallet) return this.setMode('free')
+    let owned: WearableRow[] = []
+    let incomplete = false
+    try {
+      const res = await cachedFetch(`/api/avatars/${wallet.toLowerCase()}/assets`, undefined, 5)
+      const data = await res.json()
+      owned = data.assets.filter((w: any) => w.is_owned === true && w.quantity > 0)
+      incomplete = !!data.ownership_incomplete
+    } catch {
+      incomplete = true
     }
-    this.setState({ owned, mode: 'owned', loading: false })
+    if (wallet !== this.wallet) return
+    this.setState({ owned, incomplete })
+    if (!owned.length && this.state.mode === 'owned') this.setMode('free')
   }
 
-  loadFree = async (fromEmptyOwned = false) => {
-    if (!fromEmptyOwned) {
-      this.setState({ loading: true })
+  loadFree = async (query = '') => {
+    const { bone } = this.props
+    const path = query ? `search?q=${encodeURIComponent(query)}` : `suggest?bone=${encodeURIComponent(bone)}`
+    let items: WearableRow[] = []
+    try {
+      const res = await cachedFetch(`/api/wearables/${path}`)
+      const { wearables } = await res.json()
+      items = wearables.filter((w: WearableRow) => w.is_free)
+    } catch {
+      // Leave the other tab usable if the free catalog is unavailable.
     }
-    const res = await fetch(`/api/wearables/suggest?bone=${encodeURIComponent(this.props.bone)}`)
-    if (!res.ok) {
-      this.setState({ loading: false, freeLoaded: true, mode: 'free' })
-      return
-    }
-    const { wearables } = await res.json()
-    const free = (wearables as WearableRow[]).filter((w) => w.is_free)
-    this.setState({
-      free,
-      freeLoaded: true,
-      freeSearch: null,
-      mode: 'free',
-      loading: false,
-    })
+    if (bone !== this.props.bone) return
+    if (!query) this.setState({ free: items })
+    else if (this.state.query.trim() === query) this.setState({ freeSearch: items })
   }
 
   setMode = (mode: Mode) => {
-    if (mode === 'free' && !this.state.freeLoaded) {
-      void this.loadFree()
-      return
-    }
     this.setState({ mode, query: '', freeSearch: null })
+    if (mode === 'free' && !this.state.free) void this.loadFree()
   }
 
-  searchFree = debounce(async (q: string) => {
-    this.setState({ loading: true })
-    const res = await fetch(`/api/wearables/search?q=${encodeURIComponent(q)}`)
-    if (!res.ok) {
-      this.setState({ loading: false })
-      return
-    }
-    const { wearables } = await res.json()
-    const freeSearch = (wearables as WearableRow[]).filter((w) => w.is_free)
-    this.setState({ freeSearch, loading: false })
-  }, 300)
+  searchFree = debounce(this.loadFree, 300)
 
   onInput = (e: Event) => {
-    const q = (e.currentTarget as HTMLInputElement).value
-    this.setState({ query: q })
-    if (this.state.mode === 'free' && q) {
-      this.searchFree(q)
-    } else {
-      this.setState({ freeSearch: null })
-    }
+    const query = (e.currentTarget as HTMLInputElement).value
+    this.setState({ query, freeSearch: null })
+    if (this.state.mode === 'free' && query.trim()) this.searchFree(query.trim())
   }
 
   render() {
     const { attachment } = this.props
-    const { query, open, owned, free, freeSearch, mode, loading } = this.state
+    const { query, open, owned, free, freeSearch, mode, incomplete } = this.state
     const q = query.trim().toLowerCase()
 
-    let items: WearableRow[] = []
-    if (mode === 'owned') {
-      items = q ? owned.filter((w) => w.name.toLowerCase().includes(q)) : owned
-    } else {
-      items = q ? (freeSearch ?? []) : free
-    }
+    const showingOwned = mode === 'owned'
+    const items = showingOwned ? (q ? owned?.filter((w) => w.name?.toLowerCase().includes(q)) : owned) : q ? freeSearch : free
 
     const grid = (list: WearableRow[]) =>
       list.map((w) => (
@@ -138,7 +119,7 @@ export default class WearableSelector extends Component<Props, State> {
     return (
       <div class="wearable-selector">
         <div class="f">
-          {owned.length > 0 && (
+          {this.wallet && (
             <button type="button" aria-pressed={mode === 'owned'} onClick={() => this.setMode('owned')}>
               owned
             </button>
@@ -155,14 +136,15 @@ export default class WearableSelector extends Component<Props, State> {
         </div>
         {open && (
           <div class="wearable-selector-grid">
-            {loading && <span>loading...</span>}
-            {!loading && items.length > 0 && (
+            {!items && <span>loading...</span>}
+            {showingOwned && incomplete && <span>Could not load all owned wearables.</span>}
+            {items && items.length > 0 && (
               <>
                 <h4>{mode === 'owned' ? 'owned' : 'free'}</h4>
                 <ul>{grid(items)}</ul>
               </>
             )}
-            {!loading && items.length === 0 && <span>{mode === 'owned' ? 'no wearables for this slot' : 'no results'}</span>}
+            {items?.length === 0 && !(showingOwned && incomplete) && <span>{showingOwned && !q ? 'no owned wearables' : 'no results'}</span>}
           </div>
         )}
       </div>
