@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { signal } from '@preact/signals'
 import CostumeTool from '../src/tools/costume'
+import { Animations, AvatarAnimations } from '../src/avatar-animations'
 
 vi.mock('../src/store', () => ({ uiPane: signal(undefined) }))
 
@@ -77,6 +78,18 @@ it('restores costume, camera and movement when editing is cancelled', () => {
   expect(controls.camera.orbit).toBe(false)
   expect(avatar.animationOverride).toBe(null)
   expect(controls.orbitControl).toBe(null)
+})
+
+it('restarts idle once when leaving the costume pose without moving', () => {
+  const animations = new AvatarAnimations()
+  const idle = { name: 'Idle', start: vi.fn(), stop: vi.fn() }
+  animations.animationGroups = [idle as any]
+  animations.set(Animations.Idle)
+  animations.set(Animations.Tpose)
+  animations.set(Animations.Idle)
+  animations.set(Animations.Idle)
+  expect(idle.start).toHaveBeenCalledTimes(2)
+  expect(idle.stop).toHaveBeenCalledTimes(1)
 })
 
 it('converts a gizmo move back into bone-local coordinates', () => {
