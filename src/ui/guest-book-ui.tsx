@@ -1,17 +1,19 @@
-import { Component, ComponentChildren, Fragment, render } from 'preact'
+import { isAddress } from 'ethers'
+import { Component, Fragment, render } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { getAvatarNameFromWallet } from '../../common/helpers/apis'
 import { pluralize } from '../../common/helpers/english-helper'
 import { openDialog } from '../../common/helpers/ui-helpers'
-import { copyTextToClipboard } from '../../common/helpers/utils'
+import { copyTextToClipboard, shorterWallet } from '../../common/helpers/utils'
 import { PanelType } from '../../web/src/components/panel'
+import cachedFetch, { invalidateUrl } from '../../web/src/helpers/cached-fetch'
+import { giftChains, giftWearable } from '../../web/src/helpers/gift-wearable'
 import { app, AppEvent } from '../../web/src/state'
-import GuestBook from '../features/guest-book'
-import type Parcel from '../parcel'
+import type GuestBook from '../features/guest-book'
+
 interface Props {
   onClose?: (e: MouseEvent) => void
   guestBook: GuestBook
-  scene: BABYLON.Scene
 }
 
 interface State {
@@ -34,10 +36,6 @@ export class GuestBookUi extends Component<Props, State> {
     }
   }
 
-  get connector() {
-    return window.connector
-  }
-
   get guestBookFeature() {
     return this.props.guestBook as GuestBook
   }
@@ -53,20 +51,12 @@ export class GuestBookUi extends Component<Props, State> {
     return !!this.wallets.find((w) => app.state.wallet && w.toLowerCase() === app.state.wallet.toLowerCase())
   }
 
-  get signature() {
-    return this.guestBookFeature?.description.signature_text
-  }
-
   get wallets() {
     return this.state.wallets
   }
 
   get walletsCount() {
     return this.wallets?.length || 0
-  }
-
-  currentParcel = () => {
-    return this.connector.currentParcel()
   }
 
   componentDidMount() {
@@ -78,7 +68,7 @@ export class GuestBookUi extends Component<Props, State> {
     }
 
     /**
-     * GuestBookUi.namesByWallet is set by WalletBox on name fetch.
+     * GuestBookUi.namesByWallet is set by Signer on name fetch.
      * This is to avoid spamming of name queries on re-open
      */
   }
@@ -137,41 +127,29 @@ export class GuestBookUi extends Component<Props, State> {
 
   render() {
     return (
-      <dialog className="-auto-height -small-width">
+      <div style="display: flex; flex-direction: column; gap: 1rem">
         <header>
-          <h3>{this.parcelName}: Guest book</h3>
-          <button className="close" onClick={this.props.onClose}>
+          <h3 style="margin: 0; padding-right: 1rem">Guest book</h3>
+          <button className="close" aria-label="Close" onClick={this.props.onClose}>
             &times;
           </button>
-        </header>
-        <p>
-          This guest book currently has {this.walletsCount} {pluralize(this.walletsCount, 'signature')}.
-        </p>
-        <section className="Panel">
-          <div style="align-self: center;margin: 5px;">
-            {app.signedIn ? (
-              this.hasUserSigned ? (
-                <p>You have signed this guest book</p>
-              ) : (
-                <Fragment>
-                  <button onClick={() => this.signGuestBook()}>
-                    Sign this guest book <br /> {!!this.guestBookFeature.signChatCommandEnabled && <small>You can sign this Guestbook with the "/sign" command</small>}
-                  </button>
-                </Fragment>
-              )
-            ) : (
-              <p>Sign-in to sign this guest-book</p>
-            )}
+          <div style="overflow-wrap: anywhere">
+            {this.parcelName} &middot; {this.walletsCount} {pluralize(this.walletsCount, 'signature')}
           </div>
-          <Signers wallets={this.wallets} currentParcel={this.currentParcel} cleanBook={this.cleanBook} scene={this.props.scene} />
-        </section>
-      </dialog>
+        </header>
+        {!app.signedIn ? (
+          <span>Sign in to add your name</span>
+        ) : (
+          !this.hasUserSigned && <input type="button" disabled={this.state.signing} value={this.state.signing ? 'Signing...' : 'Sign guest book'} onClick={() => this.signGuestBook()} />
+        )}
+        {!!this.walletsCount && <Signers key={app.state.wallet || ''} wallets={this.wallets} book={this.guestBookFeature} cleanBook={this.cleanBook} />}
+      </div>
     )
   }
 }
 
-export function toggleGuestBookUi(guestBook: GuestBook, scene: BABYLON.Scene) {
-  if (GuestBookUi.currentElement) {
+export function toggleGuestBookUi(guestBook: GuestBook) {
+  if (GuestBookUi.currentElement?.isConnected) {
     render(null, GuestBookUi.currentElement)
     GuestBookUi.currentElement.remove()
     GuestBookUi.currentElement = null!
@@ -180,6 +158,7 @@ export function toggleGuestBookUi(guestBook: GuestBook, scene: BABYLON.Scene) {
     }
   } else {
     const { el, close } = openDialog('pointer-lock-close')
+    el.style.cssText = 'width: 30rem; min-width: 0; max-width: calc(100vw - 4rem)'
     GuestBookUi.currentElement = el
 
     const onClose = () => {
@@ -187,87 +166,157 @@ export function toggleGuestBookUi(guestBook: GuestBook, scene: BABYLON.Scene) {
       close()
     }
 
-    render(<GuestBookUi onClose={onClose} guestBook={guestBook} scene={scene} />, el)
+    render(<GuestBookUi onClose={onClose} guestBook={guestBook} />, el)
   }
 }
 
-function Signers(props: { wallets: string[]; currentParcel: () => Parcel | undefined; cleanBook: () => void; scene: BABYLON.Scene }) {
-  const { wallets, currentParcel, cleanBook } = props
+function Signers({ wallets, book, cleanBook }: { wallets: string[]; book: GuestBook; cleanBook: () => void }) {
+  const owner = app.state.wallet?.toLowerCase()
+  const canGift = book.parcel.canEdit && owner && isAddress(owner)
+  const [recipient, pick] = useState('')
+  const [items, setItems] = useState<any[]>([])
+  const [notice, setNotice] = useState('')
+  const [id, select] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [sent, setSent] = useState<Record<string, string>>({})
+  const item = items.find((w) => w.id === id)
 
-  const names = GuestBookUi.namesByWallet
+  async function choose(wallet: string) {
+    select('')
+    if (recipient === wallet) return pick('')
+    pick(wallet)
+    if (items.length || busy) return
+    setBusy(true)
+    setNotice('Loading wearables...')
+    try {
+      const res = await cachedFetch(`/api/avatars/${owner}/assets`, undefined, 5)
+      const { assets, ownership_incomplete } = await res.json()
+      const owned = assets.filter((w: any) => w.is_owned && w.quantity > 0 && giftChains[w.chain_id] && w.token_id != null && isAddress(w.collection_address))
+      setItems(owned)
+      setNotice(ownership_incomplete ? 'Some wearables could not be loaded.' : owned.length ? '' : 'No wearables to gift.')
+    } catch {
+      setNotice('Could not load your wearables.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
-  const parcel = currentParcel()
+  async function gift() {
+    const to = recipient.toLowerCase()
+    if (!canGift || busy || !item?.quantity || to === owner || sent[to]) return
+    if (!book.verifySignature(recipient, book.signatures[recipient])) return app.showSnackbar('This signature is no longer valid.', PanelType.Warning)
+    const network = giftChains[item.chain_id]
+    if (!confirm(`Send one ${item.name || 'wearable'} (#${item.token_id}) on ${network}?\n\nTo ${to}\n\nThis transfers your copy and costs gas.`)) return
+    setBusy(true)
+    try {
+      const quantity = await giftWearable(item, to)
+      setItems(items.map((w) => (w === item ? { ...w, quantity } : w)))
+      setSent({ ...sent, [to]: item.name || 'Wearable' })
+      pick('')
+      invalidateUrl(`/api/avatars/${owner}/assets*`)
+      invalidateUrl(`/api/avatars/${to}/assets*`)
+      app.showSnackbar('Gift sent.', PanelType.Success)
+    } catch (e: any) {
+      if (e?.code !== 'ACTION_REJECTED') app.showSnackbar(e?.shortMessage || e?.message || 'Could not send gift.', PanelType.Warning)
+    } finally {
+      setBusy(false)
+    }
+  }
 
-  const copyToClipBoard = () => {
-    console.log(wallets)
-    const exportText = wallets.join(',')
+  const copyWallets = () => {
     copyTextToClipboard(
-      exportText,
-      () => {
-        app.showSnackbar('Wallets copied !')
-      },
-      () => {
-        app.showSnackbar('Could not copy')
-      },
+      wallets.join(','),
+      () => app.showSnackbar('Wallets copied.'),
+      () => app.showSnackbar('Could not copy wallets.'),
     )
   }
 
   return (
-    <div className="WalletBoxes">
-      <div className="ScrollPane">
-        <ul className="wallets-lists">
-          {wallets &&
-            wallets.map((wallet) => {
-              return <WalletBox wallet={wallet} username={names[wallet]} scene={props.scene}></WalletBox>
+    <>
+      <div style="max-height: max(14rem, 40vh); overflow: auto">
+        <table>
+          <thead>
+            <tr>
+              <th>name</th>
+              <th>wallet</th>
+              {canGift && <th aria-label="Gift" style="width: 4rem" />}
+            </tr>
+          </thead>
+          <tbody>
+            {wallets.map((wallet) => {
+              const to = wallet.toLowerCase()
+              return (
+                <Fragment key={wallet}>
+                  <tr>
+                    <td style="overflow-wrap: anywhere; padding-right: 1rem">
+                      <Signer wallet={wallet} />
+                      {to === owner && ' (you)'}
+                    </td>
+                    <td title={wallet} style="white-space: nowrap; padding-right: 1rem">
+                      {shorterWallet(wallet, 14)}
+                    </td>
+                    {canGift && (
+                      <td style="text-align: right">
+                        {to !== owner && (sent[to] ? <span title={sent[to]}>Sent</span> : <input type="button" value={recipient === wallet ? 'Cancel' : 'Gift'} disabled={busy} onClick={() => choose(wallet)} />)}
+                      </td>
+                    )}
+                  </tr>
+                  {canGift && recipient === wallet && (
+                    <tr>
+                      <td colSpan={3} ref={(el) => el?.scrollIntoView?.({ block: 'nearest' })}>
+                        {notice && <div>{notice}</div>}
+                        {!!items.length && (
+                          <div class="f">
+                            <select aria-label="Wearable to gift" style="width: 0; min-width: 100%" value={id} disabled={busy} onChange={(e) => select(e.currentTarget.value)}>
+                              <option value="">Choose a wearable</option>
+                              {items.map((w) => (
+                                <option key={w.id} value={w.id} disabled={!w.quantity}>
+                                  {w.name || 'Wearable'} #{w.token_id} - {w.collection_name} ({giftChains[w.chain_id]})
+                                </option>
+                              ))}
+                            </select>
+                            {item && (
+                              <div style="display: flex; justify-content: space-between; align-items: center">
+                                <span>
+                                  {item.quantity} left on {giftChains[item.chain_id]}
+                                </span>
+                                <input type="button" value={busy ? 'Sending...' : 'Send one'} disabled={busy || !item.quantity} onClick={gift} />
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              )
             })}
-        </ul>
+          </tbody>
+        </table>
       </div>
-      {!!wallets.length && (
-        <div className="Center -no-flex">
-          <button onClick={cleanBook} title="Clean the guest book">
-            Reset Book
-          </button>
-
-          <button onClick={copyToClipBoard} title="Copy all addresses separated by a comma">
-            Copy to clipboard
-          </button>
-        </div>
-      )}
-    </div>
+      <div style="display: flex; justify-content: space-between; align-items: start">
+        <input type="button" value="Copy all wallets" onClick={copyWallets} />
+        {book.parcel.canEdit && (
+          <details>
+            <summary>manage book</summary>
+            <input type="button" disabled={busy} value="Reset book" onClick={cleanBook} />
+          </details>
+        )}
+      </div>
+    </>
   )
 }
 
-function WalletBox(props: { wallet: string; username?: string; children?: ComponentChildren; scene: BABYLON.Scene }) {
-  const { wallet, username } = props
-  const connector = window.connector
-
-  const [name, setName] = useState<string | null>(username || null)
-
-  const getName = async (cachebust = false) => {
-    const name = await getAvatarNameFromWallet(wallet, cachebust)
-    setName(name)
-    GuestBookUi.namesByWallet[wallet] = name
-  }
+function Signer({ wallet }: { wallet: string }) {
+  const [name, setName] = useState(GuestBookUi.namesByWallet[wallet])
 
   useEffect(() => {
-    if (!name) {
-      getName(true)
-    }
+    if (!name)
+      getAvatarNameFromWallet(wallet, true).then((value) => {
+        GuestBookUi.namesByWallet[wallet] = value
+        setName(value)
+      })
   }, [wallet])
 
-  const getAvatar = (wallet: string) => {
-    if (!connector) {
-      return null
-    }
-    return connector?.findAvatarByWallet(wallet)
-  }
-
-  return (
-    <li key={wallet} className="wallet-box">
-      <div className="wallet-container">
-        <div>{name || wallet}</div>
-        {!!props.children && props.children}
-      </div>
-    </li>
-  )
+  return <>{name || 'Unnamed'}</>
 }
