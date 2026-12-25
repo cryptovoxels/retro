@@ -311,22 +311,13 @@ export default class Parcel extends TypedEventTarget<ParcelEventMap> {
     return [this.owner, ...(this.parcel_users?.filter((pu) => pu.role == 'owner').map((pu) => pu.owner) || [])]
   }
 
+  private get isBuilder() {
+    const wallet = window.user?.wallet?.toLowerCase()
+    return !!wallet && [...this.contributors, ...this.owners].some((w) => w?.toLowerCase().trim() === wallet)
+  }
+
   get canEdit(): boolean {
-    if (app.isAdmin()) {
-      return true
-    }
-
-    if (this.sandbox) {
-      return true
-    }
-
-    const userWallet = window.user?.wallet?.toLowerCase()
-    if (userWallet) {
-      const canEditList = [...this.contributors, ...this.owners].map((x) => (x ? x.toLowerCase().trim() : '')).filter((x) => typeof x === 'string' && x.trim())
-      if (canEditList.find((w) => userWallet === w)) {
-        return true
-      }
-    }
+    if (app.isAdmin() || this.sandbox || this.isBuilder) return true
 
     // override canEdit if the role has been assigned by the grid socket
     if (this.socketAuth !== undefined) {
@@ -454,8 +445,14 @@ export default class Parcel extends TypedEventTarget<ParcelEventMap> {
     return null
   }
 
+  get localOnly() {
+    if (!this.sandbox) return false
+    if (!this.socketAuth) return !this.isBuilder
+    return this.socketAuth !== 'Owner' && this.socketAuth !== 'Collaborator'
+  }
+
   sendPatch(patch: ParcelPatch) {
-    if (this.sandbox || typeof this.id !== 'number') return
+    if (this.localOnly || typeof this.id !== 'number') return
     this.grid.patchParcel(this.id, patch)
   }
 
@@ -560,6 +557,7 @@ export default class Parcel extends TypedEventTarget<ParcelEventMap> {
       this.palette = patch.palette
       this.refreshPalette()
     }
+    if (patch.tileset !== undefined) this.applyTileset(patch.tileset)
   }
 
   receiveStatePatch(patch: Record<string, Partial<FeatureRecord>>) {
@@ -652,15 +650,16 @@ export default class Parcel extends TypedEventTarget<ParcelEventMap> {
     this.refreshPalette()
   }
 
-  setTileset(tileset: any) {
+  setTileset(tileset: string | false) {
+    this.applyTileset(tileset)
+    this.sendPatch({ tileset })
+  }
+
+  private applyTileset(tileset: string | false) {
     this.tilesetTexture?.dispose()
     this.tilesetTexture = null
-
-    this.tileset = tileset || false
-
-    Object.assign(this.content, { tileset })
-
-    this.sendTileset()
+    this.tileset = tileset || undefined
+    this.content.tileset = tileset
     this.refreshVoxels()
     this.onTileSetUpdate.notifyObservers()
   }
@@ -1113,13 +1112,6 @@ export default class Parcel extends TypedEventTarget<ParcelEventMap> {
         voxels: { positions: fieldChange, value },
       })
     }
-  }
-
-  private sendTileset() {
-    // Send false to force the operational transformer to update the key
-    this.sendPatch({
-      tileset: this.tileset || false,
-    })
   }
 
   private sendBrightness() {

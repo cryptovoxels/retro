@@ -827,7 +827,7 @@ export default class UserInterface extends Component<UserInterfaceProps, UserInt
       case 'edit':
         return <EditPane parcel={nearestEditableParcel} scene={this.props.scene} feature={this.state.feature} editor={this.state.editor} publishAsset={this.state.publishAsset} onClosePublish={this.closePublishAsset} />
       case 'voxels':
-        return nearestEditableParcel ? <CustomizeVoxels parcel={nearestEditableParcel} scene={this.props.scene} /> : null
+        return nearestEditableParcel ? <CustomizeVoxels key={nearestEditableParcel.id} parcel={nearestEditableParcel} /> : null
       case 'parcelSnapshots':
         return <ParcelSnapshots parcel={nearestEditableParcel || undefined} scene={this.props.scene} />
       case 'login':
