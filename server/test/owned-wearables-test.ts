@@ -64,6 +64,7 @@ it('checks every page, keeps token IDs on the right chain and excludes free or a
 })
 
 it('keeps verified results and reports an incomplete inventory if another chain fails', async () => {
+  vi.stubEnv('OPENSEA_APIKEY', undefined)
   vi.stubEnv('ALCHEMY_ETH_API_KEY', 'test')
   vi.stubEnv('ALCHEMY_MATIC_API_KEY', 'test')
   vi.stubGlobal(
@@ -76,4 +77,73 @@ it('keeps verified results and reports an incomplete inventory if another chain 
   const { assets, ownership_incomplete } = await inventory()
   expect(ownership_incomplete).toBe(true)
   expect(assets.filter((a: any) => a.is_owned)).toEqual([{ ...polygon, quantity: 1, is_owned: true }])
+})
+
+it('recovers Polygon after an authorization error without mixing in unrelated tokens or losing Ethereum', async () => {
+  vi.stubEnv('ALCHEMY_ETH_API_KEY', 'eth')
+  vi.stubEnv('ALCHEMY_MATIC_API_KEY', 'matic')
+  vi.stubEnv('OPENSEA_APIKEY', 'backup')
+  const nft = { contract: address, identifier: '10', quantity: 3 }
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ ownedNfts: [{ contractAddress: address, tokenId: '10', balance: '1' }] }))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(
+      Response.json({
+        nfts: [
+          { ...nft, quantity: 0 },
+          { ...nft, contract: '0x' + 'cd'.repeat(20) },
+        ],
+        next: 'next+page',
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ nfts: [nft] }))
+  vi.stubGlobal('fetch', request)
+  const { assets, ownership_incomplete } = await inventory()
+  expect(ownership_incomplete).toBe(false)
+  expect(request).toHaveBeenCalledTimes(4)
+  const [url, options] = request.mock.calls[3]
+  expect(new URL(url).pathname).toBe(`/api/v2/chain/polygon/account/${address}/nfts`)
+  expect(new URL(url).searchParams.get('include_auto_hidden')).toBe('true')
+  expect(new URL(url).searchParams.get('next')).toBe('next+page')
+  expect(options.headers['X-API-KEY']).toBe('backup')
+  expect(assets.filter((a: any) => a.is_owned)).toEqual([
+    { ...item, quantity: 1, is_owned: true, is_free: false },
+    { ...polygon, quantity: 3, is_owned: true },
+  ])
+})
+
+it('keeps partial holdings and warns if the fallback cannot finish a chain with no primary key', async () => {
+  vi.stubEnv('ALCHEMY_ETH_API_KEY', 'test')
+  vi.stubEnv('ALCHEMY_MATIC_API_KEY', undefined)
+  vi.stubEnv('OPENSEA_APIKEY', 'backup')
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ ownedNfts: [] }))
+    .mockResolvedValueOnce(Response.json({ nfts: [{ contract: address, identifier: '10', quantity: 2 }], next: 'cursor' }))
+    .mockResolvedValueOnce(new Response(null, { status: 429 }))
+  vi.stubGlobal('fetch', request)
+  const { assets, ownership_incomplete } = await inventory()
+  expect(ownership_incomplete).toBe(true)
+  expect(assets.filter((a: any) => a.is_owned)).toEqual([{ ...polygon, quantity: 2, is_owned: true }])
+})
+
+it('fills gaps without overwriting a primary balance or counting zero balances', async () => {
+  vi.stubEnv('ALCHEMY_ETH_API_KEY', 'test')
+  vi.stubEnv('ALCHEMY_MATIC_API_KEY', 'test')
+  vi.stubEnv('OPENSEA_APIKEY', 'backup')
+  const nft = { contract: address, identifier: '10', quantity: 1 }
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ ownedNfts: [{ contractAddress: address, tokenId: '10', balance: '3' }], pageKey: 'second' }))
+    .mockRejectedValueOnce(Error('timeout'))
+    .mockResolvedValueOnce(Response.json({ nfts: [nft, { ...nft, identifier: '12', quantity: 0 }, { ...nft, identifier: '16' }] }))
+    .mockResolvedValueOnce(Response.json({ ownedNfts: [] }))
+  vi.stubGlobal('fetch', request)
+  const { assets, ownership_incomplete } = await inventory()
+  expect(ownership_incomplete).toBe(false)
+  expect(assets.filter((a: any) => a.is_owned)).toEqual([
+    { ...item, quantity: 3, is_owned: true, is_free: false },
+    { ...item, token_id: 16, quantity: 1, is_owned: true },
+  ])
 })
