@@ -172,24 +172,8 @@ export class AvatarAnimations {
     }
     this.state = v
 
-    if (this.activeAnimationGroup) {
-      this.activeAnimationGroup.stop()
-    }
-
-    const nextAnimation = this.animationGroups.find((ag) => ag && ag.name === this.name)
-
-    if (!nextAnimation) {
-      return
-    }
-    // if (nextAnimation?.targetedAnimations.length == 0) {
-    //   console.warn(`trying to switch to the '${nextAnimation?.name}' animation that has zero (0) animations`)
-    // }
-
-    if (nextAnimation === this.activeAnimationGroup) {
-      return false
-    }
-
-    this.activeAnimationGroup = nextAnimation
+    this.activeAnimationGroup?.stop()
+    this.activeAnimationGroup = this.animationGroups.find((ag) => ag?.name === this.name)
 
     let speedRatio = 1.0
     // @todo this is not a very elegant way of doing it, change to use the velocity in relation to the forward facing
