@@ -4,6 +4,7 @@ import { VoxelSize } from '../../common/voxels/constants'
 export type Vec3 = { x: number; y: number; z: number }
 
 export const PLAYER_QUERY = (0x0008 << 16) | 0x0001
+export const MAX_DT = 0.05
 
 type Entry = {
   body: RAPIER.RigidBody
@@ -27,7 +28,7 @@ export async function initPhysics() {
 
 export function stepPhysics(dtSec: number) {
   if (!world) return
-  accumulator += Math.min(dtSec, 0.05)
+  accumulator += Math.min(dtSec, MAX_DT)
   while (accumulator >= STEP) {
     world.step()
     accumulator -= STEP
