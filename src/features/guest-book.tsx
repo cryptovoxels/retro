@@ -2,7 +2,7 @@ import { ethers, verifyMessage } from 'ethers'
 import Config from '../../common/config'
 import { GuestBookRecord } from '../../common/messages/feature'
 import { voxImporter } from '../../common/vox-import/vox-import'
-import { provider } from '../../web/src/auth/state-login'
+import { signMessage } from '../../web/src/auth/login-helper'
 import { Position, Rotation, Scale, EditorProps } from '../../web/src/components/editor'
 import Panel from '../../web/src/components/panel'
 import { app } from '../../web/src/state'
@@ -11,27 +11,6 @@ import { toggleGuestBookUi } from '../ui/guest-book-ui'
 import ActionGui from '../ui/gui/action-button-gui'
 import { FeatureMetadata, FeatureTemplate } from './_metadata'
 import { Feature3D } from './feature'
-
-export async function signMessage(wallet: string, message: string): Promise<string | null> {
-  const currentProvider = provider.provider
-  if (!currentProvider) {
-    throw new Error('No provider available')
-  }
-
-  let signature: string | null
-
-  try {
-    signature = (await currentProvider.request({ method: 'personal_sign', params: [message, wallet] })) as any
-  } catch (e) {
-    // User refused to sign.
-    console.error(e)
-    signature = null
-  }
-  if (signature == '0x') {
-    signature = null
-  }
-  return signature
-}
 
 interface GuestBookSharedState {
   signatures: { [wallet: string]: string }
@@ -66,7 +45,7 @@ export default class GuestBook extends Feature3D<GuestBookRecord> {
   }
 
   get signatures() {
-    return this.sharedState['signatures'] || {}
+    return this.sharedState?.signatures || {}
   }
 
   get signatureText() {
@@ -98,7 +77,11 @@ export default class GuestBook extends Feature3D<GuestBookRecord> {
 
   verifySignature(wallet: string, signature: string | undefined) {
     if (!signature) return false
-    return verifyMessage(this.signatureMessage, ethers.Signature.from(signature)).toLowerCase() === wallet.toLowerCase()
+    try {
+      return verifyMessage(this.signatureMessage, ethers.Signature.from(signature)).toLowerCase() === wallet.toLowerCase()
+    } catch {
+      return false
+    }
   }
 
   receiveState(state: GuestBookSharedState) {
@@ -118,7 +101,8 @@ export default class GuestBook extends Feature3D<GuestBookRecord> {
     }
 
     const wallet = app.state.wallet
-    const signature = await signMessage(wallet, this.signatureMessage)
+    if (!window.ethereum) throw new Error('Connect your wallet to sign.')
+    const signature = await signMessage(window.ethereum, wallet, this.signatureMessage)
     if (!signature) {
       // user cancelled signing guestbook or signature
       return false
@@ -129,7 +113,7 @@ export default class GuestBook extends Feature3D<GuestBookRecord> {
     }
 
     // add the user's signature
-    const signatures = this.sharedState.signatures || {}
+    const signatures = this.signatures
     signatures[wallet] = signature
     this.sendState({ signatures })
 
@@ -165,7 +149,7 @@ export default class GuestBook extends Feature3D<GuestBookRecord> {
   }
 
   onClick = () => {
-    toggleGuestBookUi(this, this.scene)
+    toggleGuestBookUi(this)
   }
 
   onTrigger = () => {
