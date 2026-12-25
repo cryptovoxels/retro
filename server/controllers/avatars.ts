@@ -127,37 +127,58 @@ export default function AvatarsController(db: Db, passport: PassportStatic, app:
         const addrs = byChain[chain]
         if (!addrs.length) continue
         const key = chain === 1 ? process.env.ALCHEMY_ETH_API_KEY : process.env.ALCHEMY_MATIC_API_KEY
-        if (!key) {
-          incomplete = true
-          continue
+        const contracts = new Set(addrs)
+        const holdings = async (url: URL, signal: AbortSignal, openSeaKey?: string) => {
+          const pages = new Set<string>()
+          const headers = openSeaKey ? { 'X-API-KEY': openSeaKey } : undefined
+          while (true) {
+            const response = await fetch(url.toString(), { signal, headers })
+            if (!response.ok) throw response
+            const data = await response.json()
+            for (const nft of openSeaKey ? data.nfts : data.ownedNfts) {
+              const contract = (openSeaKey ? nft.contract : (nft.contract?.address ?? nft.contractAddress))?.toLowerCase()
+              const token = openSeaKey ? nft.identifier : (nft.tokenId ?? nft.id?.tokenId)
+              const quantity = Number(openSeaKey ? nft.quantity : (nft.balance ?? 1))
+              if (!contracts.has(contract) || token == null || token === '' || !Number.isSafeInteger(Number(token)) || !(quantity > 0)) continue
+              const id = `${chain}:${contract}:${Number(token)}`
+              if (!balances.has(id)) balances.set(id, quantity)
+            }
+            const next = openSeaKey ? data.next : data.pageKey
+            if (!next) return
+            if (pages.has(next)) throw Error('Repeated holdings page')
+            pages.add(next)
+            url.searchParams.set(openSeaKey ? 'next' : 'pageKey', next)
+          }
         }
         const host = chain === 1 ? 'eth-mainnet' : 'polygon-mainnet'
+        const signal = AbortSignal.timeout(6000)
+        let failed = !key
         // Alchemy caps contractAddresses at 45 per request
-        for (let i = 0; i < addrs.length; i += 45) {
+        for (let i = 0; key && i < addrs.length; i += 45) {
           const batch = addrs.slice(i, i + 45)
           const params = new URLSearchParams({ owner: wallet, withMetadata: 'false' })
           for (const a of batch) params.append('contractAddresses[]', a)
           try {
-            const pages = new Set<string>()
-            while (true) {
-              const response = await fetch(`https://${host}.g.alchemy.com/nft/v3/${key}/getNFTsForOwner?${params}`)
-              if (!response.ok) throw Error('Could not load holdings')
-              const { ownedNfts, pageKey } = await response.json()
-              for (const nft of ownedNfts) {
-                const contract = (nft.contract?.address ?? nft.contractAddress)?.toLowerCase()
-                const token = nft.tokenId ?? nft.id?.tokenId
-                const quantity = Number(nft.balance ?? 1)
-                if (!contract || token == null || token === '' || !Number.isSafeInteger(Number(token)) || !(quantity > 0)) continue
-                balances.set(`${chain}:${contract}:${Number(token)}`, quantity)
-              }
-              if (!pageKey) break
-              if (pages.has(pageKey)) throw Error('Repeated holdings page')
-              pages.add(pageKey)
-              params.set('pageKey', pageKey)
-            }
-          } catch {
-            incomplete = true
+            await holdings(new URL(`https://${host}.g.alchemy.com/nft/v3/${key}/getNFTsForOwner?${params}`), signal)
+          } catch (error) {
+            failed = true
+            if (signal.aborted || (error instanceof Response && [401, 403, 429].includes(error.status))) break
           }
+        }
+        if (!failed) continue
+
+        // One account lookup covers every failed collection batch on this chain.
+        const backup = process.env.OPENSEA_APIKEY
+        if (!backup) {
+          incomplete = true
+          continue
+        }
+        const slug = chain === 1 ? 'ethereum' : 'polygon'
+        const url = new URL(`https://api.opensea.io/api/v2/chain/${slug}/account/${wallet}/nfts?limit=200&include_auto_hidden=true`)
+        try {
+          await holdings(url, AbortSignal.timeout(5000), backup)
+        } catch {
+          incomplete = true
         }
       }
     }
