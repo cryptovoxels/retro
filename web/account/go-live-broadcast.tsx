@@ -39,6 +39,7 @@ import { consumeGuestFreshFromUrl, guestLink, maybeRefreshGuestJwt, shareLink } 
 import { cohostPaneRects, MAX_COHOST_PANES } from '../../common/helpers/cohost-panes'
 import ParcelHelper, { guestQuery, showboxAudiencePlayCoordsFromRecord, showboxFanSharePlayQuery, showboxGuestPlayCoordsFromRecord } from '../../common/helpers/parcel-helper'
 import { avatarName } from '../../common/messages/avatar-ref'
+import { liveInfo } from '../../common/helpers/utils'
 import { Login } from '../src/auth/login'
 import cachedFetch, { invalidateUrl } from '../src/helpers/cached-fetch'
 import { messageList } from '../../src/connector'
@@ -847,8 +848,7 @@ export default function GoLiveBroadcast() {
     }
     const canvas = thumbCanvas.current
     const ctx = canvas.getContext('2d')!
-    const parcelMeta = { id: parcelId, name: parcel?.name, address: parcel?.address }
-    const coord = feature ? showboxAudiencePlayCoordsFromRecord(new ParcelHelper(parcel), feature) : ''
+    const { parcel: parcelMeta, coord } = liveInfo(parcel, fanUrl)
     thumbInterval.current = setInterval(() => {
       try {
         if (isCohost && cohostBag.current?.cohostCanvas) {

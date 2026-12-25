@@ -1,20 +1,24 @@
 import { Component } from 'preact'
+import type { LiveShow } from '../../../common/helpers/utils'
 import { avatarName, type AvatarRef } from '../../../common/messages/avatar-ref'
 import { AvatarIcon, AvatarLink } from './avatar-link'
 import { getParcel, summaryReady } from '../store/index'
 
 type User = { avatar: AvatarRef | null; parcel: number | null }
 
-export default class Radar extends Component<{}, { users: Map<string, User> }> {
-  state = { users: new Map<string, User>() }
+export default class Radar extends Component<{}, { users: Map<string, User>; shows: LiveShow[] }> {
+  state = { users: new Map<string, User>(), shows: [] as LiveShow[] }
   es: EventSource | null = null
 
   componentDidMount() {
     summaryReady.then(() => this.forceUpdate())
     this.es = new EventSource('/api/users/live')
+    this.es.onerror = () => this.setState({ shows: [] })
     this.es.onmessage = (e) => {
       try {
         const msg = JSON.parse(e.data)
+        if (Array.isArray(msg.shows)) this.setState({ shows: msg.shows })
+        if (msg.type === 'shows') return
         this.setState(({ users }) => {
           const next = new Map(users)
           if (msg.type === 'snapshot') {
@@ -36,6 +40,31 @@ export default class Radar extends Component<{}, { users: Map<string, User> }> {
   }
 
   render() {
+    const { shows } = this.state
+    const live = shows.length > 0 && (
+      <ul class="radar" aria-label="live on Showbox" style={{ maxHeight: '6rem', overflowY: 'auto' }}>
+        {shows.map(({ room, name, query }) => (
+          <li key={room}>
+            <a href={`/play?${query}`} style={{ display: 'flex', gap: '0.5rem' }}>
+              <strong style={{ color: 'var(--live)' }}>live</strong>
+              <span title={name} style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {name}
+              </span>
+              watch
+            </a>
+          </li>
+        ))}
+      </ul>
+    )
+    return (
+      <>
+        {live}
+        {this.renderUsers()}
+      </>
+    )
+  }
+
+  renderUsers() {
     const byParcel = new Map<number | null, { uuid: string; avatar: AvatarRef | null }[]>()
     for (const [uuid, u] of this.state.users) {
       const key = u.parcel ?? null

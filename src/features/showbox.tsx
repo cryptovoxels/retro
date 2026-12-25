@@ -42,7 +42,7 @@ import { duckRadio, setRadioBroadcasting, unduckRadio } from '../../web/src/radi
 import { broadcastDockEl, broadcastLiveStartedAt, broadcastShowboxUuid, closeBroadcastSidebar, restoreShowbox } from '../store'
 import { consumeGuestFreshFromUrl, guestLink, inviteUrl, maybeRefreshGuestJwt, shareLink } from '../../common/helpers/guest-pass-client'
 import { cohostPaneRects, MAX_COHOST_PANES } from '../../common/helpers/cohost-panes'
-import { encodeCoords } from '../../common/helpers/utils'
+import { liveInfo } from '../../common/helpers/utils'
 import { ShowboxRecord } from '../../common/messages/feature'
 import { effect } from '@preact/signals'
 import { DataPacket_Kind, type Room, RoomEvent, type RemoteAudioTrack, Track, TrackEvent, createLocalScreenTracks, createLocalTracks, createLocalVideoTrack } from 'livekit-client'
@@ -52,7 +52,7 @@ import { chatLine } from '../../web/src/shard-chat'
 import { messageList } from '../connector'
 import { Position, Rotation, Scale, Behaviours, EditorProps } from '../../web/src/components/editor'
 import { Animations } from '../avatar-animations'
-import { cameraPosition, cameraRotation, setCameraRotation } from '../utils/camera'
+import { setCameraRotation } from '../utils/camera'
 import { emote as emoteParticles } from '../utils/emote'
 import { AudioBus } from '../audio/audio-engine'
 import { SpatialAudio } from '../audio/spatial-audio'
@@ -3039,8 +3039,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     const canvas = this.thumbCanvas
     const ctx = canvas.getContext('2d')!
     const room = this.roomName()
-    const id = this.parcel.id
-    const parcel = { id, name: this.parcel.name, address: this.parcel.address }
+    const { parcel, coord } = liveInfo(this.parcel, audienceShowUrl(this))
     this.thumbInterval = setInterval(() => {
       try {
         if (this.isIntermissionActive()) {
@@ -3065,7 +3064,6 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
           drawVideoCover(ctx, videoEl, 0, 0, THUMB_W, THUMB_H)
         } else return
         const thumbnail = canvas.toDataURL('image/jpeg', 0.2)
-        const coord = encodeCoords({ position: cameraPosition(this.scene), rotation: cameraRotation(this.scene) })
         fetch(`/api/rooms/${room}/thumbnail`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

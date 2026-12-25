@@ -387,11 +387,14 @@ export function showboxAudiencePlayCoordsFromRecord(parcel: Partial<FullParcelRe
 // Fan share links (copy, share sheet, post). Lean boot for watchers: one parcel, close draw.
 export function showboxFanSharePlayQuery(parcel: Partial<FullParcelRecord> | ParcelHelper, feature: { position?: number[] | null; rotation?: number[] | null; scale?: number[] | null }, featureUuid: string): string {
   const coords = showboxAudiencePlayCoordsFromRecord(parcel, feature)
-  const qs = new URLSearchParams({ coords, show: featureUuid, watch: '1', isolate: 'true', distance: 'close' })
   // A 390x844 phone fits the screen at 1.55 widths (70 deg FOV). Extra padding can put fans behind scenery.
   const standoff = Math.min(8, Math.max(SHOWBOX_AUDIENCE_STANDOFF, Math.abs(feature.scale?.[0] || 0) * 1.55))
-  qs.set('portrait', showboxSpawnCoords(parcel, feature, { standoff, lateral: 0 }))
-  return qs.toString()
+  return watchQuery(coords, featureUuid, showboxSpawnCoords(parcel, feature, { standoff, lateral: 0 }))
+}
+
+export function watchQuery(coords: string, show?: string, portrait?: string) {
+  if (!show) return new URLSearchParams({ coords, watch: '1' }).toString()
+  return new URLSearchParams({ coords, show, watch: '1', isolate: 'true', distance: 'close', portrait: portrait || coords }).toString()
 }
 
 // Audience /live homepage links. Mobile gets lean boot: one parcel, close draw.

@@ -60,6 +60,7 @@ test('space womps switch worlds and keep the page in place', async () => {
 })
 
 test('modified clicks and unrelated links keep normal navigation', () => {
+  expect(clickLink('/play?coords=5E,6N&watch=1&show=stage').defaultPrevented).toBe(false)
   expect(clickLink('/parcels/42', { ctrlKey: true }).defaultPrevented).toBe(false)
   expect(clickLink('/womps').defaultPrevented).toBe(false)
   expect(clickLink('https://example.com/parcels/42').defaultPrevented).toBe(false)
