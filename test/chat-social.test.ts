@@ -121,9 +121,13 @@ test('mobile stays in third person across waves and dances until the player stop
   act(() => wave.click())
   expect(wave.textContent).toBe('Waving')
   expect(controls.enterThirdPerson).toHaveBeenCalledOnce()
+  act(() => {
+    vi.advanceTimersByTime(3499)
+  })
+  expect(persona.emote).toBe(Animations.Wave)
   expect(controls.enterFirstPerson).not.toHaveBeenCalled()
   act(() => {
-    vi.advanceTimersByTime(2000)
+    vi.advanceTimersByTime(1)
   })
   expect(persona.emote).toBeNull()
   expect(controls.enterFirstPerson).toHaveBeenCalledOnce()
@@ -135,7 +139,7 @@ test('mobile stays in third person across waves and dances until the player stop
   act(() => wave.click())
   act(() => persona.playEmote(Animations.Dance))
   act(() => {
-    vi.advanceTimersByTime(2000)
+    vi.advanceTimersByTime(3500)
   })
   expect(persona.emote).toBe(Animations.Dance)
   expect(controls.enterThirdPerson).toHaveBeenCalledTimes(2)

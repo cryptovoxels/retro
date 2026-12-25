@@ -40,7 +40,8 @@ function DanceActions({ children }: { children: ComponentChildren }) {
     const stop = () => {
       if (persona.emote === Animations.Wave) persona.playEmote(null)
     }
-    const timer = window.setTimeout(stop, 2000)
+    // The third swing finishes and the hand comes down at 3.4s.
+    const timer = window.setTimeout(stop, isMobile() ? 3500 : 2000)
     return () => {
       clearTimeout(timer)
       stop()
