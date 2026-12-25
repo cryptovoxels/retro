@@ -1,59 +1,35 @@
 import { throttle } from 'lodash'
-import { v7 as uuid } from 'uuid'
-import { Patch, PatchMessage } from '../../common/messages/grid'
+import { Patch } from '../../common/messages/grid'
 import { getVoxelsFromBuffer } from '../../common/voxels/helpers'
 import { revokeGuestPassesForFeature } from '../controllers/guest-passes'
 import { livekitService } from '../controllers/livekit'
 import log from '../lib/logger'
 import db from '../pg'
-import { AbstractParcel } from '../parcel'
+import Parcel from '../parcel'
 import { GridShardMessage } from './GridShardMessage'
 
 const SYNC_WAIT = 1000
 
 export class PatchSet {
-  pendingPatchMessages: Array<PatchMessage & { id: string }>
-  sync: Function
+  private pending = new Map<number, Patch[]>()
+  private sync = throttle(() => this.flush(), SYNC_WAIT, { leading: false, trailing: true })
 
-  constructor(
-    private readonly loadParcel: (id: number) => Promise<AbstractParcel | null>,
-    private publishShardMessage: (message: GridShardMessage) => void,
-  ) {
-    this.pendingPatchMessages = []
-    this.sync = throttle(() => this._sync(), SYNC_WAIT, { leading: false, trailing: true })
-  }
+  constructor(private publishShardMessage: (message: GridShardMessage) => void) {}
 
   add(parcelId: number, patch: Patch): void {
-    this.pendingPatchMessages.push({
-      type: 'patch',
-      id: uuid(),
-      parcelId,
-      patch,
-    })
+    const batch = this.pending.get(parcelId)
+    if (batch) batch.push(patch)
+    else this.pending.set(parcelId, [patch])
     this.sync()
   }
 
-  private _sync() {
-    const pendingPatchMessages = this.pendingPatchMessages.slice()
-    const parcelIds = Array.from(new Set(pendingPatchMessages.map((p) => p.parcelId)))
-
-    parcelIds.forEach(async (id) => {
-      log.debug(`loading ${id}`)
-
-      const parcel = await this.loadParcel(id)
-
-      if (!parcel) {
-        log.error(`PatchSet: Parcel ${id} does not exist`)
-        return
-      }
+  private flush() {
+    this.pending.forEach(async (patches, id) => {
+      this.pending.delete(id)
       let shouldUpdateParcelScript = false
       const deletedShowboxUuids: string[] = []
-      try {
-        const patchMessagesToProcess = pendingPatchMessages.filter((p) => p.parcelId === id)
-
-        patchMessagesToProcess.forEach((patchMessage) => {
-          const { patch } = patchMessage
-
+      const apply = (parcel: Parcel) => {
+        patches.forEach((patch) => {
           if (!parcel.content) {
             parcel.content = {}
           }
@@ -123,9 +99,10 @@ export class PatchSet {
           // If shouldUpdateParcelScript is already true, no need to re-update it.
           shouldUpdateParcelScript = shouldUpdateParcelScript ? shouldUpdateParcelScript : hasScript(patch)
         })
+      }
 
-        log.debug(`saving ${id}`)
-        await parcel.save()
+      try {
+        await Parcel.edit(id, apply)
 
         for (const featureUuid of deletedShowboxUuids) {
           revokeGuestPassesForFeature(db, livekitService, id, featureUuid).catch(() => {})
@@ -135,12 +112,8 @@ export class PatchSet {
           // We need to wait for the parcel to be saved, so the things that respond to this event can reload the latest script-affecting features
           this.publishShardMessage({ type: 'scriptUpdate', payload: { parcelId: id } })
         }
-
-        // Remove these patches from the list
-        const processedPatchMessageIds = new Set(pendingPatchMessages.map((m) => m.id))
-        this.pendingPatchMessages = this.pendingPatchMessages.filter((m) => processedPatchMessageIds.has(m.id) === false)
       } catch (e) {
-        log.error('Bad error updating parcel', e)
+        log.error(`Could not save parcel ${id}`, e)
       }
     })
   }

@@ -27,7 +27,7 @@ export type StatePersistQueueEntry = {
 export default class GridSocket {
   private wss: WebSocketServer
   private worldGridShard: GridShard
-  private patchSetByClientId: Map<string, PatchSet> = new Map()
+  private patches: PatchSet
   private parcelStateCache: Map<number, Record<string, unknown>> = new Map()
   private statePersistQueue: StatePersistQueueEntry[] = []
   private gridCluster: GridClusterMessageBroker
@@ -43,6 +43,7 @@ export default class GridSocket {
     log.info(`Starting grid server`)
 
     this.gridCluster = gridCluster
+    this.patches = new PatchSet((message) => gridCluster.publish(message))
     this.worldGridShard = new GridShard(
       (id) => this.worldGetParcel(id),
       (p, f) => this.worldGetFeature(p, f),
@@ -103,13 +104,6 @@ export default class GridSocket {
       }
 
       this.worldGridShard.addClient(client)
-      this.patchSetByClientId.set(
-        client.id,
-        new PatchSet(
-          (parcelId) => Parcel.load(parcelId),
-          (message) => gridCluster.publish(message),
-        ),
-      )
 
       ws.on('error', (e) => {
         log.error(`Message handling error: ${e.toString()}`)
@@ -130,7 +124,6 @@ export default class GridSocket {
 
       ws.on('close', () => {
         this.worldGridShard.removeClient(client)
-        this.patchSetByClientId.delete(client.id)
       })
     })
 
@@ -173,12 +166,7 @@ export default class GridSocket {
 
   private async worldPublishShardMessage(message: GridShardMessage): Promise<void> {
     if (message.type === 'patchCreate') {
-      const patchSet = this.patchSetByClientId.get(message.payload.sender)
-      if (patchSet) {
-        patchSet.add(message.payload.parcelId, message.payload.patch)
-      } else {
-        log.error(`publishShardMessage() for world grid: no PatchSet found for client ID '${message.payload.sender}'!`)
-      }
+      this.patches.add(message.payload.parcelId, message.payload.patch)
     } else if (message.type === 'patchStateCreate') {
       const state = (await Parcel.getState(message.payload.parcelId)) || {}
       Object.assign(state, message.payload.patch)
