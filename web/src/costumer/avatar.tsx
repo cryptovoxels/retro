@@ -8,6 +8,8 @@ interface Props {
   scene: BABYLON.Scene
   dance?: string
   headshot?: boolean
+  onReady?: (mesh: BABYLON.Mesh) => void
+  onError?: () => void
 }
 
 interface State {
@@ -23,7 +25,7 @@ export default class Avatar extends Component<Props, State> {
   }
 
   componentDidMount() {
-    this.generateAvatar().then(() => this.setState({ loaded: true }))
+    this.generateAvatar().then(() => this.setState({ loaded: true }), this.props.onError)
   }
 
   componentDidUpdate(previousProps: Readonly<Props>): void {
@@ -88,6 +90,7 @@ export default class Avatar extends Component<Props, State> {
           hips.getTransformNode()?.rotate(BABYLON.Axis.Y, Math.PI)
 
           bones.forEach((b) => {
+            if (this.props.onReady) return
             const m = BABYLON.MeshBuilder.CreateDisc(`bonesphere:${b.name}`, { radius: 0.07, tessellation: 28 }, scene)
             this.boneMeshes.push(m)
             m.id = 'bonesphere'
@@ -140,18 +143,25 @@ export default class Avatar extends Component<Props, State> {
           if (naturalAnimations.includes(this.props.dance.toLowerCase())) {
             sceneFileName = 'all-actions.glb'
           }
-          BABYLON.SceneLoader.ImportMeshAsync(null, '/animations/', sceneFileName, scene).then((imported) => {
-            imported.meshes.forEach((m) => m.dispose())
-            const groups = this.copy(imported.animationGroups, skeleton)
-            const found = groups.find((ag) => ag.name.toLowerCase() === this.props.dance?.toLowerCase())
-            const animation = found || groups[0]
-            animation.play()
-            animation.loopAnimation = true
-            const parent = new BABYLON.TransformNode('transform', scene)
-            mesh.parent = parent
-            parent.rotation.y = Math.PI
-            resolve()
-          })
+          BABYLON.SceneLoader.ImportMeshAsync(null, '/animations/', sceneFileName, scene)
+            .then((imported) => {
+              imported.meshes.forEach((m) => m.dispose())
+              const groups = this.copy(imported.animationGroups, skeleton)
+              const found = groups.find((ag) => ag.name.toLowerCase() === this.props.dance?.toLowerCase())
+              const animation = found || groups[0]
+              animation.play()
+              animation.loopAnimation = true
+              const parent = new BABYLON.TransformNode('transform', scene)
+              mesh.parent = parent
+              parent.rotation.y = Math.PI
+              if (this.props.onReady) {
+                animation.goToFrame(animation.from)
+                animation.pause()
+                scene.onAfterRenderObservable.addOnce(() => this.props.onReady?.(armature))
+              }
+              resolve()
+            })
+            .catch(reject)
         },
         undefined,
         reject,

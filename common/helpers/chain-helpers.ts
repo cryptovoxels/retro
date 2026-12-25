@@ -39,6 +39,16 @@ export const supportedChains: AddEthereumChainParameter[] = [maticChain, ethChai
 
 export const Ethereum = parseInt(ethChain.chainId, 16)
 export const Polygon = parseInt(maticChain.chainId, 16)
+export const maxEditions = 1_000_000
+
+export function validEditions(n: number) {
+  return Number.isInteger(n) && n > 0 && n <= maxEditions
+}
+
+export const collectionChains: Record<number, { name: string; factory: string }> = {
+  [Polygon]: { name: 'Polygon', factory: process.env.COLLECTION_FACTORY_CONTRACT_MATIC || '0x4CDaA2492BFF9793d0F39F222dEF7E364e620eC1' },
+  [Ethereum]: { name: 'Ethereum', factory: process.env.COLLECTION_FACTORY_CONTRACT_ETH || '0x59F41e2116F7d1B524C0542ABa0481Ecc0eAccED' },
+}
 
 export const supportedChainsIds = [Polygon, Ethereum] as const
 export type ChainID = typeof Ethereum | typeof Polygon

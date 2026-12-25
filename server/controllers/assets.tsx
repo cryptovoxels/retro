@@ -1,11 +1,12 @@
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
+import { createHash } from 'node:crypto'
 import { Express, Response } from 'express'
 import { RateLimitInfo } from 'express-rate-limit'
 import { toJsonSchema } from 'io-ts-to-json-schema'
 import multer from 'multer'
 import { PassportStatic } from 'passport'
 import path from 'path'
-import { v7 as uuid } from 'uuid'
+import { v7 as uuid, validate as isValidUUID } from 'uuid'
 import { FeatureRecord } from '../../common/messages/feature'
 import Scope from '../../common/scope'
 import type { FeatureTemplate } from '../../src/features/_metadata'
@@ -13,16 +14,17 @@ import JsonData from '../../web/src/components/json-data'
 import cache from '../cache'
 import { addAssetToLibrary, removeAssetFromLibrary, updateAssetFromLibrary } from '../handlers/asset-library-handler'
 import renderComponent from '../handlers/render-component'
-import { isAdmin, isValidUUID } from '../lib/helpers'
+import { isAdmin } from '../lib/helpers'
 import log from '../lib/logger'
 import { createRequestHandlerForQuery, queryAndCallback } from '../lib/query-helpers'
 import { parseQueryInt } from '../lib/query-parsing-helpers'
 import LibraryAsset from '../library-asset'
 import { Db, pgp } from '../pg'
 import { VoxelsUserRequest } from '../user'
-import Wearable, { WearableCategory } from '../wearable'
+import { defaultBone, WearableCategory } from '../../web/types'
+import { BoneNames, Fit, wearableFit } from '../../common/messages/costumes'
+import { validVox } from '../../common/vox-import/utils'
 
-// Configure multer for memory storage (or disk storage if you prefer)
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -31,184 +33,104 @@ const upload = multer({
 })
 
 export default function AssetLibraryController(db: Db, passport: PassportStatic, app: Express) {
-  // const ASSETS_BUCKET = process.env.UGC_ASSETS_BUCKET || 'voxels-ugc'
-  // const AWS_REGION = process.env.UGC_AWS_REGION || 'syd1'
-  // const AWS_ENDPOINT = process.env.UGC_AWS_ENDPOINT || 'https://syd1.digitaloceanspaces.com'
-  const ASSETS_BUCKET = 'voxels-ugc'
-  const AWS_REGION = 'syd1'
-  const AWS_ENDPOINT = 'https://syd1.digitaloceanspaces.com'
-  const AWS_ACCESS_KEY_ID = process.env.UGC_ACCESS || ''
-  const AWS_SECRET_ACCESS_KEY = process.env.UGC_SECRET || ''
+  const Bucket = 'voxels-ugc'
+  const s3 = new S3Client({
+    region: 'syd1',
+    endpoint: 'https://syd1.digitaloceanspaces.com',
+    credentials: { accessKeyId: process.env.UGC_ACCESS || '', secretAccessKey: process.env.UGC_SECRET || '' },
+  })
 
-  app.post('/api/assets/upload', passport.authenticate('jwt', { session: false }), upload.single('file'), async (req: VoxelsUserRequest, res, next) => {
-    if (!AWS_SECRET_ACCESS_KEY) {
-      console.error('AWS_SECRET_ACCESS_KEY is not set')
-
-      return res.status(500).json({
-        success: false,
-        error: 'Access key not set',
-      })
-    }
-
-    const wallet = req.user!.wallet
-    if (!req.file) {
-      return res.status(400).json({
-        success: false,
-        error: 'No file uploaded',
-      })
-    }
-
-    console.log({ region: AWS_REGION, endpoint: AWS_ENDPOINT, credentials: { accessKeyId: AWS_ACCESS_KEY_ID, secretAccessKey: AWS_SECRET_ACCESS_KEY.slice(0, 2) + '...' } })
-
-    const s3 = new S3Client({
-      region: AWS_REGION,
-      endpoint: AWS_ENDPOINT,
-      credentials: { accessKeyId: AWS_ACCESS_KEY_ID, secretAccessKey: AWS_SECRET_ACCESS_KEY },
-      forcePathStyle: false,
-    })
-
-    const assetId = uuid()
-    const Key = `${wallet}/${assetId}/${req.file.originalname}`
-
-    const command = new PutObjectCommand({
-      Bucket: ASSETS_BUCKET,
-      Key, // Use originalname instead of name
-      Body: req.file.buffer,
-      ContentType: req.file.mimetype,
-      ACL: 'public-read',
-    })
-
-    console.log({
-      Bucket: ASSETS_BUCKET,
-      Key, // Use originalname instead of name
-      Body: req.file.buffer,
-      ContentType: req.file.mimetype,
-      ACL: 'public-read',
-    })
-
-    // Upload to S3
-
-    try {
-      var upload = await s3.send(command)
-    } catch (e) {
-      next(e)
-      return
-    }
-
-    if (!upload.ETag) {
-      return res.status(500).json({
-        success: false,
-        error: 'Failed to upload asset',
-      })
-    }
-
-    const s3Url = `https://ugc.voxels.com/${Key}`
-
-    // Confirm the file exists
-    const fileExists = await fetch(s3Url)
-
-    if (!fileExists.ok) {
-      console.error('Failed to upload asset', s3Url)
-
-      res.status(500).json({
-        success: false,
-        error: 'Failed to upload asset',
-      })
-
-      return
-    }
-
-    // Construct the asset content
-    var feature = {}
-
-    const ext = path.extname(req.file.originalname)
-
-    switch (ext) {
-      case '.png':
-        feature = {
-          type: 'image',
-          url: s3Url,
-        }
-        break
-      case '.vox':
-        feature = {
-          type: 'vox-model',
-          url: s3Url,
-        }
-        break
-    }
-
-    const content = [feature]
-
-    try {
-      await db.query(
-        'sql/insert-asset',
-        `
-          insert into asset_library 
-            (id, name, author, content, created_at, updated_at)
-          values 
-            ($1, $2, $3, $4, now(), now())
-          returning 
-            id
-        `,
-        [assetId, req.file.originalname, wallet, JSON.stringify(content)],
-      )
-    } catch (e) {
-      next(e)
-      return
-    }
-
-    const collectionId = parseInt(req.body.collection_id, 10)
-    let wearable: any
-
-    if (ext === '.vox' && collectionId) {
-      const owned = await db.query('sql/owns-collection', `select id from collections where id=$1 and lower(owner)=lower($2) limit 1`, [collectionId, wallet])
-      if (!owned.rows[0]) {
-        res.status(403).json({ success: false, error: 'Not collection owner' })
-        return
-      }
-
-      const baseName = path.basename(req.file.originalname, ext)
-      const w = new Wearable({
-        name: baseName || req.file.originalname,
-        description: '',
-        author: wallet,
-        data: new Uint8Array(req.file.buffer),
-        collection_id: collectionId,
-        category: WearableCategory.Accessory,
-      })
-
-      try {
-        var wr = await w.create()
-      } catch (e) {
-        next(e)
-        return
-      }
-
-      if (!wr.success) {
-        res.status(400).json({ success: false, error: wr.message || 'Could not create wearable' })
-        return
-      }
-
-      wearable = {
-        id: w.id,
-        name: w.name,
-        description: w.description,
-        collection_id: w.collection_id,
-      }
-    }
-
-    res.json({
-      success: true,
-      asset: {
-        id: assetId,
-        name: req.file.originalname,
-        author: wallet,
-        content: content,
-      },
-      wearable,
+  app.post('/api/assets/upload', passport.authenticate('jwt', { session: false }), (req: VoxelsUserRequest, res, next) => {
+    upload.single('file')(req, res, (err) => {
+      if (err) return res.status(400).json({ success: false, error: err.code === 'LIMIT_FILE_SIZE' ? 'File exceeds 10 MB' : 'Invalid upload' })
+      uploadAsset(req, res).catch(next)
     })
   })
+
+  async function uploadAsset(req: VoxelsUserRequest, res: Response) {
+    const fail = (error: string, status = 400) => res.status(status).json({ success: false, error })
+    const wallet = req.user?.wallet
+    if (!wallet) return fail('Not signed in', 403)
+    const collectionId = Number(req.body.collection_id)
+    const existing = req.body.asset_id
+    if (req.body.collection_id != null || existing) {
+      if (!Number.isSafeInteger(collectionId) || collectionId < 1) return fail('Invalid collection')
+      const owned = await db.query('sql/owns-collection', 'select id from collections where id=$1 and lower(owner)=lower($2)', [collectionId, wallet])
+      if (!owned.rows.length) return fail('Not collection owner', 403)
+    }
+
+    const id = existing || uuid()
+    let name = req.file?.originalname
+    let data = req.file?.buffer
+    let content: any
+    if (existing) {
+      if (!isValidUUID(existing) || data) return fail('Choose one asset')
+      const asset = await pgp.oneOrNone('select name, content from asset_library where id=$1 and lower(author)=lower($2)', [id, wallet])
+      const model = asset?.content?.[0]
+      const prefix = `https://ugc.voxels.com/${wallet}/${id}/`
+      if (model?.type !== 'vox-model' || !model.url?.toLowerCase().startsWith(prefix.toLowerCase())) return fail('Choose one of your uploaded .vox assets')
+      const Key = decodeURIComponent(model.url.slice('https://ugc.voxels.com/'.length))
+      const object = await s3.send(new GetObjectCommand({ Bucket, Key }))
+      if (!object.Body || (object.ContentLength || 0) > 10 * 1024 * 1024) return fail('Could not read asset')
+      data = Buffer.from(await object.Body.transformToByteArray())
+      name = asset.name
+      content = asset.content
+    }
+    if (!data || !name) return fail('No file uploaded')
+    const ext = path.extname(name)
+    const vox = existing || ext.toLowerCase() === '.vox'
+    if (!vox && (collectionId || ext.toLowerCase() !== '.png')) return fail('Choose a .vox file')
+    if (vox && !validVox(data.buffer.slice(data.byteOffset, data.byteOffset + data.length) as ArrayBuffer, !!collectionId)) return fail(collectionId ? 'Use one .vox model with width + height + depth at most 96' : 'Invalid .vox model')
+
+    let fit: Fit | undefined
+    if (collectionId && req.body.default_settings != null) {
+      try {
+        fit = wearableFit(JSON.parse(req.body.default_settings))
+      } catch {
+        return fail('Invalid wearable fit')
+      }
+      if (!fit || !BoneNames.includes(req.body.default_bone)) return fail('Invalid wearable fit')
+    }
+
+    const hash = collectionId && createHash('sha1').update(data).digest('hex')
+    const duplicate = 'This wearable has already been submitted (same Vox model)'
+    const lookup = 'select 1 from wearables where hash=$1 limit 1'
+    if (hash && (await pgp.oneOrNone(lookup, [hash]))) return fail(duplicate)
+
+    const Key = `${wallet}/${id}/${name}`
+    if (!existing) {
+      if (!process.env.UGC_SECRET) return fail('Asset storage unavailable', 503)
+      const url = `https://ugc.voxels.com/${wallet}/${id}/${encodeURIComponent(name)}`
+      content = [{ type: vox ? 'vox-model' : 'image', url }]
+      await s3.send(new PutObjectCommand({ Bucket, Key, Body: data, ContentType: vox ? 'application/octet-stream' : 'image/png', ACL: 'public-read' }))
+    }
+
+    let wearable: any = false
+    try {
+      wearable = await pgp.tx(async (t) => {
+        if (hash) {
+          // Two simultaneous uploads can both pass the check before storage.
+          await t.one('select pg_advisory_xact_lock(hashtext($1))', [hash])
+          if (await t.oneOrNone(lookup, [hash])) return false
+        }
+        if (!existing) {
+          await t.none('insert into asset_library (id, name, author, content) values ($1, left($2, 50), $3, $4)', [id, name, wallet, JSON.stringify(content)])
+        }
+        if (!hash) return
+        const category = Object.values(WearableCategory).includes(req.body.category) ? req.body.category : WearableCategory.Accessory
+        const bone = BoneNames.includes(req.body.default_bone) ? req.body.default_bone : defaultBone({ category }).toLowerCase()
+        return t.one(
+          `insert into wearables (name, description, author, data, collection_id, category, default_bone, hash, default_settings)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id, name, description, collection_id`,
+          [req.body.name?.trim?.() || path.basename(name!, ext) || name, req.body.description?.trim?.() || '', wallet, data, collectionId, category, bone, hash, fit ?? null],
+        )
+      })
+    } finally {
+      if (!existing && wearable === false) await s3.send(new DeleteObjectCommand({ Bucket, Key }))
+    }
+    if (wearable === false) return fail(duplicate)
+    return res.json({ success: true, asset: { id, name, author: wallet, content }, wearable })
+  }
 
   const conditions = (scope: Scope) => {
     const conditions = []

@@ -4916,6 +4916,128 @@ div.css-icon {
   color: var(--fg);
 }
 
+@media @wide {
+  main > .page:has(.wearable-creator) {
+    grid-column: 2 / -1;
+    justify-self: end;
+    width: min(62rem, 100%);
+  }
+}
+
+@media @narrow {
+  main:not(.mobile):has(> .page:not([hidden]) .wearable-creator) {
+    grid-template-rows: 0 auto minmax(0, 1fr);
+    > .client,
+    > .canvasdom {
+      visibility: hidden;
+    }
+    > .page {
+      overflow-y: auto;
+    }
+  }
+}
+
+.wearable-creator {
+  > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    > div {
+      flex: 1.5 1 23rem;
+      min-width: 0;
+    }
+    form {
+      flex: 1 1 17rem;
+      min-width: 0;
+    }
+  }
+
+  .fitting {
+    position: relative;
+    canvas {
+      display: block;
+      width: 100%;
+      height: clamp(16rem, 46vh, 26rem);
+      touch-action: none;
+    }
+    > div {
+      position: absolute;
+      top: 0.5rem;
+      left: 0.5rem;
+      &:last-child {
+        top: auto;
+        bottom: 0.5rem;
+        background: var(--glass);
+      }
+    }
+    small {
+      margin: 0 0.5rem;
+    }
+  }
+
+  .fit-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    input,
+    .f {
+      flex: 1;
+      min-width: 0;
+    }
+    .f:first-child {
+      flex: 2;
+    }
+  }
+
+  label.fit-row {
+    position: relative;
+    flex-wrap: wrap;
+    padding: 1rem;
+    background: var(--line-trans);
+    input {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      opacity: 0;
+      cursor: pointer;
+    }
+    &:focus-within {
+      outline: auto;
+    }
+    u {
+      margin-left: auto;
+    }
+    img,
+    .loading-image {
+      width: 3rem;
+      height: 3rem;
+    }
+    small {
+      display: block;
+      overflow-wrap: anywhere;
+    }
+  }
+
+  button.secondary {
+    background: none;
+    text-decoration: underline;
+  }
+
+  .f,
+  label.fit-row,
+  details {
+    margin-bottom: 1rem;
+  }
+  select,
+  textarea,
+  button,
+  .f input[type='text'] {
+    padding: 0.5rem;
+    max-width: 100%;
+  }
+}
+
 // map / shop: the babylon map is the world. hide the 3d client and let .page fill.
 main:has(.worldmap) {
   padding: 0;
@@ -5752,6 +5874,7 @@ main.mobile {
     }
 
     body.chat-route &,
+    &:has(> .page:not([hidden]) .wearable-creator),
     &:has(.worldmap, > header.expanded) {
       grid-template-rows: auto 0 minmax(0, 1fr);
 

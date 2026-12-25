@@ -88,6 +88,14 @@ export const CostumeAttachment = t.intersection(
 )
 
 export type CostumeAttachment = t.TypeOf<typeof CostumeAttachment>
+export type Fit = Pick<CostumeAttachment, 'position' | 'rotation' | 'scaling'>
+
+export function wearableFit(settings?: Fit | null) {
+  if (!settings) return
+  const { position, rotation, scaling } = settings
+  const vector = (v: number[], min: number, max: number) => Array.isArray(v) && v.length === 3 && v.every((n) => Number.isFinite(n) && n >= min && n <= max)
+  if (vector(position, -2, 2) && vector(rotation, -360, 360) && vector(scaling, 0.1, 1.25)) return { position, rotation, scaling }
+}
 
 export const Costume = t.type(
   {

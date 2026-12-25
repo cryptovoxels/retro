@@ -38,6 +38,7 @@ import SpacePlay from './space-play'
 import BuildPage from './build'
 import Terms from './terms'
 import Wearable from './wearable'
+import WearableNew from './wearable-new'
 import Womp from './womp'
 import WompsPage from './womps'
 import Admin from './admin/admin'
@@ -81,6 +82,7 @@ const components: Record<string, ComponentType<any>> = {
   collectionEdit: CollectionEditPage,
   collection: CollectionPage,
   wearable: Wearable,
+  wearableNew: WearableNew,
   womp: Womp,
   eventPage: EventPage,
   eventsNew: EventsNew,

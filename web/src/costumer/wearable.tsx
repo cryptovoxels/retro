@@ -12,6 +12,8 @@ interface Props {
   gizmoManager?: BABYLON.GizmoManager | null
   onSelect?: (evt: BABYLON.ActionEvent) => void
   onLoad?: (uuid: string, mesh: BABYLON.Mesh) => void
+  data?: ArrayBuffer
+  onError?: () => void
 }
 
 interface State {
@@ -154,8 +156,9 @@ export class Wearable extends Component<Props, State> {
     importer.initialize(this.scene)
     const { signal } = this.controller
     try {
-      this.model = await importer.import(this.voxUrl, { invertX: false, signal })
+      this.model = await importer.import(this.props.data ?? this.voxUrl, { invertX: false, signal })
     } catch {
+      if (!signal.aborted && this.props.onError) return this.props.onError()
       if (!signal.aborted) app.showSnackbar('Could not load wearable', PanelType.Warning)
       return
     }

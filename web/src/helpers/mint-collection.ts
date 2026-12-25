@@ -5,81 +5,73 @@ import COLLECTIBLE_ABI from '../../../common/contracts/collectibles-v2.json'
 import { changeNetwork } from '../auth/login-helper'
 import { fetchOptions } from '../utils'
 
-const FACTORY = process.env.COLLECTION_FACTORY_CONTRACT_MATIC || '0x4CDaA2492BFF9793d0F39F222dEF7E364e620eC1'
-const POLYGON = 137
+import { collectionChains, maxEditions, validEditions } from '../../../common/helpers/chain-helpers'
+import { app } from '../state'
 
-async function polygonSigner() {
+async function walletSigner(chainid: number) {
+  const chain = collectionChains[chainid]
+  if (!chain) throw new Error('Unsupported collection network')
   if (!window.ethereum) throw new Error('no window.ethereum - open MetaMask')
   const provider = window.ethereum as MetaMaskInpageProvider
-  const switched = await changeNetwork(provider, POLYGON)
-  if (!switched.success) throw new Error(switched.error || 'switch to polygon')
+  if (Number(provider.chainId) !== chainid) {
+    const switched = await changeNetwork(provider, chainid)
+    if (!switched.success) throw new Error(switched.error || `Switch to ${chain.name}`)
+  }
   const browser = new ethers.BrowserProvider(window.ethereum as any)
-  return browser.getSigner()
+  if (Number((await browser.getNetwork()).chainId) !== chainid) throw new Error(`Switch to ${chain.name}`)
+  const signer = await browser.getSigner()
+  if (signer.address.toLowerCase() !== app.wallet?.toLowerCase()) throw new Error('Switch MetaMask to your signed-in wallet')
+  return signer
 }
 
-export async function deployCollection(collectionId: number, name: string): Promise<string> {
-  const signer = await polygonSigner()
-  const factory = new ethers.Contract(FACTORY, (FACTORY_ABI as any).abi, signer)
-  const tx = await factory.launchCollection(collectionId, name)
-  const receipt = await tx.wait()
-
-  let address: string | null = null
-  for (const log of receipt.logs || []) {
-    try {
-      const parsed = factory.interface.parseLog({ topics: log.topics as string[], data: log.data })
-      if (parsed?.name === 'NewCollectionCreated') {
-        address = parsed.args.collection || parsed.args[0]
-        break
-      }
-    } catch {
-      // not our event
-    }
+export function pendingTx(url: string) {
+  try {
+    return localStorage.getItem(url)
+  } catch {
+    return null
   }
-  if (!address) {
-    address = await factory.getCollectionFromId(collectionId)
-  }
-  if (!address || !ethers.isAddress(address)) throw new Error('deploy succeeded but no address')
-
-  const r = await fetch(`/api/collections/${collectionId}/deployed`, {
-    ...fetchOptions(),
-    method: 'post',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ address }),
-  }).then((x) => x.json())
-  if (!r.success) throw new Error(r.message || 'failed to save address')
-  return ethers.getAddress(address)
 }
 
-export async function mintWearable(collectionAddress: string, wearableUuid: string, quantity: number): Promise<number> {
-  if (quantity < 1 || quantity > 9) throw new Error('quantity must be 1-9')
-  const signer = await polygonSigner()
-  const to = await signer.getAddress()
-  const contract = new ethers.Contract(collectionAddress, (COLLECTIBLE_ABI as any).abi, signer)
-  const tx = await contract.mint(to, quantity, '0x')
-  const receipt = await tx.wait()
-
-  let tokenId: number | null = null
-  const iface = contract.interface
-  for (const log of receipt.logs || []) {
+async function confirm(url: string, send: () => Promise<ethers.ContractTransactionResponse>) {
+  let hash = pendingTx(url)
+  if (!hash) {
+    // Check storage before asking the wallet. A reload must not send another transaction.
+    localStorage.setItem(url, '')
+    const tx = await send()
+    hash = tx.hash
+    localStorage.setItem(url, hash)
     try {
-      const parsed = iface.parseLog({ topics: log.topics as string[], data: log.data })
-      if (parsed?.name === 'TransferSingle') {
-        // TransferSingle(operator, from, to, id, value)
-        tokenId = Number(parsed.args.id ?? parsed.args[3])
-        break
+      await tx.wait()
+    } catch (e: any) {
+      if (e.code === 'TRANSACTION_REPLACED' && !e.cancelled) {
+        hash = e.replacement.hash
+        localStorage.setItem(url, hash!)
+      } else if (e.cancelled || e.receipt?.status === 0) {
+        localStorage.removeItem(url)
+        throw e
       }
-    } catch {
-      // not our event
     }
   }
-  if (tokenId == null || isNaN(tokenId)) throw new Error('mint succeeded but no token id')
 
-  const r = await fetch(`/api/wearables/${wearableUuid}/minted`, {
-    ...fetchOptions(),
-    method: 'post',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token_id: tokenId, issues: quantity }),
-  }).then((x) => x.json())
-  if (!r.success) throw new Error(r.message || 'failed to save mint')
-  return tokenId
+  const r = await fetch(url, fetchOptions(undefined, JSON.stringify({ tx: hash }))).then((x) => x.json())
+  if (r.success || r.reverted) localStorage.removeItem(url)
+  if (!r.success) throw new Error(r.message || 'Could not sync transaction')
+  return r
+}
+
+export function deployCollection({ id, name, chainid }: { id: number; name: string; chainid: number }) {
+  return confirm(`/api/collections/${id}/deployed`, async () => {
+    const signer = await walletSigner(chainid)
+    const factory = new ethers.Contract(collectionChains[chainid].factory, FACTORY_ABI.abi, signer)
+    return factory.launchCollection(id, name)
+  })
+}
+
+export function mintWearable({ address, chainid }: { address: string; chainid: number }, id: string, quantity: number) {
+  return confirm(`/api/wearables/${id}/minted`, async () => {
+    if (!validEditions(quantity)) throw new Error(`Enter a whole number from 1 to ${maxEditions.toLocaleString()}`)
+    const signer = await walletSigner(chainid)
+    const contract = new ethers.Contract(address, COLLECTIBLE_ABI.abi, signer)
+    return contract.mint(signer.address, quantity, '0x')
+  })
 }

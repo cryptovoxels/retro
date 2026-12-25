@@ -1,89 +1,66 @@
-import { useCallback, useRef, useState } from 'preact/hooks'
-import { Assetish } from '../asset'
+import { useRef, useState } from 'preact/hooks'
+import { BoneNames } from '../../../common/messages/costumes'
+import { WearableCategory } from '../../types'
+import { invalidateUrl } from '../helpers/cached-fetch'
 import { app } from '../state'
 import { PanelType } from './panel'
 
 type UploadResult = {
   success: boolean
   error?: string
-  asset?: Assetish
-  collection_id?: number
-  wearable_note?: string
+  asset?: { id: string }
+  wearable?: { id: string }
 }
 
 type Row = {
   id: number
-  file: File
+  name: string
   result?: UploadResult
 }
 
 const isVox = (f: File) => f.name.toLowerCase().endsWith('.vox')
 
-const uploadAsset = async (file: File, collectionId: number | null): Promise<UploadResult> => {
-  const formData = new FormData()
-  formData.append('file', file)
-  if (collectionId != null && collectionId > 0) {
-    formData.append('collection_id', String(collectionId))
-  }
-
-  const f = await fetch(`/api/assets/upload`, {
-    method: 'POST',
-    body: formData,
-    credentials: 'include',
-  })
-
-  if (!f.ok) {
-    return { success: false, error: 'Failed to upload asset, please try again' }
-  }
-
-  return await f.json()
-}
-
 type Props = { targetCollectionId?: number | null; onUpload?: () => void }
+
+export async function uploadAsset(fields: FormData) {
+  const r = await fetch('/api/assets/upload', { method: 'POST', body: fields, credentials: 'include' })
+  const result: UploadResult = await r.json()
+  if (!r.ok || !result.success || (fields.has('collection_id') && !result.wearable?.id)) throw new Error(result.error || 'Upload failed')
+  invalidateUrl('/api/assets*')
+  invalidateUrl(`/api/avatars/${app.wallet?.toLowerCase()}/assets*`)
+  return result
+}
 
 export default function UploadButton({ targetCollectionId, onUpload }: Props) {
   const [uploads, setUploads] = useState<Row[]>([])
   const [dragActive, setDragActive] = useState(false)
-  const inFlightRef = useRef(0)
-  const nextIdRef = useRef(0)
+  const details = useRef<HTMLFormElement>(null)
+  const nextId = useRef(0)
 
-  const queueFiles = useCallback(
-    async (input: FileList | File[] | null | undefined) => {
-      if (!input?.length) return
-      const all = Array.from(input as ArrayLike<File>)
-      const vox = all.filter(isVox)
-      if (!vox.length) {
-        if (all.length && app.showSnackbar) {
-          app.showSnackbar('Only .vox files are accepted', PanelType.Warning)
-        }
-        return
+  async function queueFiles(files?: FileList | null, asset?: string) {
+    const input = asset ? [asset] : Array.from(files || []).filter(isVox)
+    if (!input.length) return app.showSnackbar?.('Only .vox files are accepted', PanelType.Warning)
+    const rows = input.map((file) => ({ id: ++nextId.current, name: typeof file === 'string' ? file : file.name }))
+    setUploads((prev) => [...prev, ...rows])
+    const fields = new FormData(details.current || undefined)
+    fields.delete('asset')
+    let refresh = false
+    for (const [i, file] of input.entries()) {
+      if (targetCollectionId) fields.set('collection_id', String(targetCollectionId))
+      if (typeof file === 'string') fields.set('asset_id', file)
+      else fields.set('file', file)
+      let result: UploadResult
+      try {
+        result = await uploadAsset(fields)
+        refresh = true
+      } catch (e: any) {
+        result = { success: false, error: e.message || 'Upload failed' }
       }
-
-      // Collection wearables only from a collection page. Elsewhere: asset upload only.
-      const packId = targetCollectionId != null && targetCollectionId > 0 ? targetCollectionId : null
-
-      const rows: Row[] = vox.map((file) => ({ id: ++nextIdRef.current, file }))
-      inFlightRef.current += rows.length
-      setUploads((prev) => [...prev, ...rows])
-
-      for (const row of rows) {
-        uploadAsset(row.file, packId).then((result) => {
-          setUploads((prev) => prev.map((r) => (r.id === row.id ? { ...r, result } : r)))
-
-          inFlightRef.current--
-
-          if (inFlightRef.current === 0) {
-            if (onUpload) {
-              onUpload()
-            } else {
-              window.location.reload()
-            }
-          }
-        })
-      }
-    },
-    [targetCollectionId, onUpload],
-  )
+      setUploads((prev) => prev.map((row) => (row.id === rows[i].id ? { ...row, result } : row)))
+    }
+    if (!refresh) return
+    onUpload?.()
+  }
 
   const onInputChange = (e: Event) => {
     const t = e.target as HTMLInputElement
@@ -93,7 +70,48 @@ export default function UploadButton({ targetCollectionId, onUpload }: Props) {
 
   return (
     <div class="upload-button">
-      <h3>Upload Collectibles</h3>
+      <h3>{targetCollectionId ? 'upload wearables' : 'upload assets'}</h3>
+      {targetCollectionId && (
+        <form
+          ref={details}
+          onSubmit={(e) => {
+            e.preventDefault()
+            const link = (e.currentTarget.elements.namedItem('asset') as HTMLInputElement).value.trim()
+            if (link) void queueFiles(null, link.split(/[?#]/)[0].split('/').filter(Boolean).pop())
+          }}
+        >
+          <details>
+            <summary>wearable details</summary>
+            <div class="f">
+              <label>Category</label>
+              <select name="category">
+                {Object.values(WearableCategory).map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+              <label>Attach to</label>
+              <select name="default_bone">
+                <option value="">category default</option>
+                {BoneNames.filter((b) => !b.includes('index')).map((b) => (
+                  <option key={b}>{b}</option>
+                ))}
+              </select>
+              <label>Description</label>
+              <input name="description" />
+            </div>
+          </details>
+          <details>
+            <summary>use an existing asset</summary>
+            <div class="f">
+              <label>
+                Link from <a href={`/u/${app.wallet}/assets`}>your assets</a>
+              </label>
+              <input name="asset" required />
+              <button type="submit">Create wearable</button>
+            </div>
+          </details>
+        </form>
+      )}
 
       <div
         class={'asset-vox-drop' + (dragActive ? ' asset-vox-drop-active' : '')}
@@ -120,9 +138,9 @@ export default function UploadButton({ targetCollectionId, onUpload }: Props) {
 
       <ul>
         {uploads
-          .filter((upload) => !upload.result?.success)
-          .map((upload) => (
-            <li key={upload.id}>{upload.result ? <span title={upload.result.error}>{upload.file.name} (failed)</span> : <span>{upload.file.name}...</span>}</li>
+          .filter(({ result }) => !result?.wearable)
+          .map(({ id, name, result }) => (
+            <li key={id}>{!result ? `${name}...` : result.success ? <a href={`/assets/${result.asset?.id}`}>{name}</a> : `${name} - ${result.error}`}</li>
           ))}
       </ul>
     </div>

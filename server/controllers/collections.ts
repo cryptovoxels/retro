@@ -1,10 +1,39 @@
 import { Express } from 'express'
 import { ethers } from 'ethers'
 import { PassportStatic } from 'passport'
+import factory from '../../common/contracts/collections-factory.json'
+import collectibles from '../../common/contracts/collectibles-v2.json'
+import { collectionChains, Polygon, validEditions } from '../../common/helpers/chain-helpers'
 import cache from '../cache'
+import { getTransactionReceipt } from '../lib/ethereum-helpers'
 import { createRequestHandlerForQuery } from '../lib/query-helpers'
 import { Db, pgp } from '../pg'
 import { VoxelsUserRequest } from '../user'
+
+const launched = new ethers.Interface(factory.abi)
+const minted = new ethers.Interface(collectibles.abi)
+
+async function receiptEvent(hash: string, wallet: string, chainid: number, address?: string) {
+  if (!ethers.isHexString(hash, 32)) return
+  const chain = collectionChains[chainid]
+  if (!chain) return
+  const receipt = await getTransactionReceipt(hash, chainid).catch(() => null)
+  if (!receipt) return null
+  if (receipt.status === 0) return false
+  const contract = (address || chain.factory).toLowerCase()
+  if (receipt.status !== 1 || receipt.from.toLowerCase() !== wallet.toLowerCase() || receipt.to?.toLowerCase() !== contract) return
+  const iface = address ? minted : launched
+  const event = address ? 'TransferSingle' : 'NewCollectionCreated'
+  const topic = iface.getEvent(event)!.topicHash
+  const log = receipt.logs.find((l: ethers.Log) => l.address.toLowerCase() === contract && l.topics[0] === topic)
+  if (log) return iface.decodeEventLog(event, log.data, log.topics)
+}
+
+function receiptError(args: unknown) {
+  if (args === null) return { success: false, message: 'Waiting for Polygon. Retry to sync.' }
+  if (args === false) return { success: false, reverted: true, message: 'Transaction reverted' }
+  return { success: false, message: 'Transaction does not match' }
+}
 
 export default function (db: Db, passport: PassportStatic, app: Express) {
   app.get('/api/collections', cache('5 seconds'), async (req, res) => {
@@ -49,7 +78,7 @@ export default function (db: Db, passport: PassportStatic, app: Express) {
           wearables w on w.collection_id = c.id
         where
           c.name ilike $<search>
-          ${owner ? 'and c.owner = $<owner>' : ''}
+          ${owner ? 'and lower(c.owner) = lower($<owner>)' : ''}
         group by
           c.id
         order by
@@ -100,7 +129,11 @@ export default function (db: Db, passport: PassportStatic, app: Express) {
       return
     }
 
-    const owns = await db.query('sql/owns-minted-parcel', `select 1 from properties where lower(owner)=lower($1) and minted=true limit 1`, [wallet])
+    const chainid = req.body?.chainid ?? Polygon
+    if (!Number.isInteger(chainid) || !collectionChains[chainid]) return res.status(400).json({ success: false, message: 'Choose Polygon or Ethereum' })
+
+    const owns = await db.query('sql/owns-minted-parcel', `select 1 from properties where lower(owner)=lower($1) and minted=true limit 1`, [wallet]).catch(() => null)
+    if (!owns) return res.status(503).json({ success: false, message: 'Could not check your parcels' })
     if (!owns.rows[0]) {
       res.status(403).json({ success: false, message: 'Need a minted parcel' })
       return
@@ -108,7 +141,7 @@ export default function (db: Db, passport: PassportStatic, app: Express) {
 
     const desc = typeof req.body?.description === 'string' ? req.body.description.trim() : ''
     try {
-      var insertRes = await db.query('sql/create-collection', `insert into collections (name, description, owner, chainid, type) values ($1, $2, $3, 137, 'ERC1155') returning id`, [name, desc, wallet])
+      var insertRes = await db.query('sql/create-collection', `insert into collections (name, description, owner, chainid, type) values ($1, $2, $3, $4, 'ERC1155') returning id`, [name, desc, wallet, chainid])
     } catch (e) {
       res.status(500).json({ success: false })
       return
@@ -163,18 +196,31 @@ export default function (db: Db, passport: PassportStatic, app: Express) {
       return
     }
 
-    const address = typeof req.body?.address === 'string' ? req.body.address.trim() : ''
-    if (!ethers.isAddress(address)) {
-      res.status(400).json({ success: false, message: 'Bad address' })
+    const collection = await db.query('sql/deploy-network', `select chainid from collections where id=$1 and lower(owner)=lower($2) and type='ERC1155'`, [id, wallet]).catch(() => null)
+    if (!collection) return res.status(503).json({ success: false, message: 'Could not load collection. Retry to sync.' })
+    const chainid = collection.rows[0]?.chainid
+    if (!collectionChains[chainid]) return res.status(403).json({ success: false, message: 'Not owner or unsupported collection' })
+    const args = await receiptEvent(req.body?.tx, wallet, chainid)
+    if (!args || Number(args.collection_id) !== id || args.owner.toLowerCase() !== wallet.toLowerCase() || args.collection === ethers.ZeroAddress) {
+      res.status(args === null ? 409 : 400).json(receiptError(args))
       return
     }
 
-    const r = await db.query('sql/stamp-collection-address', `update collections set address=$1 where id=$2 and lower(owner)=lower($3) and address is null returning id`, [ethers.getAddress(address), id, wallet])
+    const address = args.collection
+    const r = await db
+      .query('sql/stamp-collection-address', `update collections set address=$1 where id=$2 and lower(owner)=lower($3) and chainid=$4 and type='ERC1155' and (address is null or lower(address)=lower($1)) returning id`, [
+        address,
+        id,
+        wallet,
+        chainid,
+      ])
+      .catch(() => null)
+    if (!r) return res.status(503).json({ success: false, message: 'Could not save deployment. Retry to sync.' })
     if (!r.rows[0]) {
       res.status(403).json({ success: false, message: 'Not owner, missing, or already deployed' })
       return
     }
-    res.json({ success: true, address: ethers.getAddress(address) })
+    res.json({ success: true, address })
   })
 
   app.post('/api/wearables/:uuid/minted', passport.authenticate('jwt', { session: false }), async (req: VoxelsUserRequest, res) => {
@@ -185,39 +231,28 @@ export default function (db: Db, passport: PassportStatic, app: Express) {
     }
 
     const uuid = req.params.uuid
-    const tokenId = parseInt(req.body?.token_id, 10)
-    const issues = parseInt(req.body?.issues, 10)
-    if (isNaN(tokenId) || tokenId < 0) {
-      res.status(400).json({ success: false, message: 'Bad token_id' })
-      return
-    }
-    if (isNaN(issues) || issues < 1 || issues > 9) {
-      res.status(400).json({ success: false, message: 'issues must be 1-9' })
-      return
-    }
 
-    const row = await db.query(
-      'sql/get-wearable-for-mint',
-      `
-      select w.id, w.token_id, w.author, c.owner as collection_owner, c.address
+    const row = await db
+      .query(
+        'sql/get-wearable-for-mint',
+        `
+      select w.collection_id, w.author, c.owner as collection_owner, c.address, c.chainid, c.type
       from wearables w
       join collections c on c.id = w.collection_id
       where w.id=$1
       limit 1
       `,
-      [uuid],
-    )
+        [uuid],
+      )
+      .catch(() => null)
+    if (!row) return res.status(503).json({ success: false, message: 'Could not load wearable. Retry to sync.' })
     const w = row.rows[0]
     if (!w) {
       res.status(404).json({ success: false, message: 'Not found' })
       return
     }
-    if (w.token_id != null) {
-      res.status(400).json({ success: false, message: 'Already minted' })
-      return
-    }
-    if (!w.address) {
-      res.status(400).json({ success: false, message: 'Collection not deployed' })
+    if (!w.address || !collectionChains[w.chainid] || w.type !== 'ERC1155') {
+      res.status(400).json({ success: false, message: 'Expected a deployed ERC1155 collection on Polygon or Ethereum' })
       return
     }
     const allowed = (typeof w.author === 'string' && w.author.toLowerCase() === wallet.toLowerCase()) || (typeof w.collection_owner === 'string' && w.collection_owner.toLowerCase() === wallet.toLowerCase())
@@ -226,9 +261,30 @@ export default function (db: Db, passport: PassportStatic, app: Express) {
       return
     }
 
-    const upd = await db.query('sql/stamp-wearable-mint', `update wearables set token_id=$1, issues=$2, updated_at=now() where id=$3 and token_id is null returning id`, [tokenId, issues, uuid])
-    if (!upd.rows[0]) {
-      res.status(400).json({ success: false, message: 'Could not mint' })
+    const args = await receiptEvent(req.body?.tx, wallet, w.chainid, w.address)
+    const tokenId = Number(args && args.id)
+    const issues = Number(args && args.value)
+    if (!args || args.from !== ethers.ZeroAddress || args.to.toLowerCase() !== wallet.toLowerCase() || tokenId > 2147483647 || !validEditions(issues)) {
+      res.status(args === null ? 409 : 400).json(receiptError(args))
+      return
+    }
+
+    const saved = await pgp
+      .tx(async (t) => {
+        // A retry can repeat the same mint, but two drafts can't share a token.
+        await t.one('select pg_advisory_xact_lock($1, $2)', [w.collection_id, tokenId])
+        return t.oneOrNone(
+          `update wearables set token_id=$1, issues=$2, updated_at=now()
+         where id=$3 and collection_id=$4 and (token_id is null or token_id=$1)
+         and not exists (select 1 from wearables where collection_id=$4 and token_id=$1 and id<>$3)
+         returning id`,
+          [tokenId, issues, uuid, w.collection_id],
+        )
+      })
+      .catch(() => undefined)
+    if (saved === undefined) return res.status(503).json({ success: false, message: 'Could not save mint. Retry to sync.' })
+    if (!saved) {
+      res.status(409).json({ success: false, message: 'Wearable or token already minted' })
       return
     }
     res.json({ success: true, token_id: tokenId, issues })

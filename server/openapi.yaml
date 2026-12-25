@@ -869,6 +869,7 @@ paths:
       operationId: getParcelsByOwner
       tags: [parcels]
       summary: Parcels a wallet owns
+      description: Each parcel includes its minted flag.
       parameters:
         - $ref: '#/components/parameters/WalletAddress'
       responses:
@@ -1639,6 +1640,69 @@ paths:
         '400':
           $ref: '#/components/responses/Failure'
 
+  /api/assets/upload:
+    post:
+      operationId: uploadAsset
+      tags: [wearables]
+      summary: Upload an asset or create a wearable draft
+      description: |
+        JWT required. Without collection_id this only uploads an asset.
+        A collection owner can send a .vox file or reuse their own uploaded
+        .vox asset by ID. Wearables require one nonempty model with a sum of
+        dimensions no greater than 96. Duplicate wearables are rejected.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: A .vox or .png up to 10 MB. Use instead of asset_id.
+                asset_id:
+                  type: string
+                  format: uuid
+                collection_id:
+                  type: integer
+                name:
+                  type: string
+                  description: Wearable name. Defaults to the filename without its extension.
+                description:
+                  type: string
+                category:
+                  type: string
+                  enum: [accessory, headwear, facewear, upperbody, lowerbody, feet, arms, hands]
+                default_bone:
+                  type: string
+                  description: Lowercase bone name. Defaults to the usual bone for this category.
+                default_settings:
+                  type: string
+                  description: |
+                    Optional JSON fit relative to default_bone (required with a fit).
+                    Each field is an XYZ triple. Position is in metres (-2 to 2),
+                    rotation in degrees (-360 to 360) and scaling from 0.1 to 1.25.
+                  example: '{"position":[0,0.2,0],"rotation":[0,0,0],"scaling":[0.5,0.5,0.5]}'
+      responses:
+        '200':
+          description: The asset and, for a collection upload, the new wearable draft.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  asset:
+                    type: object
+                  wearable:
+                    type: object
+        '400':
+          $ref: '#/components/responses/Failure'
+        '403':
+          $ref: '#/components/responses/Failure'
+
   /api/collections:
     get:
       operationId: listCollections
@@ -1669,7 +1733,7 @@ paths:
             default: 0
         - name: owner
           in: query
-          description: Exact match, so the wallet has to be cased as stored.
+          description: Match the collection owner's wallet address, ignoring case.
           schema:
             type: string
       responses:
@@ -1692,7 +1756,8 @@ paths:
       summary: Create a collection (parcel owners only)
       description: |
         JWT required. Caller must own a minted parcel. Creates an undeployed
-        Polygon ERC1155 collection row (`chainid` 137, `address` null).
+        ERC1155 collection with a null address. All wearables in the collection
+        use its network. The network cannot be changed after creation.
       requestBody:
         required: true
         content:
@@ -1703,6 +1768,11 @@ paths:
               properties:
                 name:
                   type: string
+                chainid:
+                  type: integer
+                  enum: [137, 1]
+                  default: 137
+                  description: Polygon (137) or Ethereum mainnet (1).
                 description:
                   type: string
       responses:
@@ -1717,6 +1787,8 @@ paths:
                     type: boolean
                   collection_id:
                     type: integer
+        '400':
+          $ref: '#/components/responses/Failure'
         '403':
           $ref: '#/components/responses/Failure'
 
@@ -1787,8 +1859,10 @@ paths:
       tags: [collections]
       summary: Stamp the on-chain contract address after MetaMask deploy
       description: |
-        JWT required. Collection owner only. `address` must still be null.
-        Called after `launchCollection` on the Polygon factory succeeds.
+        JWT required. Collection owner only. The server reads the address
+        from the factory's NewCollectionCreated event for this ID on the
+        collection's network (Polygon or Ethereum).
+        Retry the same transaction if saving fails. An existing address cannot be changed.
       parameters:
         - name: id
           in: path
@@ -1801,10 +1875,11 @@ paths:
           application/json:
             schema:
               type: object
-              required: [address]
+              required: [tx]
               properties:
-                address:
+                tx:
                   type: string
+                  description: Deployment transaction hash on the collection's network.
       responses:
         '200':
           description: ok
@@ -1817,6 +1892,10 @@ paths:
                     type: boolean
                   address:
                     type: string
+        '400':
+          $ref: '#/components/responses/Failure'
+        '409':
+          description: Receipt unavailable. Retry the same transaction.
         '403':
           $ref: '#/components/responses/Failure'
 
@@ -1826,9 +1905,11 @@ paths:
       tags: [wearables]
       summary: Stamp token_id after MetaMask mint
       description: |
-        JWT required. Wearable author or collection owner. Wearable must still
-        have null `token_id` and its collection must have an address. `issues`
-        is the edition count from the form (1-9). No on-chain verify in v1.
+        JWT required. Wearable author or collection owner. The server verifies
+        the ERC1155 mint on the collection's network (Polygon or Ethereum)
+        to the signed-in wallet and reads token_id
+        and issues (1 to 1,000,000 editions per wearable) from TransferSingle. A retry with the same transaction
+        and wearable is safe. A token cannot be assigned to another draft.
       parameters:
         - name: uuid
           in: path
@@ -1842,14 +1923,11 @@ paths:
           application/json:
             schema:
               type: object
-              required: [token_id, issues]
+              required: [tx]
               properties:
-                token_id:
-                  type: integer
-                issues:
-                  type: integer
-                  minimum: 1
-                  maximum: 9
+                tx:
+                  type: string
+                  description: Mint transaction hash on the collection's network.
       responses:
         '200':
           description: ok
@@ -1864,6 +1942,12 @@ paths:
                     type: integer
                   issues:
                     type: integer
+                    minimum: 1
+                    maximum: 1000000
+        '400':
+          $ref: '#/components/responses/Failure'
+        '409':
+          description: Receipt unavailable or token already assigned.
         '403':
           $ref: '#/components/responses/Failure'
 
@@ -1873,7 +1957,7 @@ paths:
       tags: [collections]
       summary: Everything in a collection
       description: |
-        At most 256 rows a page. Unlike the other collectible routes this one
+        Newest first, at most 256 rows a page. Unlike the other collectible routes this one
         filters neither `suppressed` nor unminted, so hidden wearables and
         wearables with a null `token_id` both come back.
       parameters:

@@ -59,9 +59,10 @@ export default function ListCollections({ path }: { path?: string }) {
         </table>
 
         <p>
-          <a class="buttonish" href="/collections/new">
-            New collection
-          </a>
+          <a class="buttonish" href="/wearables/new">
+            Create wearable
+          </a>{' '}
+          <a href="/collections/new">New collection</a>
         </p>
       </article>
     </section>
