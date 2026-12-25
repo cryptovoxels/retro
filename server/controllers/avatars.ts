@@ -126,7 +126,8 @@ export default function AvatarsController(db: Db, passport: PassportStatic, app:
       for (const chain of [1, 137] as const) {
         const addrs = byChain[chain]
         if (!addrs.length) continue
-        const key = chain === 1 ? process.env.ALCHEMY_ETH_API_KEY : process.env.ALCHEMY_MATIC_API_KEY
+        const appKey = process.env.ALCHEMY_ETH_API_KEY
+        const key = chain === 1 ? appKey : process.env.ALCHEMY_MATIC_API_KEY
         const contracts = new Set(addrs)
         const holdings = async (url: URL, signal: AbortSignal, openSeaKey?: string) => {
           const pages = new Set<string>()
@@ -151,15 +152,15 @@ export default function AvatarsController(db: Db, passport: PassportStatic, app:
           }
         }
         const host = chain === 1 ? 'eth-mainnet' : 'polygon-mainnet'
+        const ownerUrl = (apiKey: string) => new URL(`https://${host}.g.alchemy.com/nft/v3/${apiKey}/getNFTsForOwner?owner=${wallet}&withMetadata=false`)
         const signal = AbortSignal.timeout(6000)
         let failed = !key
         // Alchemy caps contractAddresses at 45 per request
         for (let i = 0; key && i < addrs.length; i += 45) {
-          const batch = addrs.slice(i, i + 45)
-          const params = new URLSearchParams({ owner: wallet, withMetadata: 'false' })
-          for (const a of batch) params.append('contractAddresses[]', a)
+          const url = ownerUrl(key)
+          for (const a of addrs.slice(i, i + 45)) url.searchParams.append('contractAddresses[]', a)
           try {
-            await holdings(new URL(`https://${host}.g.alchemy.com/nft/v3/${key}/getNFTsForOwner?${params}`), signal)
+            await holdings(url, signal)
           } catch (error) {
             failed = true
             if (signal.aborted || (error instanceof Response && [401, 403, 429].includes(error.status))) break
@@ -167,25 +168,28 @@ export default function AvatarsController(db: Db, passport: PassportStatic, app:
         }
         if (!failed) continue
 
-        // One account lookup covers every failed collection batch on this chain.
-        const backup = process.env.OPENSEA_APIKEY
-        if (!backup) {
-          incomplete = true
-          continue
+        // Alchemy apps can serve both networks. Keep the Polygon host and check every wallet page.
+        if (chain === 137 && appKey && appKey !== key && !signal.aborted) {
+          try {
+            await holdings(ownerUrl(appKey), signal)
+            continue
+          } catch {}
         }
+
+        // OpenSea omits manually hidden NFTs even on a successful last page.
+        incomplete = true
+        const backup = process.env.OPENSEA_APIKEY
+        if (!backup) continue
         const slug = chain === 1 ? 'ethereum' : 'polygon'
         const url = new URL(`https://api.opensea.io/api/v2/chain/${slug}/account/${wallet}/nfts?limit=200&include_auto_hidden=true`)
         try {
           await holdings(url, AbortSignal.timeout(5000), backup)
-        } catch {
-          incomplete = true
-        }
+        } catch {}
       }
     }
 
     const joined: any[] = []
     if (balances.size) {
-      // Join one query: all wearables with an address
       const minted = await db.query(
         'sql/avatar/assets-by-contracts',
         `
@@ -215,9 +219,9 @@ export default function AvatarsController(db: Db, passport: PassportStatic, app:
         join collections c on c.id = w.collection_id
         where w.token_id is not null
           and w.suppressed is not true
-          and c.address is not null
+          and concat(coalesce(nullif(c.chainid, 0), 1), ':', lower(c.address), ':', w.token_id) = any($1::text[])
         `,
-        [],
+        [[...balances.keys()]],
       )
       for (const row of minted.rows) {
         const quantity = balances.get(`${Number(row.chain_id) || 1}:${row.collection_address.toLowerCase()}:${row.token_id}`)
