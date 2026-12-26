@@ -16,8 +16,6 @@ type ShowboxRow = {
   via: 'yours' | 'collab'
 }
 
-const MAX_PARCELS = 40
-
 function hostPlayHref(parcel: SimpleParcelRecord, feature: { uuid: string; position?: number[] | null; rotation?: number[] | null }) {
   const coords = showboxHostPlayCoordsFromRecord(parcel, feature)
   return `/play?${showboxHostPlayQuery(coords, feature.uuid, isMobile())}`
@@ -112,18 +110,22 @@ export default function GoLive() {
         for (const p of collab) {
           if (p?.id != null && !byId.has(p.id)) byId.set(p.id, { p, via: 'collab' })
         }
-        const list = [...byId.values()].slice(0, MAX_PARCELS)
+        const parcels = byId.values()
         const found: ShowboxRow[] = []
+        let failed = false
 
-        await Promise.all(
-          list.map(async ({ p, via }) => {
+        // Share the iterator so only six missing parcel records load at a time.
+        const scan = async () => {
+          for (const { p, via } of parcels) {
+            if (dead) return
             try {
-              const r = await cachedFetch(`/api/parcels/${p.id}.json`, opts)
-              const j = await r.json()
-              const parcel = j?.parcel
-              if (!parcel) return
+              let parcel: any = p
+              if (!parcel.features && !parcel.content?.features) {
+                const r = await cachedFetch(`/api/parcels/${p.id}.json`, opts)
+                parcel = (await r.json()).parcel
+              }
               const box = primaryShowbox(parcel)
-              if (!box) return
+              if (!box) continue
               found.push({
                 parcelId: p.id,
                 parcelLabel: parcelLabel(parcel),
@@ -131,17 +133,24 @@ export default function GoLive() {
                 href: hostPlayHref(parcel, box),
                 via,
               })
-            } catch {}
-          }),
-        )
+            } catch {
+              failed = true
+            }
+          }
+        }
+        await Promise.all(Array.from({ length: 6 }, scan))
 
         found.sort((a, b) => a.parcelLabel.localeCompare(b.parcelLabel) || a.parcelId - b.parcelId)
         if (!dead) {
-          setParcelCount(list.length)
+          if (failed) setError('Some parcels could not be checked.')
+          setParcelCount(byId.size)
           setRows(found)
         }
       } catch {
-        if (!dead) setError('Could not load your parcels.')
+        if (!dead) {
+          setError('Could not load your parcels.')
+          setRows([])
+        }
       }
     }
 
@@ -151,48 +160,41 @@ export default function GoLive() {
     }
   }, [wallet, signedIn])
 
-  if (!signedIn) {
-    return (
-      <section>
-        <h1>Go live</h1>
-        <p>Sign in to broadcast.</p>
-        <Login hideHeading />
-      </section>
-    )
-  }
-
-  if (rows === null) {
-    return (
-      <section>
-        <h1>Go live</h1>
-        <p>Your parcels with a Showbox</p>
-        <Spinner size={24} />
-      </section>
-    )
-  }
-
   return (
     <section>
       <h1>Go live</h1>
-      <p>Your parcels with a Showbox</p>
-      {error && <p>{error}</p>}
-      {rows.length === 0 && !error && <p>{parcelCount > 0 ? `No Showbox found on your ${parcelCount} parcel${parcelCount === 1 ? '' : 's'}.` : 'No parcels found for this wallet.'}</p>}
-      {rows.map((row) => (
-        <section key={`${row.parcelId}-${row.featureUuid}`}>
-          <h2>
-            {row.parcelLabel}
-            {row.via === 'collab' ? ' (collab)' : ''}
-          </h2>
-          <p>
-            <a class="buttonish primary" href={`/golive/broadcast?parcel=${row.parcelId}&show=${row.featureUuid}&host=1`}>
-              Camera and chat
-            </a>{' '}
-            <a class="buttonish" href={row.href}>
-              Join in world
-            </a>
-          </p>
-        </section>
-      ))}
+      <p>
+        <strong>Camera &amp; chat</strong> - Broadcast without loading the world.
+        <br />
+        <strong>In world</strong> - Broadcast from inside your venue as your avatar.
+      </p>
+      <p>You won't be live until you press Go live.</p>
+      {!signedIn && (
+        <>
+          <p>Sign in to broadcast.</p>
+          <Login hideHeading />
+        </>
+      )}
+      {signedIn && rows === null && <Spinner size={24} />}
+      {signedIn && error && <p>{error}</p>}
+      {signedIn && rows?.length === 0 && !error && <p>{parcelCount > 0 ? `No Showbox found on your ${parcelCount} parcel${parcelCount === 1 ? '' : 's'}.` : 'No parcels found for this wallet.'}</p>}
+      {signedIn &&
+        rows?.map((row) => (
+          <div key={row.parcelId} style={{ marginBottom: '1rem' }}>
+            <h2>
+              {row.parcelLabel}
+              {row.via === 'collab' ? ' (collab)' : ''}
+            </h2>
+            <div class="showbox-actions">
+              <a class="buttonish primary" href={`/golive/broadcast?parcel=${row.parcelId}&show=${row.featureUuid}&host=1`}>
+                Camera &amp; chat
+              </a>{' '}
+              <a class="buttonish" href={row.href}>
+                In world
+              </a>
+            </div>
+          </div>
+        ))}
     </section>
   )
 }

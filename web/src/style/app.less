@@ -5893,6 +5893,7 @@ main.mobile {
   header.menu input[type='search'],
   .chat-page input,
   .closer,
+  .showbox-actions a,
   .voxels-map-nav button,
   &:not(.floor) .interact-bar button {
     box-sizing: border-box;
@@ -5900,6 +5901,16 @@ main.mobile {
     min-height: 44px;
     align-items: center;
     justify-content: center;
+  }
+
+  .showbox-actions {
+    display: flex;
+    gap: 0.5rem;
+
+    a {
+      display: flex;
+      flex: 1;
+    }
   }
 
   header.menu nav :is(li > a, summary),
