@@ -59,6 +59,9 @@ export default function UserMenu() {
           <a href="/account" onClick={() => setOpen(false)}>
             Profile
           </a>
+          <a href="/pair" onClick={() => setOpen(false)}>
+            Pair a device
+          </a>
           {others.map((id) => (
             <button key={id.wallet} type="button" disabled={busy} onClick={() => switchUser(id.wallet)}>
               Switch to {identityLabel(id)}

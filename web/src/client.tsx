@@ -1,7 +1,8 @@
 import { Component, createRef } from 'preact'
 import ParcelHelper from '../../common/helpers/parcel-helper'
 import { canUseDom, decodeCoords } from '../../common/helpers/utils'
-import { wantsNoUI } from '../../common/helpers/detector'
+import { isOculusQuest, wantsNoUI } from '../../common/helpers/detector'
+import { QuestLogin } from './auth/login'
 import type { BootResult } from '../../src'
 import { realmSavedCoords, saveRealmCoords } from '../../src/init/realm'
 import { spaceW } from '../../src/utils/space-w'
@@ -138,6 +139,7 @@ export class Client extends Component<FrameProps, FrameState> {
               <button onClick={() => location.reload()}>Could not load the world. Try again.</button>
             </div>
           )}
+          {isOculusQuest() && !wantsNoUI() && this.props.path !== '/pair' && <QuestLogin />}
         </div>
         {this.state.ready && ui && !wantsNoUI() && <ui.UI {...ui.props} floor={this.props.floor} />}
       </>

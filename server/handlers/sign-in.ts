@@ -38,6 +38,7 @@ type SignInOptions = {
   preferredDisplayName?: string
   /** Identity that signed in, kept in the JWT while acting as a delegate wallet. */
   account?: string
+  device?: string
 }
 
 type PersonalSignIn = {
@@ -221,7 +222,7 @@ export async function SignIn(req: Request<any, Params>, res: Response) {
   }
 
   // when personal sign
-  await personalSignIn(res, params.wallet, params.message, params.signature, { ...params.options, account: undefined })
+  await personalSignIn(res, params.wallet, params.message, params.signature, { ...params.options, account: undefined, device: undefined })
 }
 
 async function personalSignIn(res: Response, wallet: string, message: MessageSignature, signature: SignatureLike, options: SignInOptions) {
@@ -288,7 +289,7 @@ export async function getUserInfo(res: Response, wallet: string, options: SignIn
   const maxAgeMs = 61 * 24 * 60 * 60 * 1000 // ~2 months
   const expiresAtMs = Date.now() + maxAgeMs
 
-  const payload = { wallet, ...(options.account && { account: options.account }), moderator: isMod({ user: { wallet } }) }
+  const payload = { wallet, account: options.account, device: options.device, moderator: isMod({ user: { wallet } }) }
   const token = await new SignJWT(payload as any)
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()

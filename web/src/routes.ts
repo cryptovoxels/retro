@@ -63,6 +63,7 @@ export const routes: RouteDef[] = [
   { path: '/admin/island', component: 'admin', cache: false },
   { path: '/home', server: '/home' },
   { path: '/login', server: '/login' },
+  { path: '/pair', cache: false },
   { path: '/account', server: '/account' },
   { path: '/account/edit', server: '/account/edit' },
   { path: '/account/:section', server: '/account/:section', cache: '30 seconds' },

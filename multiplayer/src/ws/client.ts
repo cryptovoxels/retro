@@ -1,6 +1,7 @@
 import { chatTime } from '../../../common/utils'
 import he from 'he'
 import { jwtVerify } from 'jose'
+import { validDevice, watchDevice } from '../../../common/device'
 import { v7 as uuidv7 } from 'uuid'
 import * as messages from '../../../common/messages'
 import type { AvatarRef, AvatarRefObj } from '../../../common/messages/avatar-ref'
@@ -252,6 +253,15 @@ export class Client {
     try {
       const result = await jwtVerify(message.token, new TextEncoder().encode(this.jwtSecret), { algorithms: ['HS256'] })
       decoded = result.payload as any
+      if (decoded.device) {
+        if (!(await validDevice(this.connection, decoded))) return this.failedLogin('Device disconnected')
+        if (this.disposed) return
+        this.disposedSignal.addEventListener(
+          'abort',
+          watchDevice(this.connection, decoded, () => this.websocket.close()),
+          { once: true },
+        )
+      }
     } catch (err: any) {
       this.failedLogin(`Bad JWT: '${err.toString()}'`)
       return

@@ -2610,6 +2610,63 @@ paths:
         '401':
           $ref: '#/components/responses/Failure'
 
+  /api/devices:
+    get:
+      operationId: listDevices
+      tags: [account]
+      summary: List devices paired with my account
+      description: |
+        Sign in first. Devices belong to the identity that signed in, even
+        when acting as a linked wallet. Only paired sessions appear here.
+        A null paired_at means the device has yet to collect its approval.
+      responses:
+        '200':
+          description: Paired devices and the current device ID when paired
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  current:
+                    type: string
+                    format: uuid
+                  devices:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        label:
+                          type: string
+                        paired_at:
+                          type: [string, 'null']
+                          format: date-time
+        '401':
+          $ref: '#/components/responses/Failure'
+
+  /api/devices/{id}:
+    delete:
+      operationId: disconnectDevice
+      tags: [account]
+      summary: Disconnect a paired device
+      description: |
+        Sign in first. Revokes this device for the account that signed in.
+        Open grid and multiplayer connections check for revocation every 15 seconds.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The device is no longer paired with this account.
+        '401':
+          $ref: '#/components/responses/Failure'
+
   /api/account/grant:
     post:
       operationId: grantAgent
@@ -2801,6 +2858,7 @@ paths:
         it. Sets a new `jwt` cookie acting as that identity and returns the
         token. The token keeps the signed-in identity in `account`, so
         switching back is another call to this route with the base identity.
+        Switching identities keeps the same device session and revocation status.
       requestBody:
         required: true
         content:

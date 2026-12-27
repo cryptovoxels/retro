@@ -12,7 +12,7 @@ const verifyToken =
     jwtVerify(token, new TextEncoder().encode(jwtSecretOrKey), { algorithms: ['HS256'] })
       .then(({ payload }) => payload as any)
       // guest co-host jwts carry the pass + parcel binding - the shard uses it to auth showbox live patches
-      .then((decoded) => ({ wallet: decoded.wallet, guest_pass: decoded.guest_pass, parcel_id: decoded.parcel_id }) as { wallet: string; guest_pass?: string; parcel_id?: number })
+      .then(({ wallet, account, device, guest_pass, parcel_id }) => ({ wallet, account, device, guest_pass, parcel_id }))
       .catch((err) => {
         log.error(`grid-socket jwt verification error: ${err.toString()}`)
         return null

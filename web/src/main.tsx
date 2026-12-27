@@ -11,6 +11,7 @@ import { route, Route, Router, type RouterOnChangeArgs } from 'preact-router'
 
 import EditAccount from '../account/edit'
 import { Login } from './auth/login'
+import Devices from './auth/devices'
 import RadioPage from './components/radio-page'
 import ParcelPage from './parcel'
 import Home from './home'
@@ -103,7 +104,7 @@ const Main = () => {
 
   const [currentPath, setCurrentPath] = useState(window.location.pathname)
   const collection = currentPath.startsWith('/collections/')
-  const quest = isOculusQuest()
+  const quest = isOculusQuest() && currentPath !== '/pair'
   const mobile = isMobile() && !quest
   const [closed, setClosed] = useState(() => (mobile && currentPath === '/') || fanLink(location.href))
   const [engaged, setEngaged] = useState(false)
@@ -204,6 +205,7 @@ const Main = () => {
               {!quest && <RadioPopout path="/radio" />}
               {!quest && <Play path="/play" engaged={engaged || noUI || watching} />}
               {!quest && <AccountRoutes path="/account/:path*" />}
+              {!quest && <AccountRoutes path="/pair" />}
             </Router>
           </div>
           {!quest && <PageMini />}
@@ -261,7 +263,7 @@ function AccountRoutes(props: { path?: string }) {
     const queryString = window.location.search
     const urlParams = new URLSearchParams(queryString)
     const redirect = urlParams.get('redirect')
-    if (!app.signedIn || !redirect) {
+    if (props.path === '/pair' || !app.signedIn || !redirect) {
       return
     }
     const path = redirect.split('?')[0]
@@ -288,8 +290,9 @@ function AccountRoutes(props: { path?: string }) {
   }, [])
 
   if (!app.signedIn) {
-    return <Login />
+    return <Login reason={props.path === '/pair' ? 'pair a device' : undefined} />
   }
+  if (props.path === '/pair') return <Devices key={app.state.wallet} />
 
   return (
     <Router>

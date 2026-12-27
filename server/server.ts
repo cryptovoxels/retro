@@ -20,6 +20,8 @@ import streamWearable from './handlers/stream-wearable'
 
 import AdminController from './controllers/admin'
 import DelegatesController from './controllers/delegates'
+import DevicesController from './controllers/devices'
+import { validDevice } from '../common/device'
 import GuestPassesController from './controllers/guest-passes'
 import { livekitService } from './controllers/livekit'
 import CollectiblesController from './controllers/collectibles'
@@ -125,7 +127,8 @@ opts.secretOrKey = process.env.JWT_SECRET || 'secret'
 
 passport.use(
   new JwtStrategy(opts, function (payload, done) {
-    done(null, payload)
+    if (!payload.device) return done(null, payload)
+    validDevice(db, payload).then((valid) => done(null, valid && payload), done)
   }),
 )
 
@@ -371,6 +374,7 @@ AdminController(db, passport, app)
 
 // Email accounts <-> wallets, and switching between linked identities
 DelegatesController(db, passport, app)
+DevicesController(db, passport, app)
 
 // Livekit controller
 LivekitController(db, passport, app)

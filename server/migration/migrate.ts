@@ -2,6 +2,23 @@ import db from '../pg'
 
 export async function runMigrations() {
   await db.query(
+    'embedded/device-sessions',
+    `SELECT apply_migration('device-sessions', $$
+       CREATE TABLE device_sessions (
+         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+         code text UNIQUE,
+         secret text UNIQUE,
+         label text NOT NULL,
+         owner text,
+         wallet text,
+         paired_at timestamptz,
+         expires_at timestamptz NOT NULL DEFAULT now() + interval '5 minutes'
+       );
+       CREATE INDEX device_sessions_owner ON device_sessions(owner);
+       CREATE INDEX device_sessions_expiry ON device_sessions(expires_at)
+     $$)`,
+  )
+  await db.query(
     'embedded/texas-mint-sandboxes',
     `SELECT apply_migration('texas-mint-sandboxes', $$
        UPDATE properties SET sandbox = false, updated_at = now()

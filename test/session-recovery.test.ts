@@ -34,6 +34,23 @@ test('a visitor with no saved session makes no requests', async () => {
   expect(fetchMock).not.toHaveBeenCalled()
 })
 
+test('a disconnected device signs out on its next heartbeat', async () => {
+  const paired = 'e30.' + btoa(JSON.stringify({ wallet: '0xABC', device: 'quest' })) + '.test'
+  Cookies.set('jwt', paired)
+  fetchMock
+    .mockResolvedValueOnce(accepted())
+    .mockResolvedValueOnce(profile())
+    .mockResolvedValue(new Response(null, { status: 401 }))
+  const tab = openTab()
+  await tab.getState()
+  expect(tab.signedIn).toBe(true)
+  tab.updateLastOnline()
+  await Promise.resolve()
+  expect(tab.signedIn).toBe(false)
+  expect(Cookies.get('jwt')).toBeUndefined()
+  expect(fetchMock).toHaveBeenCalledWith('/api/devices/quest', expect.objectContaining({ method: 'DELETE' }))
+})
+
 test('a saved wallet is unavailable until ping confirms it and only one profile is requested', async () => {
   fetchMock.mockResolvedValueOnce(accepted()).mockResolvedValueOnce(profile())
   const tab = openTab()
