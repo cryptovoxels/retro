@@ -6,6 +6,7 @@ import { HTMLUi } from './html-ui'
 import type NftImage from '../../features/nft-image'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { track } from '../../../web/src/helpers/umami'
+import { isURL } from '../../utils/helpers'
 
 // accumulated scroll-down (px) in fastview before the dialog is dismissed
 const WHEEL_DISMISS = 400
@@ -161,13 +162,26 @@ export function NftView({ asset, onClose, feature, dialogEl }: Props) {
 let node: any = null
 
 export default function showNftView(feature: Pick<NftImage, 'asset'> & Partial<Pick<NftImage, 'scale'>>) {
-  if (window.connector?.controls?.xr?.review('View artwork?', () => showNftView(feature))) return
   const asset = feature.asset
   if (!asset) {
     return
   }
 
   track('view_nft')
+  const xr = window.connector?.controls?.xr
+  if (xr?.active) {
+    const helper = new OpenseaAssetHelper(asset)
+    const contract = asset.asset_contract
+    const url = asset.permalink
+    xr.review({
+      title: helper.getName,
+      subtitle: [contract?.name, contract?.chain, asset.token_id && '#' + shortId(String(asset.token_id))].filter(Boolean).join(' / '),
+      text: helper.description || '',
+      image: helper.getBiggerImage(),
+      action: url && isURL(url) && /^https?:\/\//i.test(url) ? { label: 'View link', run: () => xr.browser(new URL(url).host, url, () => window.ui?.openLink(url)) } : undefined,
+    })
+    return
+  }
 
   if (node) {
     render(null, node)

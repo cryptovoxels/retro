@@ -20,6 +20,10 @@ type State = {
   status?: string
 }
 
+function collectibleUrl(item: any) {
+  return `${process.env.ASSET_PATH}/collections/${SUPPORTED_CHAINS_BY_ID[item.chain_id]}/${item.collection_address}/${item.token_id}`
+}
+
 export class CollectibleHTMLUi extends HTMLUi<Props, State> {
   static currentElement: HTMLElement
 
@@ -48,9 +52,7 @@ export class CollectibleHTMLUi extends HTMLUi<Props, State> {
   }
 
   get urlPage() {
-    if (this.asset) {
-      return `${process.env.ASSET_PATH}/collections/${SUPPORTED_CHAINS_BY_ID[this.asset.chain_id]}/${this.asset.collection_address}/${this.asset.token_id}`
-    }
+    if (this.asset) return collectibleUrl(this.asset)
   }
 
   get collection_address() {
@@ -192,7 +194,18 @@ export class CollectibleHTMLUi extends HTMLUi<Props, State> {
 }
 
 export default function showCollectibleHTMLUi(collectible: CollectibleModel, scene: BABYLON.Scene) {
-  if (window.connector?.controls?.xr?.review('View collectible?', () => showCollectibleHTMLUi(collectible, scene))) return
+  const xr = window.connector?.controls?.xr
+  const item = collectible.description.collectible
+  if (xr?.active && item) {
+    xr.review({
+      title: item.name || 'Collectible',
+      subtitle: [item.collection_name, '#' + item.token_id].filter(Boolean).join(' / '),
+      text: [item.author && avatarName(item.author as any), item.description].filter(Boolean).join('\n'),
+      image: getWearableGif(item),
+      action: { label: 'View link', run: () => window.ui?.openLink(collectibleUrl(item)) },
+    })
+    return
+  }
   if (!!CollectibleHTMLUi.currentElement) {
     render(null, CollectibleHTMLUi.currentElement)
     CollectibleHTMLUi.currentElement = null!

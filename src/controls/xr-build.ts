@@ -194,7 +194,7 @@ export default class XRBuild {
     if (count !== this.cells.length) {
       const matched = aligned && this.cells.length === this.snap + 1
       this.feedback(matched ? 'build.select' : 'build.extend')
-      this.hint = this.cells.length + (matched ? ' blocks - same height' : ' blocks - grip cancels')
+      this.hint = this.cells.length + (matched ? ' blocks - same height' : ' blocks')
     }
     return t
   }
@@ -216,7 +216,7 @@ export default class XRBuild {
       .scaleInPlace(distance * 0.5)
       .addInPlace(origin)
     this.beam.setDirection(direction)
-    return menu ? '' : this.hint || 'trigger builds - grip copies'
+    return menu ? '' : this.hint
   }
 
   trigger(pressed: boolean) {
@@ -236,7 +236,6 @@ export default class XRBuild {
         this.snap = last?.length > 1 ? last[last.length - 1][1] - this.start[1] : 0
         this.cells = [[...this.start]]
         this.drawing = true
-        this.hint = '1 block - grip cancels'
         this.feedback('build.extend')
       }
       return
@@ -250,7 +249,6 @@ export default class XRBuild {
     this.showCells(cells)
     this.history.push({ cells, block })
     if (this.history.length > 32) this.history.shift()
-    this.hint = 'X undo - left grip tools'
     this.feedback('build.place')
   }
 
@@ -259,7 +257,7 @@ export default class XRBuild {
     if (this.tray.mesh.isEnabled() || !this.sample || !(this.sample % 32)) return
     this.tray.block = this.sample
     this.material()
-    this.hint = 'block copied - trigger builds'
+    this.hint = 'block copied'
     this.feedback('build.select')
   }
 
@@ -286,7 +284,7 @@ export default class XRBuild {
     if (!cells.length) return
     this.parcel.set(cells, 0)
     this.feedback('build.select')
-    this.hint = 'undone - trigger builds'
+    this.hint = 'undone'
   }
 
   dispose() {

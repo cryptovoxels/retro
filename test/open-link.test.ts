@@ -33,6 +33,31 @@ it('falls back to the link dialog when metadata fails', async () => {
   expect(openDialog).toHaveBeenCalled()
 })
 
+it('shows marketplace art inside VR before offering the browser', async () => {
+  const browser = vi.fn()
+  vi.stubGlobal('connector', { controls: { xr: { active: true, browser } } })
+  const asset = { name: 'art' }
+  vi.mocked(opensea).mockResolvedValue(asset)
+  await openLink('https://opensea.io/assets/ethereum/0xabb3738f04dc2ec20f4ae4462c3d069d02ae045b/812')
+  expect(showNftView).toHaveBeenCalledWith({ asset })
+  expect(browser).not.toHaveBeenCalled()
+  expect(openDialog).not.toHaveBeenCalled()
+})
+
+it('keeps travel in VR and shows the full link before leaving', async () => {
+  const browser = vi.fn(() => true)
+  const teleport = vi.fn()
+  vi.stubGlobal('connector', { controls: { xr: { active: true, browser } } })
+  vi.stubGlobal('persona', { teleport })
+  await openLink('https://voxels.com/play?coords=N@2W,5S')
+  expect(teleport).toHaveBeenCalledWith('/play?coords=N@2W,5S')
+  const href = 'https://gallery.example.org/visit?show=one#room'
+  await openLink(href)
+  expect(browser).toHaveBeenCalledExactlyOnceWith('gallery.example.org', href, expect.any(Function))
+  expect(route).not.toHaveBeenCalled()
+  expect(openDialog).not.toHaveBeenCalled()
+})
+
 it('does not fetch NFT metadata for ordinary links', async () => {
   await openLink('https://example.com')
   expect(opensea).not.toHaveBeenCalled()
