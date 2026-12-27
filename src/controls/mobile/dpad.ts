@@ -23,7 +23,6 @@ export default class Dpad {
     this.moved = false
     this.originX = p.x
     this.originY = p.y
-    this.apply(p.x, p.y)
     e.preventDefault()
     e.stopImmediatePropagation()
   }
@@ -42,9 +41,17 @@ export default class Dpad {
     this.activeId = null
     this.controls.direction.set(0, 0, 0)
 
-    if (!this.moved && e.type === 'pointerup') this.controls.jump()
     e.preventDefault()
     e.stopImmediatePropagation()
+    if (this.moved || e.type !== 'pointerup' || e.button !== 0) return
+
+    const { x, y } = this.canvasPoint(e)
+    if (!this.isTap(x, y)) return
+    const pick = this.controls.pickAtView(x, y)
+    if (!pick?.hit) return
+    const scene = this.controls.camera.getScene()
+    scene.simulatePointerDown(pick, e)
+    scene.simulatePointerUp(pick, e)
   }
 
   // `* { touch-action: manipulation }` lets the page pan; block that for pad touches
@@ -109,18 +116,19 @@ export default class Dpad {
     return x >= 0 && x < r.width / 2 && y >= 0 && y <= r.height
   }
 
+  private isTap(x: number, y: number) {
+    return Math.hypot(x - this.originX, y - this.originY) <= TAP_THRESHOLD
+  }
+
   private apply(px: number, py: number) {
     const half = this.canvas.clientWidth * 0.2
-    if (half <= 0) return
+    if (half <= 0 || (!this.moved && this.isTap(px, py))) return
 
+    this.moved = true
     if (this.controls.congaTarget) this.controls.stopConga()
 
-    let x = px - this.originX
-    let y = py - this.originY
-    x = Math.max(-half, Math.min(half, x))
-    y = Math.max(-half, Math.min(half, y))
-
-    if (Math.hypot(x, y) > TAP_THRESHOLD) this.moved = true
+    const x = Math.max(-half, Math.min(half, px - this.originX))
+    const y = Math.max(-half, Math.min(half, py - this.originY))
 
     this.controls.direction.set(x / half, 0, (y / half) * -1)
   }

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import Button from '../src/features/button'
 import Controls from '../src/controls/controls'
+import Dpad from '../src/controls/mobile/dpad'
 import PlayerCamera from '../src/controls/utils/player-camera'
 
 vi.mock('../src/avatar', () => ({ default: class {} }))
@@ -104,6 +105,56 @@ it('releases on pointer cancellation without a click', () => {
   canvas.dispatchEvent(new Event('pointercancel'))
   expect(button.mesh!.renderOverlay).toBe(false)
   expect(click).not.toHaveBeenCalled()
+})
+
+it('clicks on a walking-side tap but never on a drag or cancel', () => {
+  vi.stubGlobal(
+    'PointerEvent',
+    class extends MouseEvent {
+      pointerId = 1
+      pointerType = 'touch'
+    },
+  )
+  document.body.appendChild(canvas)
+  vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 400, 300))
+  vi.spyOn(canvas, 'clientWidth', 'get').mockReturnValue(400)
+  const click = vi.fn()
+  const item = Object.assign(BABYLON.MeshBuilder.CreateBox('item', {}, scene), { cvOnLeftClick: click })
+  const hit = Object.assign(new BABYLON.PickingInfo(), { hit: true, pickedMesh: item, distance: 3 })
+  const pick = vi.spyOn(controls, 'pickAtView').mockReturnValue(hit)
+  const jump = vi.spyOn(controls, 'jump').mockImplementation(() => {})
+  new Dpad(controls as any, canvas).mount()
+  const send = (type: string, clientX = 60) => canvas.dispatchEvent(new PointerEvent(type, { clientX, clientY: 90 }))
+  send('pointerdown')
+  send('pointermove', 62)
+  expect(controls.direction.x).toBe(0)
+  send('pointerup')
+  expect(pick).toHaveBeenCalledWith(50, 70)
+  expect(click).toHaveBeenCalledOnce()
+  send('pointerdown')
+  send('pointermove', 100)
+  expect(controls.direction.x).toBeGreaterThan(0)
+  send('pointerup')
+  expect(controls.direction.x).toBe(0)
+  send('pointerdown')
+  send('pointercancel')
+  expect(click).toHaveBeenCalledOnce()
+  expect(jump).not.toHaveBeenCalled()
+  canvas.remove()
+})
+
+it('clicks once per XR trigger release on the same item', () => {
+  const hit = { pickedMesh: button.mesh, distance: 3 }
+  const click = vi.spyOn(button, 'onClickLink').mockImplementation(() => {})
+  const { POINTERDOWN, POINTERUP } = BABYLON.PointerEventTypes
+  const send = (type: number, pointerId: number, pickInfo: any = hit) => controls.featureClickHandler({ type, event: { button: 0, pointerId, pointerType: 'xr' }, pickInfo } as any)
+  send(POINTERDOWN, 1)
+  send(POINTERDOWN, 2)
+  send(POINTERUP, 1, null)
+  expect(click).not.toHaveBeenCalled()
+  send(POINTERUP, 2)
+  send(POINTERUP, 2)
+  expect(click).toHaveBeenCalledOnce()
 })
 
 it('holds a button down until release, then clicks once and clears the highlight', () => {
