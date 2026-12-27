@@ -25,13 +25,20 @@ export async function islandGround(mesh: BABYLON.Mesh, island: IslandRecord & { 
   const pack = artpacks[(island as any).content?.artpack] || artpacks['texas-thrift']
   const pages = pack.groundPages
   const samplers = pages.map((_, i) => 'color' + i)
-  const sample = pages.map((_, i) => (i < pages.length - 1 ? 'if (page < ' + (i + 0.5) + ') { ' : '') + 'return textureSampleLevel(color' + i + ',color' + i + 'Sampler,pos,lod);' + (i < pages.length - 1 ? ' }' : '')).join('\n')
+  const gpu = scene.getEngine().isWebGPU
+  const sample = samplers
+    .map((name, i) => {
+      const read = gpu ? `textureSampleLevel(${name},${name}Sampler,pos,lod)` : `textureLod(${name},pos,lod)`
+      return i === samplers.length - 1 ? `return ${read};` : `if (page < ${i + 0.5}) { return ${read}; }`
+    })
+    .join('\n')
 
   const material = new BABYLON.ShaderMaterial(
     'island/ground',
     scene,
     {
-      vertexSource: `
+      vertexSource: gpu
+        ? `
       attribute position: vec3<f32>;
       attribute normal: vec3<f32>;
       attribute uv: vec2<f32>;
@@ -45,8 +52,21 @@ export async function islandGround(mesh: BABYLON.Mesh, island: IslandRecord & { 
         vertexOutputs.face = vertexInputs.normal;
         vertexOutputs.tile = vertexInputs.uv.x;
         vertexOutputs.position = uniforms.worldViewProjection * vec4f(vertexInputs.position, 1.0);
+      }`
+        : `
+      attribute vec3 position, normal;
+      attribute vec2 uv;
+      uniform mat4 worldViewProjection;
+      varying vec3 local, face;
+      varying float tile;
+      void main() {
+        local = position;
+        face = normal;
+        tile = uv.x;
+        gl_Position = worldViewProjection * vec4(position, 1.0);
       }`,
-      fragmentSource: `
+      fragmentSource: gpu
+        ? `
       varying local: vec3<f32>;
       varying face: vec3<f32>;
       varying tile: f32;
@@ -79,9 +99,33 @@ export async function islandGround(mesh: BABYLON.Mesh, island: IslandRecord & { 
           if (tile >= 72.0) { ground *= mix(vec3f(1.0), vec3f(1.03, 0.50, 0.36), floor((tile - 72.0) / 8.0) / 7.0); }
           fragmentOutputs.color = vec4f(ground * shade, 1.0);
         }
+      }`
+        : `
+      varying vec3 local, face;
+      varying float tile;
+      uniform vec3 cameraPosition;
+      uniform sampler2D parcelAtlas, ${samplers.join(', ')};
+      vec4 colorAt(float page, vec2 pos, float lod) { ${sample} }
+      void main() {
+        if (tile == 64.0 || tile == 65.0) {
+          float layer = tile == 65.0 ? 14.0 : 1.0;
+          vec2 slot = vec2(mod(layer, 4.0), floor(layer / 4.0));
+          vec2 coord = (slot + mix(vec2(0.752), vec2(0.248), fract(local.zx * 2.0))) * 0.25;
+          gl_FragColor = vec4(textureLod(parcelAtlas, coord, 0.0).rgb * 0.92, 1.0);
+          return;
+        }
+        vec2 uv = fract(face.y != 0.0 ? local.xz : vec2(abs(face.x) > 0.5 ? local.z : local.x, -local.y));
+        float dirt = tile >= 72.0 ? mod(tile - 72.0, 8.0) : tile;
+        vec2 slot = vec2(mod(dirt, 8.0), floor(dirt / 8.0));
+        vec2 cell = floor(local.xz);
+        float page = mod(cell.x * 3.0 + cell.y * 7.0 + floor(cell.x / 3.0) + tile, 4.0);
+        float lod = log2(max(1.0, length(cameraPosition - local) * 0.14));
+        vec3 ground = colorAt(page, (slot + clamp(uv, 0.004, 0.996)) * 0.125, lod).rgb;
+        if (tile >= 72.0) ground *= mix(vec3(1.0), vec3(1.03, 0.50, 0.36), floor((tile - 72.0) / 8.0) / 7.0);
+        gl_FragColor = vec4(ground * (0.72 + 0.2 * max(0.0, face.y)), 1.0);
       }`,
     },
-    { shaderLanguage: BABYLON.ShaderLanguage.WGSL, attributes: ['position', 'normal', 'uv'], uniforms: ['worldViewProjection', 'cameraPosition'], samplers: [...samplers, 'parcelAtlas'] },
+    { shaderLanguage: gpu ? BABYLON.ShaderLanguage.WGSL : BABYLON.ShaderLanguage.GLSL, attributes: ['position', 'normal', 'uv'], uniforms: ['worldViewProjection', 'cameraPosition'], samplers: [...samplers, 'parcelAtlas'] },
   )
   const textures = pages.map((page, i) => {
     const color = new BABYLON.Texture(page.color, scene, false, false)

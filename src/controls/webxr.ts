@@ -167,7 +167,7 @@ export default class XROverlay {
     })
 
     const featuresManager = this.webXR.baseExperience.featuresManager
-    featuresManager.enableFeature(BABYLON.WebXRFeatureName.LAYERS, 'latest')
+    if (this.scene.getEngine().isWebGPU) featuresManager.enableFeature(BABYLON.WebXRFeatureName.LAYERS, 'latest')
 
     this.xrTeleportation = featuresManager.enableFeature(BABYLON.WebXRFeatureName.TELEPORTATION, 'stable', {
       xrInput: this.webXR.input,
