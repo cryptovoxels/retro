@@ -7,7 +7,7 @@ import { opensea } from '../utils/proxy'
 import showNftView from './html-ui/nft-view'
 import { truncate } from '../../web/src/lib/string-utils'
 
-export default async function (url: string) {
+export default async function openLink(url: string) {
   if (!isURL(url)) return
   const link = new URL(url)
   if (link.protocol !== 'https:' && link.protocol !== 'http:') return
@@ -23,6 +23,7 @@ export default async function (url: string) {
     return
   }
 
+  if (window.connector?.controls?.xr?.review(link.host.length > 26 ? '...' + link.host.slice(-23) : link.host, () => openLink(url))) return
   const nft = (host === 'objkt.com' || host === 'www.objkt.com') && readNftUrl(url)
   if (nft) {
     const asset = await opensea(nft.contract, nft.token, nft.chain).catch(() => null)

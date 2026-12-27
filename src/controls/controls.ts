@@ -148,6 +148,7 @@ export default abstract class Controls implements IControls {
   }
 
   MAX_PICK_DISTANCE = 20
+  xr?: import('./webxr').default
   private xrPicks = new Map<number, BABYLON.AbstractMesh>()
   private buttons = new Map<BABYLON.AbstractMesh, Button>()
   private hovered?: Button

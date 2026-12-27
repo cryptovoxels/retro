@@ -192,6 +192,7 @@ export class CollectibleHTMLUi extends HTMLUi<Props, State> {
 }
 
 export default function showCollectibleHTMLUi(collectible: CollectibleModel, scene: BABYLON.Scene) {
+  if (window.connector?.controls?.xr?.review('View collectible?', () => showCollectibleHTMLUi(collectible, scene))) return
   if (!!CollectibleHTMLUi.currentElement) {
     render(null, CollectibleHTMLUi.currentElement)
     CollectibleHTMLUi.currentElement = null!

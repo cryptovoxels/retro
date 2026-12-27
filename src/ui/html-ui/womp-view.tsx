@@ -76,6 +76,7 @@ let node: HTMLElement | null = null
 
 /** Same fastview + blur path as NFT inspect. Pass a gallery to browse with arrow keys. */
 export default function showWompView(womp: WompLite, gallery?: WompLite[]) {
+  if (window.connector?.controls?.xr?.review('View photo?', () => showWompView(womp, gallery))) return
   if (!womp?.id) return
 
   if (node) {

@@ -798,6 +798,7 @@ export default class UserInterface extends Component<UserInterfaceProps, UserInt
     }
 
     if (url.startsWith('/play') && url.match('coords')) {
+      if (window.scene?.activeCamera instanceof BABYLON.WebXRCamera) return window.persona.teleport(url)
       const params = new URLSearchParams(url.split('?')[1])
       window.location.href = `/play?coords=${params.get('coords')}`
       return

@@ -10,6 +10,7 @@ import { getWorldTerrain, worldSceneEvents, worldSceneLoaded } from '../init/wor
 
 const MOVE_SPEED = 3.5
 const STICK_DEADZONE = 0.15
+const TURN_SPEED = Math.PI / 2
 const SITTING_EYE = 1.1 // head above the seat point while driving
 const RIDE_SCAN_RANGE = 25 // rides inside this become teleport targets
 const RIDE_HINT_RANGE = 8 // floating "teleport onto it" hint distance
@@ -31,6 +32,9 @@ export default class XROverlay {
   private angles = BABYLON.Vector3.Zero()
   /** left thumbstick, raw -1..1 */
   private stick = { x: 0, y: 0 }
+  private turnRate = 0
+  private turn = BABYLON.Quaternion.Identity()
+  private prompt?: { text: string; open: () => void; until: number }
   private flyUp = false
   private flyDown = false
   /** floors may not be meshed when we enter XR - retry the height snap until the ray hits */
@@ -57,6 +61,7 @@ export default class XROverlay {
     this.scene = scene
     this.canvas = canvas
     this.controls = controls
+    controls.xr = this
     try {
       this.slowWalk = localStorage.getItem('xrWalkSpeed') !== 'fast'
     } catch {}
@@ -178,6 +183,8 @@ export default class XROverlay {
 
     this.xrTeleportation.setSelectionFeature(this.webXR.pointerSelection)
     this.xrTeleportation.rotationEnabled = false
+    // Babylon snap turns are independent of the teleport target's rotation.
+    this.xrTeleportation.rotationAngle = 0
     this.xrTeleportation.parabolicRayEnabled = true
 
     // aiming the arc at a free ride makes it glow; landing on it seats you
@@ -206,11 +213,13 @@ export default class XROverlay {
           // X enters / exits a nearby ride
           mc.getComponent('x-button')?.onButtonStateChangedObservable.add((c) => {
             if (!c.changes.pressed?.current || this.helper.state !== BABYLON.WebXRState.IN_XR) return
+            if (this.prompt) return this.answer(false)
             if (!this.build) return this.controls.tryEnterVehicle()
             if (this.build.tracked(this.helper.sessionManager) && this.controls.grid?.currentParcel(true) === this.build.parcel) this.build.undo()
           })
           mc.getComponent('y-button')?.onButtonStateChangedObservable.add((c) => {
             if (!c.changes.pressed?.current || this.helper.state !== BABYLON.WebXRState.IN_XR) return
+            if (this.prompt) return this.answer(true)
             this.slowWalk = !this.slowWalk
             this.walkHintUntil = Date.now() + 5000
             try {
@@ -218,7 +227,10 @@ export default class XROverlay {
             } catch {}
           })
         } else {
-          // right hand keeps teleport; A/B fly up/down (climb/dive while driving a flyable)
+          mc.getComponent('xr-standard-thumbstick')?.onAxisValueChangedObservable.add(({ x, y }) => {
+            const pressure = (Math.min(1, Math.abs(x)) - STICK_DEADZONE) / (1 - STICK_DEADZONE)
+            this.turnRate = Math.abs(y) > 0.7 || pressure <= 0 ? 0 : Math.sign(x) * pressure * TURN_SPEED
+          })
           mc.getMainComponent()?.onButtonStateChangedObservable.add((c) => {
             if (!c.changes.pressed || !this.build || this.xrTeleportation?.teleportationTargetMesh?.isVisible) return
             if (!this.build.tracked(this.helper.sessionManager) || this.controls.grid?.currentParcel(true) !== this.build.parcel) return this.stopBuild()
@@ -239,7 +251,24 @@ export default class XROverlay {
     input.onControllerRemovedObservable.add(() => this.resetInput())
   }
 
+  review(label: string, open: () => void) {
+    if (!this.entered || this.helper.state !== BABYLON.WebXRState.IN_XR) return false
+    if (!this.prompt) this.prompt = { text: label + '\nX stay   Y leave VR', open, until: Date.now() + 8000 }
+    return true
+  }
+
+  private answer(leave: boolean) {
+    const prompt = this.prompt
+    this.prompt = undefined
+    if (leave && prompt && Date.now() < prompt.until)
+      void this.helper
+        .exitXRAsync()
+        .then(() => prompt.open())
+        .catch(() => {})
+  }
+
   private buildMenu(left: BABYLON.WebXRInputSource, open: boolean) {
+    this.prompt = undefined
     if (!open) {
       if (!this.build?.tray.active) return this.stopBuild()
       this.build.menu(false)
@@ -276,6 +305,8 @@ export default class XROverlay {
     this.editable = false
     this.controls.body.resetMotion()
     this.stick.x = this.stick.y = 0
+    this.turnRate = 0
+    this.prompt = undefined
     this.flyUp = this.flyDown = false
     this.controls.vehicleSteer.forward = this.controls.vehicleSteer.turn = this.controls.vehicleSteer.climb = 0
   }
@@ -304,8 +335,13 @@ export default class XROverlay {
         this.seatPosition.set(b.x, b.y, b.z)
         camera.position.set(b.x, b.y + SITTING_EYE, b.z)
       }
-      // Keep right-stick snap turns available while seated.
       if (this.xrTeleportation) this.xrTeleportation.teleportationEnabled = !driving
+    }
+
+    if (this.turnRate && (driving || this.controls.movementEnabled) && !this.xrTeleportation?.teleportationTargetMesh?.isVisible) {
+      const yaw = this.turnRate * dt * (this.scene.useRightHandedSystem ? -1 : 1)
+      BABYLON.Quaternion.RotationYawPitchRollToRef(yaw, 0, 0, this.turn)
+      this.turn.multiplyToRef(camera.rotationQuaternion, camera.rotationQuaternion)
     }
 
     const now = Date.now()
@@ -433,6 +469,7 @@ export default class XROverlay {
   }
 
   private teleportLanded() {
+    this.prompt = undefined
     this.build?.cancel()
     this.floorSnapPending = false
     this.controls.body.resetMotion()
@@ -455,29 +492,40 @@ export default class XROverlay {
       return
     }
     if (!this.hintMesh) {
-      this.hintTexture = new BABYLON.DynamicTexture('xr-hint', { width: 1024, height: 96 }, this.scene, false)
+      this.hintTexture = new BABYLON.DynamicTexture('xr-hint', { width: 1024, height: 192 }, this.scene, false)
       this.hintTexture.hasAlpha = true
       const mat = new BABYLON.StandardMaterial('xr-hint', this.scene)
       mat.emissiveTexture = this.hintTexture
       mat.opacityTexture = this.hintTexture
       mat.disableLighting = true
       mat.backFaceCulling = false
-      this.hintMesh = BABYLON.MeshBuilder.CreatePlane('xr-hint', { width: 2.4, height: 0.225 }, this.scene)
+      this.hintMesh = BABYLON.MeshBuilder.CreatePlane('xr-hint', { width: 1.6, height: 0.3 }, this.scene)
       this.hintMesh.material = mat
       this.hintMesh.billboardMode = BABYLON.AbstractMesh.BILLBOARDMODE_ALL
       this.hintMesh.isPickable = false
     }
     const ctx = this.hintTexture!.getContext() as CanvasRenderingContext2D
-    ctx.clearRect(0, 0, 1024, 96)
-    ctx.shadowBlur = this.build || text === this.buildHint ? 8 : 0
+    ctx.clearRect(0, 0, 1024, 192)
+    ctx.shadowBlur = 8
     ctx.shadowColor = defaultColors[2]
-    this.hintTexture!.drawText(text, null, 64, 'bold 44px monospace', '#f5f5f0', null, true)
+    ctx.fillStyle = defaultColors[0]
+    ctx.font = 'bold 60px monospace'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    const split = text.lastIndexOf(' - ')
+    if (split > 0 && !text.includes('\n') && ctx.measureText(text).width > 940) text = text.slice(0, split) + '\n' + text.slice(split + 3)
+    const lines = text.split('\n')
+    lines.forEach((line, i) => ctx.fillText(line, 512, lines.length === 1 ? 96 : 56 + 80 * i, 940))
+    this.hintTexture!.update()
     this.hintMesh.setEnabled(true)
   }
 
   private updateHint(camera: BABYLON.WebXRCamera, driving: boolean, now: number) {
     let text = ''
-    if (driving) {
+    if (this.prompt && now >= this.prompt.until) this.prompt = undefined
+    if (this.prompt) {
+      text = this.prompt.text
+    } else if (driving) {
       if (now >= this.driveHintUntil) {
         this.setHint('')
         return
@@ -492,9 +540,13 @@ export default class XROverlay {
     }
     if (text) {
       this.setHint(text)
-      camera.rotationQuaternion.toEulerAnglesToRef(this.angles)
-      const yaw = this.angles.y
-      this.hintMesh!.position.set(camera.position.x + Math.sin(yaw) * 1.6, camera.position.y - (this.build ? 0.55 : 0.15), camera.position.z + Math.cos(yaw) * 1.6)
+      const mesh = this.hintMesh!
+      if (!mesh.parent) {
+        mesh.parent = camera
+        mesh.billboardMode = BABYLON.AbstractMesh.BILLBOARDMODE_NONE
+        mesh.renderingGroupId = 3
+      }
+      mesh.position.set(0, this.build ? -0.55 : -0.32, this.scene.useRightHandedSystem ? -1.6 : 1.6)
       return
     }
     // nearest free ride close by gets a floating "how do I drive this" line
@@ -516,6 +568,11 @@ export default class XROverlay {
       return
     }
     this.setHint('teleport onto it to drive')
+    if (this.hintMesh!.parent) {
+      this.hintMesh!.parent = null
+      this.hintMesh!.billboardMode = BABYLON.AbstractMesh.BILLBOARDMODE_ALL
+      this.hintMesh!.renderingGroupId = 0
+    }
     this.hintMesh!.position.set(bb.centerWorld.x, bb.maximumWorld.y + 0.45, bb.centerWorld.z)
   }
 
