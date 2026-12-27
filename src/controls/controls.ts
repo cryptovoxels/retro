@@ -1,4 +1,4 @@
-import { isDesktop, isMobile, wantsNoUI, wantsXR } from '../../common/helpers/detector'
+import { isDesktop, isMobile, wantsGateway, wantsNoUI, wantsXR } from '../../common/helpers/detector'
 import { User } from '../user'
 import { encodeCoords } from '../../common/helpers/utils'
 import type Grid from '../grid'
@@ -259,6 +259,7 @@ export default abstract class Controls implements IControls {
   }
 
   get showSelfAvatar(): boolean {
+    if (this.scene.activeCamera instanceof BABYLON.WebXRCamera && !wantsGateway()) return false
     return !this.persona.firstPersonView && this.cameraDistance >= MIN_CAMERA_DISTANCE_FOR_SELF_AVATAR
   }
 
