@@ -20,7 +20,7 @@ type BroadcastScriptChannelPayload = {
   id: number // Of parcel
 }
 
-const CHANNEL_NAMES = [PATCH_CHANNEL, META_UPDATE_CHANNEL, BROADCAST_SCRIPT_CHANNEL] as const
+const CHANNEL_NAMES = [PATCH_CHANNEL, META_UPDATE_CHANNEL, BROADCAST_SCRIPT_CHANNEL, 'guestbook'] as const
 
 type ChannelName = (typeof CHANNEL_NAMES)[number]
 
@@ -85,7 +85,8 @@ export default class PgGridClusterMessageBroker implements GridClusterMessageBro
   }
 }
 
-type ChannelPayload = PatchChannelPayload | MetaUpdateChannelPayload | BroadcastScriptChannelPayload
+type BookPayload = Extract<GridClusterMessage, { type: 'guestbook' }>['payload']
+type ChannelPayload = PatchChannelPayload | MetaUpdateChannelPayload | BroadcastScriptChannelPayload | BookPayload
 
 const createPatchNotificationArgs = (payload: PatchChannelPayload): [channelName: ChannelName, payload: ChannelPayload] => ['patch', payload]
 const createMetaUpdateNotificationArgs = (payload: MetaUpdateChannelPayload): [channelName: ChannelName, payload: ChannelPayload] => ['broadcastmeta', payload]
@@ -93,6 +94,8 @@ const createScriptUpdateNotificationArgs = (payload: BroadcastScriptChannelPaylo
 
 export function mapToPgNotificationArgs(message: GridClusterMessage): [channelName: ChannelName, payload: ChannelPayload] {
   switch (message.type) {
+    case 'guestbook':
+      return ['guestbook', message.payload]
     case 'patchCreate':
       return createPatchNotificationArgs({
         sender: message.payload.sender,
@@ -124,6 +127,8 @@ export function mapToPgNotificationArgs(message: GridClusterMessage): [channelNa
 
 export function mapFromPgNotificationArgs(channel: ChannelName, payload: unknown): GridClusterMessage | null {
   switch (channel) {
+    case 'guestbook':
+      return { type: 'guestbook', payload: payload as BookPayload }
     case PATCH_CHANNEL: {
       const p = payload as PatchChannelPayload
       switch (p.msg.type) {

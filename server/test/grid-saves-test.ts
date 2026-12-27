@@ -12,6 +12,21 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+it('flushes only changed features without overwriting new guestbook signatures', async () => {
+  vi.useFakeTimers()
+  const grid = new GridSocket(createServer(), '/grid', async () => null, { publish() {}, subscribe() {} })
+  const read = vi.spyOn(Parcel, 'getState').mockResolvedValue({ book: { signatures: {} } })
+  const save = vi.spyOn(Parcel, 'patchState').mockResolvedValue({} as any)
+  await grid.publishParcelStatePatch(42, { music: { playing: true } })
+  await grid.publishParcelStatePatch(42, { light: { live: 1 } })
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(read).not.toHaveBeenCalled()
+  expect(save).toHaveBeenCalledWith(42, { music: { playing: true }, light: { live: 1 } })
+  await grid.publishParcelStatePatch(42, { light: {} })
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(save).toHaveBeenLastCalledWith(42, { light: {} })
+})
+
 it('keeps edits when a builder disconnects during auth and batches by parcel', async () => {
   vi.useFakeTimers()
   const grid = new GridSocket(createServer(), '/grid', async () => null, { publish() {}, subscribe() {} })
