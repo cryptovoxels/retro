@@ -237,17 +237,21 @@ export function ChatPanel({ cap, variant = 'page', enabled = true, floor, class:
         {floor ? 'Home' : <Icon name="home" />}
       </button>
     )
+    const quest = isOculusQuest()
+    const vrLabel = quest ? 'Enter VR' : 'enter immersive'
     const immersive = xr && (
       <button
         type="button"
-        title="enter immersive"
-        aria-label="enter immersive"
+        class="enter-vr"
+        title={vrLabel}
+        aria-label={vrLabel}
         onClick={() => {
           exitPointerLock()
           void xr?.start()
         }}
       >
         <Icon name="immersive" />
+        {quest && <strong>{vrLabel}</strong>}
       </button>
     )
     const view = (
@@ -277,7 +281,7 @@ export function ChatPanel({ cap, variant = 'page', enabled = true, floor, class:
     )
     return (
       <div ref={chatRef} class={'chat' + (floor && focused ? ' writing' : '') + (className ? ' ' + className : '')} style={style}>
-        {!isOculusQuest() && (
+        {!quest && (
           <div
             class={'chat-messages' + (atCap ? ' at-cap' : '')}
             role="link"
