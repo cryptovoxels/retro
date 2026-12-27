@@ -398,7 +398,7 @@ export default abstract class Controls implements IControls {
       }
     }
     if (event.button !== 0 || eventData.type !== BABYLON.PointerEventTypes.POINTERPICK) return
-    if (isDesktop() && (hasPointerLock() || event.shiftKey || !this.buttonAt(eventData.pickInfo))) return
+    if (event.pointerType !== 'touch' && isDesktop() && (hasPointerLock() || event.shiftKey || !this.buttonAt(eventData.pickInfo))) return
     this.lockedLeftClick(eventData.pickInfo)
   }
 

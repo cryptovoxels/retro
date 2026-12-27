@@ -99,7 +99,7 @@ export default class XROverlay {
       disableDefaultUI: true,
       disableTeleportation: true,
       disableNearInteraction: true,
-      disablePointerSelection: true,
+      pointerSelectionOptions: { enablePointerSelectionOnAllControllers: true, maxPointerDistance: this.controls.MAX_PICK_DISTANCE, disableScenePointerVectorUpdate: true },
     })
 
     if (!this.webXR || !this.webXR.baseExperience) {
@@ -167,6 +167,7 @@ export default class XROverlay {
       forceHandedness: 'right',
     }) as BABYLON.WebXRMotionControllerTeleportation
 
+    this.xrTeleportation.setSelectionFeature(this.webXR.pointerSelection)
     this.xrTeleportation.rotationEnabled = false
     this.xrTeleportation.parabolicRayEnabled = true
 
@@ -182,18 +183,7 @@ export default class XROverlay {
   private watchControllers() {
     const input = this.webXR!.input
     const bindController = (controller: BABYLON.WebXRInputSource) => {
-      const ray = new BABYLON.Ray(BABYLON.Vector3.Zero(), BABYLON.Vector3.Forward(), this.controls.MAX_PICK_DISTANCE)
-      const pointerId = controller.inputSource.handedness === 'left' ? 1001 : 1002
       const bind = (mc: BABYLON.WebXRAbstractMotionController) => {
-        mc.getComponent('xr-standard-trigger')?.onButtonStateChangedObservable.add((button) => {
-          if (!button.changes.pressed || this.helper.state !== BABYLON.WebXRState.IN_XR) return
-          controller.getWorldPointerRayToRef(ray)
-          const pick = this.scene.pickWithRay(ray)
-          if (!pick) return
-          const event = { pointerId, pointerType: 'xr', button: 0 }
-          if (button.pressed) this.scene.simulatePointerDown(pick, event)
-          else this.scene.simulatePointerUp(pick, event)
-        })
         if (mc.handedness === 'left') {
           const stick = mc.getComponent('xr-standard-thumbstick')
           stick?.onAxisValueChangedObservable.add((v) => {
