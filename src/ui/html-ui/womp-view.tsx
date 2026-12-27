@@ -76,8 +76,21 @@ let node: HTMLElement | null = null
 
 /** Same fastview + blur path as NFT inspect. Pass a gallery to browse with arrow keys. */
 export default function showWompView(womp: WompLite, gallery?: WompLite[]) {
-  if (window.connector?.controls?.xr?.review('View photo?', () => showWompView(womp, gallery))) return
   if (!womp?.id) return
+  const womps = gallery?.length ? gallery : [womp]
+  const start = Math.max(
+    0,
+    womps.findIndex((w) => w.id === womp.id),
+  )
+  if (
+    window.connector?.controls?.xr?.review({
+      title: 'Womp #' + womp.id,
+      subtitle: start + 1 + ' / ' + womps.length,
+      image: wompSrc(womp),
+      action: womps.length > 1 ? { label: 'Next photo', run: () => showWompView(womps[(start + 1) % womps.length], womps) } : undefined,
+    })
+  )
+    return
 
   if (node) {
     render(null, node)
@@ -92,12 +105,6 @@ export default function showWompView(womp: WompLite, gallery?: WompLite[]) {
     close()
     HTMLUi.close()
   }
-
-  const womps = gallery?.length ? gallery : [womp]
-  const start = Math.max(
-    0,
-    womps.findIndex((w) => w.id === womp.id),
-  )
 
   render(<WompGallery womps={womps} start={start} dialogEl={el} onClose={onClose} />, el)
 }

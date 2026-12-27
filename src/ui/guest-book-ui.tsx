@@ -125,7 +125,7 @@ export class GuestBookUi extends Component<Props, State> {
 }
 
 export function toggleGuestBookUi(guestBook: GuestBook) {
-  if (window.connector?.controls?.xr?.review('Read guest book?', () => toggleGuestBookUi(guestBook))) return
+  if (window.connector?.controls?.xr?.browser('Guest book', 'Read and sign the guest book.', () => toggleGuestBookUi(guestBook))) return
   if (GuestBookUi.currentElement?.isConnected) {
     render(null, GuestBookUi.currentElement)
     GuestBookUi.currentElement.remove()

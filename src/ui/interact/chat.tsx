@@ -251,7 +251,13 @@ export function ChatPanel({ cap, variant = 'page', enabled = true, floor, class:
         }}
       >
         <Icon name="immersive" />
-        {quest && <strong>{vrLabel}</strong>}
+        {quest && (
+          <span>
+            <strong>{vrLabel}</strong>
+            <br />
+            <small>Click left stick for help</small>
+          </span>
+        )}
       </button>
     )
     const view = (

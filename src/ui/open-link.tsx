@@ -12,7 +12,13 @@ export default async function openLink(url: string) {
   const link = new URL(url)
   if (link.protocol !== 'https:' && link.protocol !== 'http:') return
   const host = link.hostname
-  if (/^(www\.|retro\.)?(crypto)?voxels\.com$/.test(link.host) && !link.pathname.startsWith('//')) {
+  const xr = window.connector?.controls?.xr
+  const local = /^(www\.|retro\.)?(crypto)?voxels\.com$/.test(link.host) && !link.pathname.startsWith('//')
+  if (local && xr?.active && link.pathname === '/play' && link.searchParams.get('coords')) {
+    window.persona.teleport(link.pathname + link.search)
+    return
+  }
+  if (local && !xr?.active) {
     exitPointerLock()
     if (link.pathname.startsWith('/collections/')) {
       const coords = window.connector?.controls.getCoords() || getCoordsFromURL()
@@ -23,8 +29,7 @@ export default async function openLink(url: string) {
     return
   }
 
-  if (window.connector?.controls?.xr?.review(link.host.length > 26 ? '...' + link.host.slice(-23) : link.host, () => openLink(url))) return
-  const nft = (host === 'objkt.com' || host === 'www.objkt.com') && readNftUrl(url)
+  const nft = (xr?.active || host === 'objkt.com' || host === 'www.objkt.com') && readNftUrl(url)
   if (nft) {
     const asset = await opensea(nft.contract, nft.token, nft.chain).catch(() => null)
     if (asset) {
@@ -33,6 +38,7 @@ export default async function openLink(url: string) {
     }
   }
 
+  if (xr?.browser(link.host, link.href, () => openLink(url))) return
   const { el, close } = openDialog('open-link')
   const path = truncate(link.pathname, 48)
   const more = link.href !== `https://${link.host}${path}`
