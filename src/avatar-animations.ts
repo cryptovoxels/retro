@@ -174,7 +174,8 @@ export class AvatarAnimations {
   }
 
   public set(v: Animations): boolean | undefined {
-    if (this._state === v) {
+    // A network update can set the walk state before the VRM clips are ready.
+    if (this._state === v && this.activeAnimationGroup) {
       return false
     }
     this.state = v

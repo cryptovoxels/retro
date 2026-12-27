@@ -869,16 +869,19 @@ export default class Avatar extends Entity {
               '.glb',
             )
           })
-          // Append distant triangles once. All instances share the same vertex and index buffers.
+          // Append both distance tiers once. Instances share the buffers.
           for (const mesh of container.meshes) {
-            const lod = mesh.material?.metadata?.gltf?.extras?.voxelsLod
-            if (!Array.isArray(lod) || !lod.length || lod.length > 15000 || lod.length % 3) continue
+            const { voxelsLod: lod, voxelsMid } = mesh.material?.metadata?.gltf?.extras || {}
+            if (!lod) continue
             const vertices = mesh.getTotalVertices()
             const indices = mesh.getIndices()
-            if (!indices || lod.length >= indices.length || lod.some((i) => !Number.isInteger(i) || i < 0 || i >= vertices)) continue
-            const all = vertices > 65535 ? new Uint32Array(indices.length + lod.length) : new Uint16Array(indices.length + lod.length)
+            const valid = (list: any, limit: number) => Array.isArray(list) && list.length && list.length <= limit && !(list.length % 3) && list.every((i) => Number.isInteger(i) && i >= 0 && i < vertices)
+            if (!indices || !valid(lod, 15000) || lod.length >= indices.length) continue
+            const mid = valid(voxelsMid, 36000) && voxelsMid.length > lod.length && voxelsMid.length < indices.length ? voxelsMid : []
+            const all = new (vertices > 65535 ? Uint32Array : Uint16Array)(indices.length + lod.length + mid.length)
             all.set(indices)
             all.set(lod, indices.length)
+            all.set(mid, indices.length + lod.length)
             const target = mesh as BABYLON.Mesh
             target.setIndices(all)
             mesh.subMeshes[0].indexCount = indices.length
@@ -966,24 +969,40 @@ export default class Avatar extends Entity {
     this._avatarMesh.isPickable = false
     const meshes = this._avatarMesh.getChildMeshes()
     const costume = meshes.some((m) => m.material?.metadata?.gltf?.extras?.voxelsLod)
+    const engine = this.scene.getEngine()
+    let slow = false
+    let since = 0
     for (const m of meshes) {
       m.isPickable = false
       m.metadata = { isAvatarPart: true }
       if (!costume || !(m instanceof BABYLON.Mesh) || m.subMeshes.length !== 1) continue
       const sub = m.subMeshes[0]
       const near = sub.indexCount
-      const far = m.getTotalIndices() - near
+      const extra = m.getTotalIndices() - near
+      const far = extra && (m.material?.metadata?.gltf?.extras?.voxelsLod?.length || 0)
+      const mid = extra - far
       m.onBeforeRenderObservable.add(() => {
-        const distant = m.getDistanceToCamera() >= 12
-        // Preserve wearable colours up close. Keep dense underwater fog.
-        m.applyFog = distant || this.scene.fogDensity > 0.03
+        const distance = this.isUser ? 0 : m.getDistanceToCamera()
+        m.applyFog = distance >= 25 || this.scene.fogDensity > 0.03
         if (!far) return
-        sub.indexStart = distant ? near : 0
-        sub.indexCount = distant ? far : near
+        // Ignore short stalls and leave headroom before restoring detail.
+        if (slow ? engine.getFps() > 45 : engine.getFps() < 30) {
+          const now = performance.now()
+          if (!since) since = now
+          if (now - since > 1500) {
+            slow = !slow
+            since = 0
+          }
+        } else since = 0
+        const distant = distance >= (slow ? 18 : 25)
+        const middle = mid && distance >= (slow ? 8 : 12)
+        sub.indexStart = distant ? near : middle ? near + far : 0
+        sub.indexCount = distant ? far : middle ? mid : near
       })
     }
     this._avatarMesh.metadata = { isAvatarPart: true }
-    this._avatarMesh.setParent(this.node)
+    // setParent preserves world yaw and cancels the heading received during loading.
+    this._avatarMesh.parent = this.node
     // VRM 0.x faces -Z. The glTF root uses a quaternion and ignores rotation.y.
     this._avatarMesh.rotate(BABYLON.Axis.Y, Math.PI)
 

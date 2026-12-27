@@ -80,6 +80,16 @@ it('restores costume, camera and movement when editing is cancelled', () => {
   expect(controls.orbitControl).toBe(null)
 })
 
+it('starts walking once when movement arrives before the avatar clips', () => {
+  const animations = new AvatarAnimations()
+  animations.set(Animations.Walk)
+  const walk = { name: 'Walk', start: vi.fn() }
+  animations.animationGroups = [walk as any]
+  animations.set(Animations.Walk)
+  animations.set(Animations.Walk)
+  expect(walk.start).toHaveBeenCalledTimes(1)
+})
+
 it('restarts idle once when leaving the costume pose without moving', () => {
   const animations = new AvatarAnimations()
   const idle = { name: 'Idle', start: vi.fn(), stop: vi.fn() }

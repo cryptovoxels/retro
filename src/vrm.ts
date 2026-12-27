@@ -8,6 +8,7 @@ const MAX_TEXTURES = 1
 const MAX_MATERIALS = 2
 const MAX_TRIANGLES = 5000
 const BODY_TRIANGLES = 1500
+const MID_WEARABLES = 12000
 const COSTUME_TRIANGLES = 131072
 const COSTUME_BYTES = 8 * 1024 * 1024
 const MAX_JOINTS = 100
@@ -182,7 +183,7 @@ function costumeMesh(doc: Document) {
   return meshes[0]
 }
 
-// Keep the original vertices. Distant avatars use a second index list on the same buffers.
+// Share the full mesh's vertices across all three distances.
 function costumeLod(doc: Document, { functions, MeshoptSimplifier }: VrmLibs) {
   const mesh = doc.getRoot().listMeshes()[0]
   const [body, ...parts] = mesh.listPrimitives()
@@ -192,7 +193,8 @@ function costumeLod(doc: Document, { functions, MeshoptSimplifier }: VrmLibs) {
   const clothing = parts.reduce((sum, p) => sum + count(p), 0)
   const budget = Math.max(BODY_TRIANGLES, MAX_TRIANGLES - clothing)
   const [skin] = MeshoptSimplifier.simplify(indices(body), positions(body), 3, budget * 3, 0.01)
-  body.getMaterial()!.setExtras({ voxelsLod: Array.from(skin) })
+  const [mid] = MeshoptSimplifier.simplify(indices(body), positions(body), 3, 5000 * 3, 0.01)
+  body.getMaterial()!.setExtras({ voxelsLod: Array.from(skin), voxelsMid: Array.from(mid) })
   if (!parts.length) return
 
   // Only weights of 0 or 1 can be packed losslessly.
@@ -206,26 +208,40 @@ function costumeLod(doc: Document, { functions, MeshoptSimplifier }: VrmLibs) {
   if (clothing > MAX_TRIANGLES - budget && (parts.length > 1 || !material.getExtras().voxelsLod)) {
     // joinPrimitives renumbers vertices but preserves triangle order. Track the
     // source index offsets so hands, shoes and small accessories stay separate.
-    const offsets: number[] = []
-    let start = 0
-    let remaining = MAX_TRIANGLES - budget
-    let total = sizes.reduce((sum, n) => sum + Math.sqrt(n), 0)
-    for (const [i, part] of parts.entries()) {
-      const src = indices(part)
-      const pos = positions(part)
-      const share = Math.sqrt(sizes[i])
-      const target = Math.min(sizes[i], Math.floor((remaining * share) / total))
-      const reduced = target === sizes[i] ? src : MeshoptSimplifier.simplifySloppy(src, pos, 3, null, target * 3, 1)[0]
-      const lookup = new Uint32Array(pos.length / 3)
-      for (let j = 0; j < src.length; j++) lookup[src[j]] = start + j
-      for (const index of reduced) offsets.push(lookup[index])
-      remaining -= reduced.length / 3
-      total -= share
-      start += src.length
+    function offsets(limit: number) {
+      const result: number[] = []
+      let start = 0
+      let remaining = limit
+      let total = sizes.reduce((sum, n) => sum + Math.sqrt(n), 0)
+      for (const [i, part] of parts.entries()) {
+        const src = indices(part)
+        const pos = positions(part)
+        const share = Math.sqrt(sizes[i])
+        const target = Math.min(sizes[i], Math.floor((remaining * share) / total)) * 3
+        let reduced = src
+        if (limit === MID_WEARABLES && target < src.length) {
+          // Keep colour boundaries on faces and logos when collapsing voxel edges.
+          const color = part.getAttribute('COLOR_0')!
+          const rgb = new Float32Array(color.getCount() * color.getElementSize())
+          const sample: number[] = []
+          for (let j = 0; j < color.getCount(); j++) rgb.set(color.getElement(j, sample), j * color.getElementSize())
+          reduced = MeshoptSimplifier.simplifyWithAttributes(src, pos, 3, rgb, color.getElementSize(), [0.1, 0.1, 0.1], null, target, 1, ['Permissive'])[0]
+        }
+        if (reduced.length > target) reduced = MeshoptSimplifier.simplifySloppy(src, pos, 3, null, target, 1)[0]
+        const lookup = new Uint32Array(pos.length / 3)
+        for (let j = 0; j < src.length; j++) lookup[src[j]] = start + j
+        for (const index of reduced) result.push(lookup[index])
+        remaining -= reduced.length / 3
+        total -= share
+        start += src.length
+      }
+      return result
     }
+    const far = offsets(MAX_TRIANGLES - budget)
+    const middle = clothing > MID_WEARABLES ? offsets(MID_WEARABLES) : undefined
     mergePrims(doc, functions.joinPrimitives)
     const joined = mesh.listPrimitives()[1].getIndices()!.getArray()!
-    material.setExtras({ voxelsLod: offsets.map((i) => joined[i]) })
+    material.setExtras({ voxelsLod: far.map((i) => joined[i]), voxelsMid: middle?.map((i) => joined[i]) })
   } else {
     mergePrims(doc, functions.joinPrimitives)
   }
@@ -303,6 +319,11 @@ export async function compileVrm(file: File): Promise<CompileVrmResult> {
   let bytes: Uint8Array
   try {
     bytes = await io.writeBinary(doc)
+    // Don't reject an existing outfit just because the extra tier pushed it over 8 MiB.
+    if (bytes.byteLength > COSTUME_BYTES && costumeMesh(doc)) {
+      for (const material of doc.getRoot().listMaterials()) delete material.getExtras().voxelsMid
+      bytes = await io.writeBinary(doc)
+    }
   } catch (e) {
     return { bytes: null, errors: [`write failed: ${e instanceof Error ? e.message : String(e)}`] }
   }
