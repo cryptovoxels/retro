@@ -44,6 +44,7 @@ export interface StateObject {
   wallet: string | null
   /** Identity that signed in, set only while acting as a linked wallet or email account. */
   account?: string | null
+  device?: string
   moderator?: boolean
   name?: string
   unverifiedWallet?: string
@@ -190,7 +191,7 @@ export class Appstate extends State {
       if (result?.success !== true) return
 
       const payload = decodeJwt(key) as any
-      this.setState({ key, wallet: payload.wallet.toLowerCase(), account: payload.account?.toLowerCase() ?? null })
+      this.setState({ key, wallet: payload.wallet.toLowerCase(), account: payload.account?.toLowerCase() ?? null, device: payload.device })
       this.emit(AppEvent.Login, false, true)
       await this.loadAvatar()
     } catch {
@@ -206,6 +207,10 @@ export class Appstate extends State {
 
   signout() {
     this.session++
+    const { device, key } = this.state
+    if (device && key) {
+      void fetch('/api/devices/' + device, { method: 'DELETE', credentials: 'omit', headers: { Authorization: 'Bearer ' + key }, keepalive: true }).catch(() => {})
+    }
     try {
       this.localStorage?.removeItem('cv-wearables-owned')
     } catch {}
@@ -220,6 +225,7 @@ export class Appstate extends State {
       loading: false,
       wallet: null!,
       account: null,
+      device: undefined,
       key: null!,
       moderator: false,
       name: null!,
@@ -252,7 +258,12 @@ export class Appstate extends State {
       console.log('no wallet in updateLastOnline')
       return
     }
-    fetch(`/api/avatar/${this.state?.wallet}/online`, { method: 'POST', credentials: 'include' }).catch(console.error)
+    const key = this.state.key
+    fetch(`/api/avatar/${this.state?.wallet}/online`, { method: 'POST', credentials: 'include' })
+      .then((res) => {
+        if (res.status === 401 && this.state.device && key === this.state.key && key === Cookies.get('jwt')) this.signout()
+      })
+      .catch(console.error)
   }
 
   async onLoad() {
@@ -333,7 +344,7 @@ export class Appstate extends State {
     }
     const wallet = payload.wallet.toLowerCase()
     this.session++
-    this.setState({ key, name: name ?? undefined, wallet, account: payload.account?.toLowerCase() ?? null })
+    this.setState({ key, name: name ?? undefined, wallet, account: payload.account?.toLowerCase() ?? null, device: payload.device })
     this.loadAvatar()
     this.emit(AppEvent.Login, isNewUser)
   }

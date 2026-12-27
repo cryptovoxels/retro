@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import qrcode from 'qrcode-generator'
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
-import { isMobile } from '../../../common/helpers/detector'
+import { isMobile, isOculusQuest } from '../../../common/helpers/detector'
 import { consumeMetamaskLoginPending, hasMetamask, openMetamaskMobileDapp } from '../auth/login-helper'
 import { login } from '../auth/state-login'
 import { app, AppEvent } from '../state'
@@ -10,8 +11,8 @@ const fetchParams = {
   headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
 } as const
 
-async function postJSON(url: string, body: unknown) {
-  const f = await fetch(url, { ...fetchParams, method: 'POST', body: JSON.stringify(body), credentials: 'include' })
+export async function postJSON(url: string, body: unknown, signal?: AbortSignal) {
+  const f = await fetch(url, { ...fetchParams, method: 'POST', body: JSON.stringify(body), credentials: 'include', signal })
   let data: any
   try {
     data = await f.json()
@@ -25,7 +26,129 @@ async function postJSON(url: string, body: unknown) {
   return data
 }
 
-type Stage = 'email' | 'passkey' | 'code'
+type Stage = 'email' | 'passkey' | 'code' | 'device'
+
+function DeviceLogin({ close }: { close: () => void }) {
+  const [request, setRequest] = useState<{ code: string; qr: string }>()
+  const [error, setError] = useState('')
+  const [attempt, retry] = useState(0)
+  const quest = isOculusQuest()
+  const url = location.origin + '/pair'
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    let timer: ReturnType<typeof setTimeout>
+    let secret = ''
+    setError('')
+    setRequest(undefined)
+    async function pair() {
+      try {
+        if (!secret) {
+          const start = await postJSON('/api/devices/start', {}, signal)
+          if (signal.aborted) return
+          secret = start.secret
+          let image = ''
+          if (!quest) {
+            const qr = qrcode(0, 'M')
+            qr.addData(url + '?code=' + start.code)
+            qr.make()
+            image = qr.createDataURL(5)
+          }
+          setRequest({ code: start.code, qr: image })
+        } else {
+          const result = await postJSON('/api/devices/claim', { secret }, signal)
+          if (signal.aborted) return
+          if (result.token) {
+            secret = ''
+            app.onToken(result.token, result.name, false)
+            close()
+            return
+          }
+        }
+        timer = setTimeout(pair, 3000)
+      } catch (e: any) {
+        if (!signal.aborted) setError(e.message || 'Could not connect. Try again.')
+      }
+    }
+    void pair()
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+      if (secret) void postJSON('/api/devices/claim', { secret, cancel: true }).catch(() => {})
+    }
+  }, [attempt])
+
+  return (
+    <section class="login">
+      <h1>{quest ? 'log in to Voxels' : 'log in with another device'}</h1>
+      {error ? (
+        <>
+          <p role="alert">{error}</p>
+          <button onClick={() => retry(attempt + 1)}>Get a new code</button>
+        </>
+      ) : request ? (
+        <>
+          {quest ? (
+            <>
+              <p>Lift your headset. On your phone or computer, open</p>
+              <strong>voxels.com/pair</strong>
+              <p>Enter this code and choose Approve.</p>
+            </>
+          ) : (
+            <>
+              <p>
+                On a phone or computer where you're logged in, scan this or open <strong>{location.host}/pair</strong>.
+              </p>
+              <img style={{ width: 'auto' }} src={request.qr} alt="Scan to open the device approval page" />
+            </>
+          )}
+          <h2>
+            {request.code.slice(0, 3)} {request.code.slice(3)}
+          </h2>
+          <p role="status">{quest ? "You have 5 minutes. Put your headset back on after approval and we'll log you in automatically." : 'Waiting for approval. The code lasts 5 minutes.'}</p>
+        </>
+      ) : (
+        <p>Getting your code...</p>
+      )}
+      <button type="button" onClick={close}>
+        Cancel
+      </button>
+    </section>
+  )
+}
+
+export function QuestLogin() {
+  const [open, setOpen] = useState(false)
+  const [signedIn, setSignedIn] = useState(app.signedIn)
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const update = () => setSignedIn(app.signedIn)
+    app.on(AppEvent.Change, update)
+    return () => app.off(AppEvent.Change, update)
+  }, [])
+  useEffect(() => {
+    if (open) dialog.current?.showModal()
+  }, [open])
+  return (
+    <div style={{ position: 'absolute', top: '1rem', right: '1rem', pointerEvents: 'auto' }}>
+      {signedIn ? (
+        <button type="button" onClick={() => app.signout()}>
+          Log out
+        </button>
+      ) : (
+        <button type="button" onClick={() => setOpen(true)}>
+          Log in
+        </button>
+      )}
+      {open && (
+        <dialog class="pair" ref={dialog} onClose={() => setOpen(false)}>
+          <DeviceLogin close={() => setOpen(false)} />
+        </dialog>
+      )}
+    </div>
+  )
+}
 
 export const AddPasskey = ({ username, onDone }: { username: string; onDone?: () => void }) => {
   const [busy, setBusy] = useState(false)
@@ -184,6 +307,7 @@ export const Login = ({ reason, hideHeading }: { reason?: string; hideHeading?: 
     if (!ok && !app.signedIn) setError('wallet login cancelled')
   }
 
+  if (stage === 'device') return <DeviceLogin close={() => setStage('email')} />
   if (stage === 'passkey') {
     return (
       <section class="login">
@@ -254,6 +378,11 @@ export const Login = ({ reason, hideHeading }: { reason?: string; hideHeading?: 
 
       <br />
 
+      {location.pathname !== '/pair' && (
+        <button type="button" onClick={() => setStage('device')}>
+          Log in with another device
+        </button>
+      )}
       <h3>or connect a wallet</h3>
       <button type="button" onClick={onMetamask} disabled={busy}>
         <img src={'/images/metamask.png'} width={30} height={30} title={'Metamask'} alt="" />

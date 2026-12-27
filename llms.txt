@@ -6,7 +6,7 @@ Visit https://www.voxels.com/play to walk around. Browse without an account at h
 
 ## Voxels public read API
 
-87 routes on https://www.voxels.com, covering parcels, womps, avatars, collectibles, collections, wearables, islands, spaces, events, search, ghosts, chat, account. Most are unauthenticated GET. Handlers answer {"success": true, "<field>": ...}, where the field is plural for a list and singular for one record, and {"success": false} when the lookup misses.
+89 routes on https://www.voxels.com, covering parcels, womps, avatars, collectibles, collections, wearables, islands, spaces, events, search, ghosts, chat, account. Most are unauthenticated GET. Handlers answer {"success": true, "<field>": ...}, where the field is plural for a list and singular for one record, and {"success": false} when the lookup misses.
 
 ## docs
 
@@ -119,4 +119,4 @@ Full reference: [Markdown](https://www.voxels.com/API.md),
 - [search](https://www.voxels.com/api/search): 1 route. One query across parcels, wearables, collections and citizens.
 - [ghosts](https://www.voxels.com/api/ghosts): 1 route.
 - [chat](https://www.voxels.com/api/chat.json): 1 route.
-- [account](https://www.voxels.com/api/account/me): 7 routes.
+- [account](https://www.voxels.com/api/account/me): 9 routes.

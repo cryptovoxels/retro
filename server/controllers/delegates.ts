@@ -155,7 +155,7 @@ export default function DelegatesController(db: Db, passport: PassportStatic, ap
     const target = wallet.trim().toLowerCase()
     if (target !== base && !(await linkedWallets(base)).includes(target)) return denied(res)
 
-    const { token, name } = await getUserInfo(res, target, { rememberSignIn: true, ...(target !== base && { account: base }) })
+    const { token, name } = await getUserInfo(res, target, { rememberSignIn: true, device: req.user?.device, ...(target !== base && { account: base }) })
     res.json({ success: true, token, name })
   })
 }

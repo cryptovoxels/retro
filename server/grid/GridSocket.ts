@@ -3,6 +3,8 @@ import QueryString from 'querystring'
 import { v7 as uuid } from 'uuid'
 import WebSocket, { WebSocketServer } from 'ws'
 import { GridClientMessage } from '../../common/messages/grid'
+import { validDevice, watchDevice } from '../../common/device'
+import db from '../pg'
 import Avatar from '../avatar'
 import authParcelFn from '../auth-parcel'
 import { named } from '../lib/logger'
@@ -64,7 +66,7 @@ export default class GridSocket {
           done(true)
         } else {
           const user = await verify(token)
-          if (user) {
+          if (user && (await validDevice(db, user).catch(() => false))) {
             setUser({
               ...user,
               suspended: await Avatar.getSuspended(user.wallet),
@@ -98,6 +100,7 @@ export default class GridSocket {
       }
 
       this.worldGridShard.addClient(client)
+      if (client.user?.device) ws.once('close', watchDevice(db, client.user, client.close))
 
       ws.on('error', (e) => {
         log.error(`Message handling error: ${e.toString()}`)

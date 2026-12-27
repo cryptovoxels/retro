@@ -127,6 +127,11 @@ export default function Profile(props: Props) {
         </dl>
 
         {isOwner && <Delegations />}
+        {isOwner && (
+          <p>
+            <a href="/pair">Pair or disconnect a device</a>
+          </p>
+        )}
 
         <details class="inspector-section" open>
           <summary>recent chats</summary>

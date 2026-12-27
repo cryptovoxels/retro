@@ -178,6 +178,7 @@
     "preact-router": "^4.1.1",
     "prismjs": "^1.30.0",
     "prom-client": "^14.0.1",
+    "qrcode-generator": "2.0.4",
     "quick-lru": "^7.3.0",
     "rate-limiter-flexible": "^2.4.2",
     "rbush-3d": "^0.0.4",

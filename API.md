@@ -106,7 +106,7 @@ Generated from `server/openapi.yaml` by `npm run docs:api`. Edit the spec, not t
 - [search](#search), 1 route
 - [ghosts](#ghosts), 1 route
 - [chat](#chat), 1 route
-- [account](#account), 7 routes
+- [account](#account), 9 routes
 - [schemas](#schemas), 28 shapes
 
 ## parcels
@@ -1590,6 +1590,8 @@ Returns up to 200 unmoderated chat messages in chronological order. Used by the 
 ## account
 
 - [`GET /api/account/me`](#get-apiaccountme) Who am I, and which identities can I switch to
+- [`GET /api/devices`](#get-apidevices) List devices paired with my account
+- [`DELETE /api/devices/{id}`](#delete-apidevicesid) Disconnect a paired device
 - [`POST /api/account/grant`](#post-apiaccountgrant) Hand my sign-in token to an agent
 - [`GET /api/account/grant/{key}`](#get-apiaccountgrantkey) Collect a granted token
 - [`POST /api/delegations`](#post-apidelegations) Link a wallet to my email account
@@ -1611,6 +1613,37 @@ JWT required. An email account is a uuid that stands in for a wallet. Delegation
   - `account` string or null
   - `email` string or null
   - `identities` array of [`Identity`](#identity)
+- `401` The lookup did not land. Some handlers send this with status 200.
+
+### GET /api/devices
+
+List devices paired with my account
+
+Sign in first. Devices belong to the identity that signed in, even when acting as a linked wallet. Only paired sessions appear here. A null paired_at means the device has yet to collect its approval.
+
+**answers**
+
+- `200` object
+  - `current` string, a uuid
+  - `devices` array of object
+    - `id` string, a uuid
+    - `label` string
+    - `paired_at` string or null
+- `401` The lookup did not land. Some handlers send this with status 200.
+
+### DELETE /api/devices/{id}
+
+Disconnect a paired device
+
+Sign in first. Revokes this device for the account that signed in. Open grid and multiplayer connections check for revocation every 15 seconds.
+
+**parameters**
+
+- `id` (path, required) string, a uuid
+
+**answers**
+
+- `200` The device is no longer paired with this account.
 - `401` The lookup did not land. Some handlers send this with status 200.
 
 ### POST /api/account/grant
@@ -1709,7 +1742,7 @@ JWT required. Removes the link between the signed-in identity and `wallet`, from
 
 Switch the session to a linked identity
 
-JWT required. `wallet` must be the signed-in identity or one linked to it. Sets a new `jwt` cookie acting as that identity and returns the token. The token keeps the signed-in identity in `account`, so switching back is another call to this route with the base identity.
+JWT required. `wallet` must be the signed-in identity or one linked to it. Sets a new `jwt` cookie acting as that identity and returns the token. The token keeps the signed-in identity in `account`, so switching back is another call to this route with the base identity. Switching identities keeps the same device session and revocation status.
 
 **body**
 
