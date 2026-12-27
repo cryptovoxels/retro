@@ -1,0 +1,261 @@
+import type Parcel from '../parcel'
+import { VoxelSize } from '../../common/voxels/constants'
+import BuildTray from './build-tray'
+
+type Cell = [number, number, number]
+type Stroke = { cells: Cell[]; block: number }
+
+export default class XRBuild {
+  readonly tray: BuildTray
+  private ray = new BABYLON.Ray(BABYLON.Vector3.Zero(), BABYLON.Vector3.Forward())
+  private beam: BABYLON.Mesh
+  private ghost: BABYLON.Mesh
+  private uv: BABYLON.FloatArray
+  private copies: BABYLON.InstancedMesh[] = []
+  private history: Stroke[] = []
+  private origin = BABYLON.Vector3.Zero()
+  private anchor = BABYLON.Vector3.Zero()
+  private start: Cell = [0, 0, 0]
+  private cells: Cell[] = []
+  private sample = 0
+  private plane: 'x' | 'z' = 'z'
+  private axis: 'x' | 'y' | 'z' | null = null
+  private steps = 0
+  private snap = 0
+  private drawing = false
+  private valid = false
+  private hint = ''
+
+  constructor(
+    scene: BABYLON.Scene,
+    readonly parcel: Parcel,
+    private left: BABYLON.WebXRInputSource,
+    private right: BABYLON.WebXRInputSource,
+  ) {
+    this.tray = new BuildTray(scene, parcel)
+    const line = new BABYLON.StandardMaterial('build-ray', scene)
+    line.disableLighting = true
+    line.emissiveColor = BABYLON.Color3.White()
+    this.beam = BABYLON.MeshBuilder.CreateBox('build-ray', { width: 0.003, height: 0.003, depth: 1 }, scene)
+    this.beam.material = line
+    this.beam.isPickable = false
+    const mat = new BABYLON.StandardMaterial('build-ghost', scene)
+    mat.disableLighting = true
+    mat.backFaceCulling = true
+    this.ghost = BABYLON.MeshBuilder.CreateBox('build-ghost', { size: VoxelSize - 0.018 }, scene)
+    this.ghost.material = mat
+    this.ghost.isPickable = false
+    this.uv = this.ghost.getVerticesData(BABYLON.VertexBuffer.UVKind)!
+    this.material()
+    this.cancel()
+  }
+
+  private material() {
+    const mat = this.ghost.material as BABYLON.StandardMaterial
+    mat.emissiveColor.copyFrom(BABYLON.Color3.FromHexString(this.tray.color))
+    mat.alpha = this.tray.tile === 1 ? 0.38 : 0.73
+    mat.diffuseTexture = (this.parcel.voxelMesh?.material as BABYLON.StandardMaterial)?.diffuseTexture || null
+    const tile = (this.tray.tile + 1) % 16
+    const uv = this.uv.slice()
+    for (let i = 0; i < uv.length; i += 2) {
+      uv[i] = ((tile % 4) + 0.25 + uv[i] / 2) / 4
+      uv[i + 1] = (Math.floor(tile / 4) + 0.25 + uv[i + 1] / 2) / 4
+    }
+    this.ghost.setVerticesData(BABYLON.VertexBuffer.UVKind, uv)
+  }
+
+  private feedback(sound: 'build.extend' | 'build.select' | 'build.place') {
+    window._audio?.playSound(sound)
+    try {
+      void this.right.motionController?.pulse(sound === 'build.place' ? 0.55 : 0.22, 28).catch(() => {})
+    } catch {}
+  }
+
+  menu(open: boolean) {
+    this.cancel()
+    this.tray.mesh.setEnabled(open)
+    if (open) this.tray.draw()
+  }
+
+  cancel() {
+    this.drawing = this.valid = false
+    this.cells = []
+    this.ghost.isVisible = false
+    for (const copy of this.copies) copy.isVisible = false
+    this.hint = ''
+  }
+
+  private empty(x: number, y: number, z: number) {
+    const f = this.parcel.field!
+    return x >= 0 && y > 0 && z >= 0 && x < f.shape[0] && y < f.shape[1] && z < f.shape[2] && !f.get(x, y, z)
+  }
+
+  private aim() {
+    const { voxelMesh, glassMesh, field } = this.parcel
+    this.sample = 0
+    this.valid = false
+    this.ghost.isVisible = false
+    if (!voxelMesh || !field) return 1
+    let hit = this.ray.intersectsMesh(voxelMesh)
+    if (glassMesh) {
+      const glass = this.ray.intersectsMesh(glassMesh)
+      if (glass.hit && (!hit.hit || glass.distance < hit.distance)) hit = glass
+    }
+    const point = hit.pickedPoint
+    const n = hit.getNormal(true, false)
+    if (!point || !n || hit.distance > this.ray.length) return 1
+    // First cell center relative to the clean parcel mesh, including the floor layer.
+    this.origin.copyFrom(voxelMesh.absolutePosition).addInPlaceFromFloats(0.25, 0.75, 0.25)
+    const x = Math.round((point.x - this.origin.x) / VoxelSize - n.x / 2)
+    const y = Math.round((point.y - this.origin.y) / VoxelSize - n.y / 2)
+    const z = Math.round((point.z - this.origin.z) / VoxelSize - n.z / 2)
+    if (x < 0 || y < 0 || z < 0 || x >= field.shape[0] || y >= field.shape[1] || z >= field.shape[2]) return hit.distance
+    this.sample = field.get(x, y, z)
+    this.start[0] = x + Math.round(n.x)
+    this.start[1] = y + Math.round(n.y)
+    this.start[2] = z + Math.round(n.z)
+    if (!this.sample || !this.empty(...this.start)) return hit.distance
+    this.anchor.copyFrom(point)
+    this.ghost.position
+      .set(...this.start)
+      .scaleInPlace(VoxelSize)
+      .addInPlace(this.origin)
+    this.ghost.isVisible = this.valid = true
+    return hit.distance
+  }
+
+  private stretch() {
+    const { direction, origin } = this.ray
+    const t = (this.anchor[this.plane] - origin[this.plane]) / direction[this.plane]
+    if (!(t > 0 && t <= this.ray.length)) {
+      this.cancel()
+      return 1
+    }
+    const side = this.plane === 'z' ? 'x' : 'z'
+    const across = (origin[side] + direction[side] * t - this.anchor[side]) / VoxelSize
+    const up = (origin.y + direction.y * t - this.anchor.y) / VoxelSize
+    if (!this.axis && Math.max(Math.abs(across), Math.abs(up)) > 0.65) this.axis = Math.abs(up) >= Math.abs(across) ? 'y' : side
+    const aligned = this.axis === 'y' && this.snap > 0 && Math.abs(up - this.snap) < 0.75
+    const steps = aligned ? this.snap : this.axis ? Math.round(this.axis === 'y' ? up : across) : 0
+    if (this.steps === steps) return t
+    this.steps = steps
+    const count = this.cells.length
+    this.cells.length = 1
+    for (let i = 1; i <= Math.abs(steps); i++) {
+      const cell: Cell = [...this.start]
+      cell[this.axis === 'x' ? 0 : this.axis === 'y' ? 1 : 2] += i * Math.sign(steps)
+      if (!this.empty(...cell)) break
+      this.cells.push(cell)
+      if (!this.copies[i - 1]) this.copies.push(this.ghost.createInstance('build-copy'))
+      const copy = this.copies[i - 1]
+      copy.position
+        .set(...cell)
+        .scaleInPlace(VoxelSize)
+        .addInPlace(this.origin)
+      copy.isPickable = false
+      copy.isVisible = true
+    }
+    for (let i = this.cells.length - 1; i < this.copies.length; i++) this.copies[i].isVisible = false
+    if (count !== this.cells.length) {
+      const matched = aligned && this.cells.length === this.snap + 1
+      this.feedback(matched ? 'build.select' : 'build.extend')
+      this.hint = this.cells.length + (matched ? ' blocks - same height' : ' blocks - grip cancels')
+    }
+    return t
+  }
+
+  tick() {
+    this.right.getWorldPointerRayToRef(this.ray)
+    this.ray.length = 20
+    const { direction, origin } = this.ray
+    const menu = this.tray.mesh.isEnabled()
+    if (menu) {
+      this.tray.mesh.position.copyFrom(this.left.pointer.absolutePosition).y += 0.21
+      this.tray.mesh.computeWorldMatrix(true)
+    }
+    const distance = menu ? this.tray.aim(this.ray) : this.drawing ? this.stretch() : this.aim()
+    this.beam.scaling.z = distance
+    this.beam.position
+      .copyFrom(direction)
+      .scaleInPlace(distance * 0.5)
+      .addInPlace(origin)
+    this.beam.setDirection(direction)
+    return menu ? '' : this.hint || 'trigger builds - grip copies'
+  }
+
+  trigger(pressed: boolean) {
+    if (pressed) {
+      this.tick()
+      if (this.tray.mesh.isEnabled()) {
+        if (this.tray.choose()) {
+          this.material()
+          this.feedback('build.select')
+        }
+      } else if (this.valid) {
+        const d = this.ray.direction
+        this.plane = Math.abs(d.x) > Math.abs(d.z) ? 'x' : 'z'
+        this.axis = null
+        this.steps = 0
+        const last = this.history[this.history.length - 1]?.cells
+        this.snap = last?.length > 1 ? last[last.length - 1][1] - this.start[1] : 0
+        this.cells = [[...this.start]]
+        this.drawing = true
+        this.hint = '1 block - grip cancels'
+        this.feedback('build.extend')
+      }
+      return
+    }
+    if (!this.drawing) return
+    const cells = this.cells
+    this.cancel()
+    if (!this.writable() || !cells.every((cell) => this.empty(...cell))) return
+    const block = this.tray.block
+    this.parcel.set(cells, block)
+    this.history.push({ cells, block })
+    if (this.history.length > 32) this.history.shift()
+    this.hint = 'X undo - left grip tools'
+    this.feedback('build.place')
+  }
+
+  grip() {
+    if (this.drawing) return this.cancel()
+    if (this.tray.mesh.isEnabled() || !this.sample || !(this.sample % 32)) return
+    this.tray.block = this.sample
+    this.material()
+    this.hint = 'block copied - trigger builds'
+    this.feedback('build.select')
+  }
+
+  writable() {
+    const p = this.parcel
+    return p.canEdit && p.field && p.voxelMesh && (p.localOnly || typeof p.id !== 'number' || p.grid.isOpen)
+  }
+
+  tracked(manager: BABYLON.WebXRSessionManager) {
+    try {
+      return manager.session.visibilityState === 'visible' && !!manager.currentFrame?.getPose(this.right.inputSource.targetRaySpace, manager.referenceSpace)
+    } catch {
+      return false
+    }
+  }
+
+  undo() {
+    if (this.drawing) return this.cancel()
+    if (!this.writable()) return
+    const stroke = this.history.pop()
+    if (!stroke) return
+    const cells = stroke.cells.filter((cell) => this.parcel.field!.get(...cell) === stroke.block)
+    if (!cells.length) return
+    this.parcel.set(cells, 0)
+    this.feedback('build.select')
+    this.hint = 'undone - trigger builds'
+  }
+
+  dispose() {
+    this.tray.dispose()
+    this.beam.dispose(false, true)
+    this.ghost.material?.dispose()
+    this.ghost.dispose()
+    window.ui?.scheduleCompile()
+  }
+}
