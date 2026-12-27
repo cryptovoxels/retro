@@ -1,4 +1,6 @@
 import Controls from './controls'
+import XRBuild from './xr-build'
+import { defaultColors } from '../../common/content/blocks'
 import Snackbar from '../../web/src/components/snackbar'
 import { PanelType } from '../../web/src/components/panel'
 import { EYE } from './utils/player-body'
@@ -46,6 +48,10 @@ export default class XROverlay {
   private hintTexture: BABYLON.DynamicTexture | null = null
   private hintText = ''
   private driveHintUntil = 0
+  private build?: XRBuild
+  private buildHint = ''
+  private buildUntil = 0
+  private editable = false
 
   constructor(scene: BABYLON.Scene, canvas: HTMLCanvasElement, controls: Controls) {
     this.scene = scene
@@ -109,6 +115,9 @@ export default class XROverlay {
     }
 
     const camera = this.webXR.baseExperience.camera
+    this.scene.onPrePointerObservable.add((info) => {
+      if (this.build && (info.event as PointerEvent).pointerType === 'xr') info.skipOnPointerObservable = true
+    })
 
     this.helper.onInitialXRPoseSetObservable.add(() => {
       if (!wantsGateway()) camera.position.y = this.controls.body.position.y - EYE
@@ -185,6 +194,10 @@ export default class XROverlay {
     const bindController = (controller: BABYLON.WebXRInputSource) => {
       const bind = (mc: BABYLON.WebXRAbstractMotionController) => {
         if (mc.handedness === 'left') {
+          mc.getComponentOfType('squeeze')?.onButtonStateChangedObservable.add((c) => {
+            if (!c.changes.pressed || this.helper.state !== BABYLON.WebXRState.IN_XR) return
+            this.buildMenu(controller, c.pressed)
+          })
           const stick = mc.getComponent('xr-standard-thumbstick')
           stick?.onAxisValueChangedObservable.add((v) => {
             this.stick.x = v.x
@@ -192,7 +205,9 @@ export default class XROverlay {
           })
           // X enters / exits a nearby ride
           mc.getComponent('x-button')?.onButtonStateChangedObservable.add((c) => {
-            if (c.changes.pressed?.current && this.helper.state === BABYLON.WebXRState.IN_XR) this.controls.tryEnterVehicle()
+            if (!c.changes.pressed?.current || this.helper.state !== BABYLON.WebXRState.IN_XR) return
+            if (!this.build) return this.controls.tryEnterVehicle()
+            if (this.build.tracked(this.helper.sessionManager) && this.controls.grid?.currentParcel(true) === this.build.parcel) this.build.undo()
           })
           mc.getComponent('y-button')?.onButtonStateChangedObservable.add((c) => {
             if (!c.changes.pressed?.current || this.helper.state !== BABYLON.WebXRState.IN_XR) return
@@ -204,6 +219,14 @@ export default class XROverlay {
           })
         } else {
           // right hand keeps teleport; A/B fly up/down (climb/dive while driving a flyable)
+          mc.getMainComponent()?.onButtonStateChangedObservable.add((c) => {
+            if (!c.changes.pressed || !this.build || this.xrTeleportation?.teleportationTargetMesh?.isVisible) return
+            if (!this.build.tracked(this.helper.sessionManager) || this.controls.grid?.currentParcel(true) !== this.build.parcel) return this.stopBuild()
+            this.build.trigger(c.pressed)
+          })
+          mc.getComponentOfType('squeeze')?.onButtonStateChangedObservable.add((c) => {
+            if (c.changes.pressed?.current) this.build?.grip()
+          })
           mc.getComponent('a-button')?.onButtonStateChangedObservable.add((c) => (this.flyUp = c.pressed))
           mc.getComponent('b-button')?.onButtonStateChangedObservable.add((c) => (this.flyDown = c.pressed))
         }
@@ -216,7 +239,41 @@ export default class XROverlay {
     input.onControllerRemovedObservable.add(() => this.resetInput())
   }
 
+  private buildMenu(left: BABYLON.WebXRInputSource, open: boolean) {
+    if (!open) {
+      if (!this.build?.tray.active) return this.stopBuild()
+      this.build.menu(false)
+      return
+    }
+    if (this.controls.vehicleFeature) return
+    if (this.build) return this.build.menu(true)
+    const right = this.webXR!.input.controllers.find((c) => c.inputSource.handedness === 'right')
+    const parcel = this.controls.grid?.currentParcel(true)
+    if (!right || !parcel?.canEdit || !parcel.voxelMesh || !parcel.field) {
+      this.buildHint = !right ? 'connect both controllers' : 'stand on a parcel you can edit'
+      this.buildUntil = Date.now() + 3500
+      return
+    }
+    window.ui?.deactivateTools()
+    this.build = new XRBuild(this.scene, parcel, left, right)
+    this.buildHint = ''
+    this.buildUntil = 0
+    const pointer = this.webXR?.pointerSelection
+    if (pointer) pointer.displayLaserPointer = pointer.displaySelectionMesh = false
+  }
+
+  private stopBuild() {
+    if (!this.build) return
+    this.build.dispose()
+    this.build = undefined
+    this.buildUntil = 0
+    const pointer = this.webXR?.pointerSelection
+    if (pointer) pointer.displayLaserPointer = pointer.displaySelectionMesh = true
+  }
+
   private resetInput() {
+    this.stopBuild()
+    this.editable = false
     this.controls.body.resetMotion()
     this.stick.x = this.stick.y = 0
     this.flyUp = this.flyDown = false
@@ -255,6 +312,26 @@ export default class XROverlay {
     if (now - this.rideScanAt > 500) {
       this.rideScanAt = now
       this.scanRides(camera.position)
+      const editable = !!this.controls.grid?.currentParcel()?.canEdit
+      if (editable && !this.editable && !this.build) {
+        this.buildHint = 'hold left grip to build'
+        this.buildUntil = now + 8000
+      }
+      this.editable = editable
+    }
+    if (this.build) {
+      if (driving || this.controls.grid?.currentParcel() !== this.build.parcel || !this.build.tracked(this.helper.sessionManager)) {
+        this.stopBuild()
+      } else if (!this.build.writable()) {
+        this.stopBuild()
+        this.buildHint = 'building unavailable - check access'
+        this.buildUntil = now + 4000
+      } else {
+        if (this.xrTeleportation?.teleportationTargetMesh?.isVisible) this.build.cancel()
+        const hint = this.build.tick()
+        if (hint !== this.buildHint) this.buildUntil = now + 6000
+        this.buildHint = hint
+      }
     }
     // aim observable only fires while aiming - drop a stale glow once the arc is gone
     if (this.highlighted && now - this.highlightAt > 300) this.clearHighlight()
@@ -356,6 +433,7 @@ export default class XROverlay {
   }
 
   private teleportLanded() {
+    this.build?.cancel()
     this.floorSnapPending = false
     this.controls.body.resetMotion()
     if (this.controls.vehicleFeature) this.controls.stopVehicle()
@@ -389,8 +467,10 @@ export default class XROverlay {
       this.hintMesh.billboardMode = BABYLON.AbstractMesh.BILLBOARDMODE_ALL
       this.hintMesh.isPickable = false
     }
-    const ctx = this.hintTexture!.getContext()
+    const ctx = this.hintTexture!.getContext() as CanvasRenderingContext2D
     ctx.clearRect(0, 0, 1024, 96)
+    ctx.shadowBlur = this.build || text === this.buildHint ? 8 : 0
+    ctx.shadowColor = defaultColors[2]
     this.hintTexture!.drawText(text, null, 64, 'bold 44px monospace', '#f5f5f0', null, true)
     this.hintMesh.setEnabled(true)
   }
@@ -404,6 +484,9 @@ export default class XROverlay {
       }
       const car = this.controls.vehicleFeature as Ride
       text = car?.isFlyable ? 'stick drives - A/B climb - X hops out' : 'stick drives - X hops out'
+    } else if (this.build || now < this.buildUntil) {
+      if (!this.buildHint || now >= this.buildUntil) return this.setHint('')
+      text = this.buildHint
     } else if (now < this.walkHintUntil) {
       text = this.slowWalk ? 'slow walk - Y faster - trigger interacts' : 'fast walk - Y slower - trigger interacts'
     }
@@ -411,7 +494,7 @@ export default class XROverlay {
       this.setHint(text)
       camera.rotationQuaternion.toEulerAnglesToRef(this.angles)
       const yaw = this.angles.y
-      this.hintMesh!.position.set(camera.position.x + Math.sin(yaw) * 1.6, camera.position.y - 0.15, camera.position.z + Math.cos(yaw) * 1.6)
+      this.hintMesh!.position.set(camera.position.x + Math.sin(yaw) * 1.6, camera.position.y - (this.build ? 0.55 : 0.15), camera.position.z + Math.cos(yaw) * 1.6)
       return
     }
     // nearest free ride close by gets a floating "how do I drive this" line
