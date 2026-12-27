@@ -28,7 +28,7 @@ export default class MainLoop extends TypedEventTarget<Record<LOOP_STATE, void>>
 
   setScene(scene: BABYLON.Scene) {
     this.scene = scene
-    if (new URLSearchParams(location.search).get('render') === 'ng') this.renderer = new Renderer(scene)
+    if (this.engine.isWebGPU && new URLSearchParams(location.search).get('render') === 'ng') this.renderer = new Renderer(scene)
   }
 
   unsetMapScene() {

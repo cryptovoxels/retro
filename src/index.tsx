@@ -201,14 +201,15 @@ async function main() {
     xrCompatible: true,
     doNotHandleContextLost: true, // we handle context lost ourselves *see below*
   }
-  const engine = await createEngine(canvas, options)
+  // Quest can support WebGPU for the browser tab but only WebGL for immersive VR.
+  const engine = isOculusQuest() && !BABYLON.WebXRSessionManager.IsWebGPUXRSupported ? new BABYLON.Engine(canvas, false, options) : await createEngine(canvas, options)
   const audio = BABYLON.Engine.audioEngine
   if (audio && (isMobile() || isOculusQuest())) audio.useCustomUnlockedButton = true
   if (audio && isMobile() && wantsAudio()) {
     // A touch only counts as a user gesture on release. Let the same tap reach the game.
     window.addEventListener('touchend', () => audio.unlock(), { capture: true, passive: true, once: true })
   }
-  console.info('World renderer: Babylon WebGPU')
+  console.info('World renderer: Babylon ' + (engine.isWebGPU ? 'WebGPU' : 'WebGL'))
   // reload page on context lost, rather than trying to recover (which requires lots of extra memory)
   engine.onContextLostObservable.add(() => {
     console.log('context lost')

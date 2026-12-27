@@ -3,11 +3,13 @@ export default class Skybox {
   private material: BABYLON.ShaderMaterial
 
   constructor(scene: BABYLON.Scene) {
+    const gpu = scene.getEngine().isWebGPU
     const material = new BABYLON.ShaderMaterial(
       'skybox/sky-material',
       scene,
       {
-        vertexSource: `
+        vertexSource: gpu
+          ? `
         attribute position: vec3<f32>;
         uniform worldViewProjection: mat4x4<f32>;
         varying direction: vec3<f32>;
@@ -15,8 +17,17 @@ export default class Skybox {
         fn main(input: VertexInputs) -> FragmentInputs {
           vertexOutputs.direction = vertexInputs.position;
           vertexOutputs.position = uniforms.worldViewProjection * vec4f(vertexInputs.position, 1.0);
+        }`
+          : `
+        attribute vec3 position;
+        uniform mat4 worldViewProjection;
+        varying vec3 direction;
+        void main() {
+          direction = position;
+          gl_Position = worldViewProjection * vec4(position, 1.0);
         }`,
-        fragmentSource: `
+        fragmentSource: gpu
+          ? `
         varying direction: vec3<f32>;
         uniform fogColor: vec3<f32>;
         uniform sunPosition: vec3<f32>;
@@ -29,9 +40,18 @@ export default class Skybox {
           let sky = uniforms.fogColor * (0.58 + sun * 0.12);
           let color = mix(uniforms.fogColor, sky, height);
           fragmentOutputs.color = vec4f(mix(color, pow(color, vec3f(2.2)), uniforms.linearOutput), 1.0);
+        }`
+          : `
+        uniform vec3 fogColor, sunPosition;
+        varying vec3 direction;
+        void main() {
+          vec3 view = normalize(direction);
+          float sun = pow(max(dot(view, normalize(sunPosition)), 0.0), 8.0);
+          float height = smoothstep(0.0, 0.65, view.y);
+          gl_FragColor = vec4(fogColor * mix(1.0, 0.58 + sun * 0.12, height), 1.0);
         }`,
       },
-      { shaderLanguage: BABYLON.ShaderLanguage.WGSL, attributes: ['position'], uniforms: ['worldViewProjection', 'fogColor', 'sunPosition', 'linearOutput'] },
+      { shaderLanguage: gpu ? BABYLON.ShaderLanguage.WGSL : BABYLON.ShaderLanguage.GLSL, attributes: ['position'], uniforms: ['worldViewProjection', 'fogColor', 'sunPosition', 'linearOutput'] },
     )
     material.backFaceCulling = false // leave
     material.fogEnabled = false // we set out fog kinda thick so we can't enable it for the sky
