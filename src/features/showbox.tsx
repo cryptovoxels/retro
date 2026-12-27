@@ -23,6 +23,7 @@ import {
   attachAudio,
   captureError,
   detachAudio,
+  gainSlider,
   micAction,
   micLive,
   micTrack,
@@ -422,6 +423,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
   broadcastLiveTracks: any[] | null = null
   broadcastLiveVideoTrack: any = null
   micChanged: (() => void) | null = null
+  stopGain: (() => void) | null = null
   syncMic: (() => void) | null = null
   syncBreak: (() => void) | null = null
   broadcastReconnectAttempts = 0
@@ -3144,6 +3146,8 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     this.stopAudio()
     const room = this.broadcastRoom
     this.broadcastRoom = null
+    this.stopGain?.()
+    this.stopGain = null
     for (const t of this.broadcastLiveTracks ?? []) t.stop()
     void room?.disconnect()
     this.broadcastLiveTracks = null
@@ -3549,6 +3553,8 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       minHeight: '36px',
     })
     const screenToggle = micToggle.cloneNode() as HTMLButtonElement
+    const micGain = gainSlider('mic', (track) => wireAudioMeter(track))
+    const screenGain = gainSlider('screen', (track) => wireAudioMeter(track))
     let screenBusy = false
     const screenSound = () => this.broadcastLiveTracks?.find((t) => t.source === Track.Source.ScreenShareAudio)
     const syncMic = () => {
@@ -3559,8 +3565,10 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       liveAudioTrack = track
       const paused = !!this.intermission
       if (this.broadcastLiveTracks && (paused || this.pausedAudio.size)) pauseAudio(this.broadcastLiveTracks, this.pausedAudio, paused)
+      micGain.sync(track, paused)
       if (screenChk.checked) {
         const audio = screenSound()
+        screenGain.sync(audio, paused)
         const shared = audio?.mediaStreamTrack.readyState === 'live'
         const on = shared && !audio.isMuted && audio.mediaStreamTrack.enabled
         screenToggle.disabled = !shared || paused || screenBusy
@@ -3604,7 +3612,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       if (room !== this.broadcastRoom) return
       this.syncMic?.()
       if (!ok) app.showSnackbar(on ? 'could not start mic - check microphone access' : 'mic still live - stop streaming to silence it', PanelType.Warning)
-      if (on && ok) wireAudioMeter(liveAudioTrack?.mediaStreamTrack)
+      if (on && ok) wireAudioMeter(micGain.output ?? liveAudioTrack?.mediaStreamTrack)
     }
 
     // Name row only for anonymous guests on /live/ links. Signed-in users keep their account name.
@@ -4417,6 +4425,8 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
         if (mobileExtrasBtn) mobileExtrasBtn.style.display = on ? 'none' : 'block'
         if (flipBtn && !screenChk.checked) flipBtn.style.display = on ? 'none' : 'block'
         micToggle.style.display = on ? 'none' : 'block'
+        if (on) micGain.el.style.display = 'none'
+        else syncMic()
         if (on) {
           Object.assign(chatReplyRow!.style, {
             position: 'sticky',
@@ -4510,7 +4520,10 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
     let liveAudioTrack: any = null
     let acquiredTracks: any[] | null = null
     let meterFillEl: HTMLDivElement | null = null
+    let metered: MediaStreamTrack | undefined | null
     const wireAudioMeter = (mst: MediaStreamTrack | undefined | null) => {
+      if (mst === metered) return
+      metered = mst
       if (this.audioMeterRaf) {
         cancelAnimationFrame(this.audioMeterRaf)
         this.audioMeterRaf = null
@@ -4584,7 +4597,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
       if (this.broadcastRoom && liveAudioTrack && micSel.value) {
         await liveAudioTrack.setDeviceId({ exact: micSel.value }).catch(() => app.showSnackbar('could not switch microphone', PanelType.Warning))
         this.syncMic?.()
-        wireAudioMeter(liveAudioTrack.mediaStreamTrack)
+        wireAudioMeter(micGain.output ?? liveAudioTrack.mediaStreamTrack)
       }
     }
 
@@ -4841,9 +4854,14 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
           deviceToggle.textContent = 'change camera or mic'
         }
         micToggle.style.display = 'block'
+        this.stopGain = () => {
+          micGain.stop()
+          screenGain.stop()
+        }
+        micToggle.after(micGain.el)
         if (screenChk.checked) {
           screenToggle.style.display = 'block'
-          micToggle.after(screenToggle)
+          micGain.el.after(screenToggle, screenGain.el)
           const audio = screenSound()
           audio?.on(TrackEvent.Muted, syncMic)
           audio?.on(TrackEvent.Unmuted, syncMic)
@@ -4990,7 +5008,7 @@ export default class Showbox extends Feature2D<ShowboxRecord> {
             const controls = document.createElement('div')
             Object.assign(controls.style, { display: 'flex', justifyContent: 'space-between', flexShrink: '0' })
             controls.append(micToggle, flipBtn)
-            mobilePreviewWrap.after(controls, cameraReconnectBtn)
+            mobilePreviewWrap.after(controls, micGain.el, cameraReconnectBtn)
             syncVideoElFromTrack(mobilePreviewVideo, videoTrack)
             mobilePreviewVideo.play().catch(() => {})
             syncMobilePreview?.()

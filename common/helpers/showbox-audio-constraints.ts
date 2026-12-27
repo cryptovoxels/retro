@@ -1,4 +1,4 @@
-import { RoomEvent, Track, TrackEvent, type Room, type RemoteAudioTrack } from 'livekit-client'
+import { RoomEvent, Track, TrackEvent, type LocalTrack, type Room, type RemoteAudioTrack } from 'livekit-client'
 import { isIOS } from './detector'
 
 export type ShowboxAudioMode = 'voice' | 'presenter' | 'loud' | 'headphones' | 'external'
@@ -126,6 +126,103 @@ export function pauseAudio(tracks: any[], paused: Set<MediaStreamTrack>, standby
     }
   }
   if (!standby) paused.clear()
+}
+
+export function gainSlider(name: 'mic' | 'screen', meter?: (track: MediaStreamTrack) => void) {
+  const el = document.createElement('div')
+  const label = document.createElement('span')
+  const slider = document.createElement('input')
+  const reset = document.createElement('button')
+  label.textContent = name + ' gain'
+  slider.type = 'range'
+  slider.min = '-12'
+  slider.max = '12'
+  slider.value = '0'
+  slider.setAttribute('aria-label', label.textContent)
+  reset.type = 'button'
+  reset.title = 'reset ' + name + ' gain'
+  reset.textContent = '0 dB'
+  reset.style.width = '9ch'
+  Object.assign(el.style, { alignItems: 'center', gap: '0.5rem' })
+  Object.assign(slider.style, { flex: '1', minWidth: '0' })
+  el.append(label, slider, reset)
+
+  let track: LocalTrack | undefined
+  let ctx: AudioContext | undefined
+  let source: MediaStreamAudioSourceNode | undefined
+  let gain: GainNode | undefined
+  let output: MediaStreamTrack | undefined
+
+  // Keep LiveKit's capture track intact for mute, standby and device changes.
+  const connect = async () => {
+    const sender = track?.sender
+    if (!sender || !track || track.isUpstreamPaused || (!gain && !slider.valueAsNumber)) return
+    const media = track.mediaStreamTrack
+    try {
+      if (!ctx || !gain) {
+        ctx = new AudioContext()
+        gain = ctx.createGain()
+        const dest = ctx.createMediaStreamDestination()
+        dest.channelCount = media.getSettings().channelCount === 1 ? 1 : 2
+        gain.connect(dest)
+        output = dest.stream.getAudioTracks()[0]
+      }
+      if (source?.mediaStream.getAudioTracks()[0] !== media) {
+        source?.disconnect()
+        source = ctx.createMediaStreamSource(new MediaStream([media]))
+        source.connect(gain)
+      }
+      gain.gain.setTargetAtTime(10 ** (slider.valueAsNumber / 20), ctx.currentTime, 0.01)
+      if (ctx.state === 'suspended') await ctx.resume()
+      if (!output || track?.sender !== sender || track.isUpstreamPaused || media !== track.mediaStreamTrack) return
+      if (sender.track !== output) await sender.replaceTrack(output)
+      if (output) meter?.(output)
+    } catch {
+      if (track?.sender !== sender || media !== track.mediaStreamTrack) return
+      if (output && sender.track === output) await sender.replaceTrack(media).catch(() => {})
+      stop()
+      el.textContent = name + ' gain unavailable'
+    }
+  }
+  // LiveKit restores the raw track just after emitting UpstreamResumed.
+  const resume = () => setTimeout(connect, 0)
+  const sync = (next: LocalTrack | undefined, paused: boolean) => {
+    if (track !== next) {
+      track?.off(TrackEvent.UpstreamResumed, resume)
+      track = next
+      track?.on(TrackEvent.UpstreamResumed, resume)
+    }
+    const live = track?.mediaStreamTrack.readyState === 'live'
+    el.style.display = live ? 'flex' : 'none'
+    slider.disabled = reset.disabled = paused || !live || !!track?.isMuted || !track?.mediaStreamTrack.enabled
+    if (live && gain && track?.sender?.track !== output) void connect()
+  }
+  const stop = () => {
+    track?.off(TrackEvent.UpstreamResumed, resume)
+    track = undefined
+    source?.disconnect()
+    output?.stop()
+    void ctx?.close().catch(() => {})
+    ctx = source = gain = output = undefined
+  }
+  const adjust = () => {
+    reset.textContent = (slider.valueAsNumber > 0 ? '+' : '') + slider.value + ' dB'
+    slider.setAttribute('aria-valuetext', reset.textContent)
+    void connect()
+  }
+  slider.oninput = adjust
+  reset.onclick = () => {
+    slider.value = '0'
+    adjust()
+  }
+  return {
+    el,
+    sync,
+    stop,
+    get output() {
+      return output
+    },
+  }
 }
 
 export type AudioPlayers = Map<RemoteAudioTrack, HTMLAudioElement>

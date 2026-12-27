@@ -23,8 +23,10 @@ import {
   attachAudio,
   captureError,
   detachAudio,
+  gainSlider,
   micAction,
   micLive,
+  micTrack,
   pauseAudio,
   setMic,
   showboxAudioConstraints,
@@ -500,6 +502,8 @@ export default function GoLiveBroadcast() {
   const viewerConnectGen = useRef(0)
   const liveVideoTrack = useRef<any>(null)
   const syncMic = useRef<(() => void) | null>(null)
+  const gainMount = useRef<HTMLDivElement>(null)
+  const micGain = useRef<ReturnType<typeof gainSlider> | null>(null)
   const liveStartedAt = useRef(0)
   const thumbInterval = useRef<ReturnType<typeof setInterval> | null>(null)
   const thumbCanvas = useRef<HTMLCanvasElement | null>(null)
@@ -957,11 +961,25 @@ export default function GoLiveBroadcast() {
     syncPreviewVideo(vt)
   }
 
+  useEffect(() => {
+    if (!live || !gainMount.current) return
+    const gain = gainSlider('mic')
+    micGain.current = gain
+    gainMount.current.append(gain.el)
+    syncMic.current?.()
+    return () => {
+      gain.stop()
+      gain.el.remove()
+      micGain.current = null
+    }
+  }, [live])
+
   const wireBroadcastRoom = (room: Room) => {
     syncMic.current = watchMic(room, () => {
       if (broadcastRoom.current !== room) return
       const paused = !!breakOwner.current
       pauseAudio(liveTracks.current, pausedAudio.current, paused)
+      micGain.current?.sync(micTrack(room), paused)
       setMicLabel(paused ? 'mic paused' : micAction(room))
     })
     room.on(RoomEvent.DataReceived, (data, sender, _kind, topic) => {
@@ -1869,6 +1887,7 @@ export default function GoLiveBroadcast() {
             <div class="showbox-dock-preview-label">{live ? 'what your audience sees' : 'camera preview - only you can see this'}</div>
           )}
         </div>
+        {live && <div ref={gainMount} />}
         {live && (
           <div class="showbox-dock-live-tools">
             <button type="button" class="showbox-dock-link-btn" disabled={micBusy || !!breakOwner.current} onClick={toggleMic}>

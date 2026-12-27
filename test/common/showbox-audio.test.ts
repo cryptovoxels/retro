@@ -1,14 +1,53 @@
 import { EngineEvent, RoomEvent } from 'livekit-client'
 import { describe, expect, it, vi } from 'vitest'
 import { showboxGuestPlayCoordsFromRecord } from '../../common/helpers/parcel-helper'
-import { attachAudio, captureError, detachAudio, micAction, pauseAudio, setMic } from '../../common/helpers/showbox-audio-constraints'
+import { attachAudio, captureError, detachAudio, gainSlider, micAction, pauseAudio, setMic } from '../../common/helpers/showbox-audio-constraints'
 import { showboxRoom } from '../../common/helpers/showbox-broadcast-health'
 
 function audioTrack(enabled = true) {
   return { kind: 'audio', isMuted: !enabled, mediaStreamTrack: { enabled, readyState: 'live' } }
 }
 
+function publisher(): any {
+  return { ...audioTrack(), on: vi.fn(), off: vi.fn(), sender: { replaceTrack: vi.fn() } }
+}
+
 describe('Showbox audio', () => {
+  it('leaves capture untouched at 0 dB and hides missing screen sound', () => {
+    const screen = publisher()
+    const gain = gainSlider('screen')
+    const slider = gain.el.querySelector('input')!
+    gain.sync(undefined, false)
+    expect(gain.el.style.display).toBe('none')
+    gain.sync(screen, false)
+    expect(slider.value).toBe('0')
+    expect(slider.disabled).toBe(false)
+    gain.sync(screen, true)
+    expect(slider.disabled).toBe(true)
+    screen.mediaStreamTrack.readyState = 'ended'
+    gain.sync(screen, false)
+    expect(gain.el.style.display).toBe('none')
+    expect(screen.sender.replaceTrack).not.toHaveBeenCalled()
+    gain.stop()
+  })
+
+  it('keeps the original mic live when Web Audio is unavailable', () => {
+    const mic = publisher()
+    const gain = gainSlider('mic')
+    gain.sync(mic, false)
+    const slider = gain.el.querySelector('input')!
+    vi.stubGlobal('AudioContext', undefined)
+    try {
+      slider.value = '6'
+      slider.dispatchEvent(new Event('input'))
+      expect(gain.el.textContent).toBe('mic gain unavailable')
+      expect(mic.sender.replaceTrack).not.toHaveBeenCalled()
+      expect(mic.mediaStreamTrack.enabled).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('keeps subscriber SCTP stable when adding media and replacing transports', async () => {
     const room = showboxRoom()
     const engine = room.engine as any
