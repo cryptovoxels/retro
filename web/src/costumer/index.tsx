@@ -12,7 +12,7 @@ import { debounce, isEqual, sortBy } from 'lodash'
 import { Editor } from './editor'
 import { PanelType } from '../../src/components/panel'
 import { route } from 'preact-router'
-import { clearCostumes, fetchParams, pending, saveCostume, setupGizmos, setupScene, wearCostume } from './utils'
+import { clearCostumes, downloadVrm, fetchParams, pending, saveCostume, setupGizmos, setupScene, wearCostume } from './utils'
 import cachedFetch from '../helpers/cached-fetch'
 import { Wearable } from './wearable'
 import Redirect from '../../src/components/redirect'
@@ -539,7 +539,17 @@ export default class Costumer extends Component<Props, State> {
           </ul>
           {ctxMenu && (
             <div onClick={this.closeCtxMenu} style="position:fixed;inset:0;z-index:99">
-              <menu class="context" style={{ position: 'absolute', left: ctxMenu.x, top: ctxMenu.y }} onClick={(e) => e.stopPropagation()}>
+              <menu
+                class="context interact-popout"
+                style={{ width: 'max-content', bottom: 'auto' }}
+                ref={(menu) => {
+                  if (!menu) return
+                  const box = menu.parentElement!.getBoundingClientRect()
+                  menu.style.left = Math.max(0, Math.min(ctxMenu.x - box.left, box.width - menu.offsetWidth)) + 'px'
+                  menu.style.top = Math.max(0, Math.min(ctxMenu.y - box.top, box.height - menu.offsetHeight)) + 'px'
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
                 <li onClick={this.ctxRename}>Rename</li>
                 <li
                   onClick={() => {
@@ -563,7 +573,15 @@ export default class Costumer extends Component<Props, State> {
                     this.downloadCostume(ctxMenu.id)
                   }}
                 >
-                  Download
+                  Download JSON
+                </li>
+                <li
+                  onClick={() => {
+                    this.closeCtxMenu()
+                    void downloadVrm(costumes.find((c) => c.id === ctxMenu.id))
+                  }}
+                >
+                  Download VRM
                 </li>
               </menu>
             </div>
@@ -627,6 +645,9 @@ export default class Costumer extends Component<Props, State> {
             </p>
           )}
 
+          <button type="button" disabled={!this.costume} onClick={pending(() => downloadVrm(this.costume))}>
+            Download VRM
+          </button>
           <div class="wearables">
             {attachments.map((a, idx) => {
               const selected = idx == this.state.attachmentIdx

@@ -1,6 +1,24 @@
 import type { Costume } from '../../../common/messages/costumes'
 import { invalidateUrl } from '../helpers/cached-fetch'
 import { app } from '../state'
+import { PanelType } from '../components/panel'
+
+export async function downloadVrm(costume?: Costume | null) {
+  if (!costume) return
+  try {
+    const snapshot = structuredClone(costume)
+    const { costumeVrm } = await import('./vrm')
+    const bytes = await costumeVrm(snapshot)
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/octet-stream' }))
+    a.download = (snapshot.name || 'costume-' + snapshot.id) + '.vrm'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000)
+  } catch (e) {
+    console.error('VRM export failed', e)
+    app.showSnackbar('Could not export VRM. Check the skin and wearables.', PanelType.Warning)
+  }
+}
 
 export const fetchParams = {
   headers: { Accept: 'application/json', 'Content-Type': 'application/json' },

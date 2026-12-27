@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks'
 import { BoneNames, costumeLimit } from '../../common/messages/costumes'
 import { costumeTool } from '../tools/costume'
 import WearableSelector from '../../web/src/costumer/wearable-selector'
-import { saveCostume } from '../../web/src/costumer/utils'
+import { downloadVrm, pending, saveCostume } from '../../web/src/costumer/utils'
 import { VectorField } from '../../web/src/components/editor/fields/vector-field'
 import WearableIcon from '../../web/src/components/wearable-icon'
 import { getNextScale } from '../../web/src/components/editor/helpers/get-next-scale'
@@ -39,6 +39,9 @@ export function CostumeEditor() {
           </button>
           <button disabled={busy || !!fieldError} onClick={save}>
             {busy ? 'Saving...' : 'Done'}
+          </button>
+          <button disabled={busy || !!fieldError} onClick={pending(() => downloadVrm(tool.draft))}>
+            Download VRM
           </button>
         </div>
       </header>

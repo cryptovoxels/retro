@@ -58,7 +58,7 @@ export function isCongaSyncedDance(a: Animations): boolean {
 }
 
 /** Mixamo short bone name (lowercase, after strip) -> VRM 1.0 humanoid bone name. */
-const MIXAMO_TO_HUMANOID: Record<string, string> = {
+export const MIXAMO_TO_HUMANOID: Record<string, string> = {
   hips: 'hips',
   spine: 'spine',
   spine1: 'chest',
@@ -113,6 +113,12 @@ const MIXAMO_TO_HUMANOID: Record<string, string> = {
   righthandpinky3: 'rightLittleDistal',
 }
 
+// Woody binds with arms 45 degrees down. VRM binds in a T-pose.
+export function armLift(name: string) {
+  if (!/^(left|right)(arm|forearm|hand)/.test(name)) return 0
+  return name.startsWith('left') ? Math.PI / 4 : -Math.PI / 4
+}
+
 type WoodyRest = {
   world: BABYLON.Quaternion
   parentWorld: BABYLON.Quaternion
@@ -134,6 +140,7 @@ export class AvatarAnimations {
   static rootAnimationGroups: BABYLON.AnimationGroup[] = []
   static woodyRest: Record<string, WoodyRest> | null = null
   static woodyHipsHeight = 1
+  private static vrmRotations = new WeakMap<BABYLON.Animation, BABYLON.Animation>()
   animationGroups: (BABYLON.AnimationGroup | undefined)[] = []
   activeAnimationGroup: BABYLON.AnimationGroup | undefined
 
@@ -243,15 +250,14 @@ export class AvatarAnimations {
     skeleton.computeAbsoluteTransforms()
     const rest: Record<string, WoodyRest> = {}
     for (const bone of skeleton.bones) {
-      const abs = bone.getAbsoluteTransform()
+      const name = bone.name.toLowerCase()
       const world = new BABYLON.Quaternion()
-      abs.decompose(undefined, world)
-      let parentWorld = BABYLON.Quaternion.Identity()
+      bone.getAbsoluteTransform().decompose(undefined, world)
+      const lift = armLift(name)
+      if (lift) BABYLON.Quaternion.RotationAxis(BABYLON.Axis.Z, lift).multiplyToRef(world, world)
       const parent = bone.getParent()
-      if (parent) {
-        parent.getAbsoluteTransform().decompose(undefined, parentWorld)
-      }
-      rest[bone.name.toLowerCase()] = { world, parentWorld }
+      const parentWorld = parent && rest[parent.name.toLowerCase()]?.world
+      rest[name] = { world, parentWorld: parentWorld || BABYLON.Quaternion.Identity() }
     }
     const hips = skeleton.bones.find((b) => b.name.toLowerCase() === 'hips')
     if (hips) AvatarAnimations.woodyHipsHeight = Math.max(0.1, hips.getAbsolutePosition().y)
@@ -279,58 +285,49 @@ export class AvatarAnimations {
     const hipsScale = vrmHipsHeight / AvatarAnimations.woodyHipsHeight
     const groups: BABYLON.AnimationGroup[] = []
 
-    AvatarAnimations.rootAnimationGroups.forEach((anim) => {
-      const group = anim.clone(anim.name)
-      if (!group) return
+    for (const anim of AvatarAnimations.rootAnimationGroups) {
+      const group = new BABYLON.AnimationGroup(anim.name, from.getScene())
+      for (const { target, animation } of anim.targetedAnimations) {
+        const name = target.name.toLowerCase()
+        const bone = byName[humanoid[MIXAMO_TO_HUMANOID[name]]]
+        const rest = woodyRest[name]
+        if (!bone || !rest) continue
+        const hips = name === 'hips' && animation.targetProperty === 'position'
+        if (!hips && animation.targetProperty !== 'rotationQuaternion') continue
 
-      group.targetedAnimations.forEach((ta) => {
-        ta.animation.blendingSpeed = 0.1
-        ta.animation.enableBlending = true
-
-        const mixamoName = ta.target.name.toLowerCase()
-        const humanoidName = MIXAMO_TO_HUMANOID[mixamoName]
-        if (!humanoidName) return
-        const vrmNodeName = humanoid[humanoidName]
-        if (!vrmNodeName) return
-        const boneNode = byName[vrmNodeName]
-        if (!boneNode) return
-        if (anim.name === 'Wave' && waveRest(ta, boneNode)) return
-
-        const prop = ta.animation.targetProperty
-        if (mixamoName === 'hips') {
-          if (prop === 'scaling') return
-          if (prop === 'position') {
-            const keys = ta.animation.getKeys()
-            for (const key of keys) {
-              const v = key.value as BABYLON.Vector3
-              key.value = new BABYLON.Vector3(v.x * hipsScale, v.y * hipsScale, v.z * hipsScale)
-            }
-            ta.target = boneNode
-            return
-          }
-          if (prop === 'rotationQuaternion') {
-            // fall through to rest correction
-          } else {
-            return
-          }
-        } else if (prop !== 'rotationQuaternion') {
-          return
+        const track = group.addTargetedAnimation(animation, target)
+        if (anim.name === 'Wave' && waveRest(track, bone)) continue
+        track.target = bone
+        const cached = AvatarAnimations.vrmRotations.get(animation)
+        if (cached) {
+          track.animation = cached
+          continue
         }
 
-        const rest = woodyRest[mixamoName]
-        if (rest && prop === 'rotationQuaternion') {
-          const invRest = rest.world.clone()
-          invRest.invert()
-          const keys = ta.animation.getKeys()
-          for (const key of keys) {
-            const q = key.value as BABYLON.Quaternion
-            key.value = rest.parentWorld.clone().multiply(q).multiply(invRest)
+        // Group clones share keys. Only hip translation varies between VRMs.
+        const clip = animation.clone(true)
+        track.animation = clip
+        clip.blendingSpeed = 0.1
+        clip.enableBlending = true
+        if (hips) {
+          for (const { value } of clip.getKeys()) {
+            value.set(bone.position.x - value.x * hipsScale, value.y * hipsScale, bone.position.z - value.z * hipsScale)
           }
+          continue
         }
-        ta.target = boneNode
-      })
+
+        const invRest = rest.world.invert()
+        for (const { value: q } of clip.getKeys()) {
+          rest.parentWorld.multiplyToRef(q, q)
+          q.multiplyInPlace(invRest)
+          // Express Woody's +Z motion in the -Z frame of VRM 0.x.
+          q.x = -q.x
+          q.z = -q.z
+        }
+        AvatarAnimations.vrmRotations.set(animation, clip)
+      }
       groups.push(group)
-    })
+    }
     this.animationGroups = groups
   }
 }
