@@ -59,6 +59,7 @@ export default class Avatar extends Entity {
   private _src: string | null = null
   /** Local preview override; undefined means use _src. */
   private _previewSrc: string | null | undefined = undefined
+  private previewContainer?: BABYLON.AssetContainer
   /** Remote: uuid of the avatar they follow in conga (from multiplayer). Local unused. */
   private _congaFollowsUuid: string | null = null
   /** Remote drive visual: temporary megavox mesh under this avatar while they drive. */
@@ -127,7 +128,7 @@ export default class Avatar extends Entity {
   /** Preview a VRM on the local avatar without saving. Pass null to preview Woody. */
   wearPreview(src: string | null) {
     this._previewSrc = src
-    void this.loadAvatarMesh()
+    return this.loadAvatarMesh()
   }
 
   /** Drop preview override and reload from saved src. */
@@ -651,6 +652,8 @@ export default class Avatar extends Entity {
     this.armatureMesh = null
     this.skeleton?.dispose()
     this.skeleton = null
+    this.previewContainer?.dispose()
+    this.previewContainer = undefined
     this.collider?.dispose()
     this.collider = undefined
 
@@ -855,13 +858,10 @@ export default class Avatar extends Entity {
           if (!res.ok) throw new Error(`vrm fetch ${res.status}`)
           const buf = await res.arrayBuffer()
           const humanoid = humanoidBones(buf)
-          const slash = resolved.lastIndexOf('/')
-          const root = resolved.slice(0, slash + 1)
-          const name = resolved.slice(slash + 1)
           const container = await new Promise<BABYLON.AssetContainer>((resolve, reject) => {
             BABYLON.SceneLoader.LoadAssetContainer(
-              root,
-              name,
+              '',
+              new Uint8Array(buf),
               scene,
               (c) => resolve(c),
               null,
@@ -869,13 +869,27 @@ export default class Avatar extends Entity {
               '.glb',
             )
           })
+          // Append distant triangles once. All instances share the same vertex and index buffers.
+          for (const mesh of container.meshes) {
+            const lod = mesh.material?.metadata?.gltf?.extras?.voxelsLod
+            if (!Array.isArray(lod) || !lod.length || lod.length > 15000 || lod.length % 3) continue
+            const vertices = mesh.getTotalVertices()
+            const indices = mesh.getIndices()
+            if (!indices || lod.length >= indices.length || lod.some((i) => !Number.isInteger(i) || i < 0 || i >= vertices)) continue
+            const all = vertices > 65535 ? new Uint32Array(indices.length + lod.length) : new Uint16Array(indices.length + lod.length)
+            all.set(indices)
+            all.set(lod, indices.length)
+            const target = mesh as BABYLON.Mesh
+            target.setIndices(all)
+            mesh.subMeshes[0].indexCount = indices.length
+          }
           return { container, humanoid }
         } catch (e) {
           console.error('vrm load failed', e)
           return null
         }
       })()
-      Avatar.vrmCache.set(resolved, pending)
+      if (!resolved.startsWith('blob:')) Avatar.vrmCache.set(resolved, pending)
     }
     return pending
   }
@@ -894,10 +908,17 @@ export default class Avatar extends Entity {
     if (vrmSrc) {
       Avatar.ensureWoodyRest()
       const loaded = await Avatar.loadVrm(this.scene, vrmSrc)
-      if (loaded) {
-        await this.instantiateVrm(loaded.container, loaded.humanoid)
-        return
+      const preview = vrmSrc.startsWith('blob:')
+      if (this.src !== vrmSrc) {
+        if (preview) loaded?.container.dispose()
+        return false
       }
+      if (loaded) {
+        if (preview) this.previewContainer = loaded.container
+        await this.instantiateVrm(loaded.container, loaded.humanoid)
+        return true
+      }
+      if (preview) return false
       console.error('falling back to woody')
     }
 
@@ -943,16 +964,30 @@ export default class Avatar extends Entity {
     const entries = container.instantiateModelsToScene(() => 'vrm', false)
     this._avatarMesh = entries.rootNodes[0] as BABYLON.Mesh
     this._avatarMesh.isPickable = false
-    this._avatarMesh.getChildMeshes().forEach((m) => {
+    const meshes = this._avatarMesh.getChildMeshes()
+    const costume = meshes.some((m) => m.material?.metadata?.gltf?.extras?.voxelsLod)
+    for (const m of meshes) {
       m.isPickable = false
       m.metadata = { isAvatarPart: true }
-    })
+      if (!costume || !(m instanceof BABYLON.Mesh) || m.subMeshes.length !== 1) continue
+      const sub = m.subMeshes[0]
+      const near = sub.indexCount
+      const far = m.getTotalIndices() - near
+      m.onBeforeRenderObservable.add(() => {
+        const distant = m.getDistanceToCamera() >= 12
+        // Preserve wearable colours up close. Keep dense underwater fog.
+        m.applyFog = distant || this.scene.fogDensity > 0.03
+        if (!far) return
+        sub.indexStart = distant ? near : 0
+        sub.indexCount = distant ? far : near
+      })
+    }
     this._avatarMesh.metadata = { isAvatarPart: true }
     this._avatarMesh.setParent(this.node)
     // VRM 0.x faces -Z. The glTF root uses a quaternion and ignores rotation.y.
     this._avatarMesh.rotate(BABYLON.Axis.Y, Math.PI)
 
-    this.armatureMesh = (this._avatarMesh.getChildMeshes().find((m) => !!(m as BABYLON.Mesh).skeleton) as BABYLON.Mesh) || (this._avatarMesh.getChildMeshes()[0] as BABYLON.Mesh)
+    this.armatureMesh = (meshes.find((m) => !!m.skeleton) as BABYLON.Mesh) || (meshes[0] as BABYLON.Mesh)
     if (this.armatureMesh) {
       this.armatureMesh.isPickable = false
       this.armatureMesh.metadata = { isAvatarPart: true }
@@ -1016,11 +1051,10 @@ export default class Avatar extends Entity {
       this.addName()
     }
 
-    this._attachmentManager = new AvatarAttachmentManager(this.scene, this, AVATAR_VIEW_DISTANCE - 1)
+    this._attachmentManager = new AvatarAttachmentManager(this.scene, this, AVATAR_VIEW_DISTANCE - 1, isVrm)
 
     if (this.wallet) {
-      // todo: route costume attachments through humanoid map for VRMs
-      if (!isVrm) this._attachmentManager.loadCostume(undefined, this._description.costumeId)
+      this._attachmentManager.loadCostume(undefined, this._description.costumeId)
       this.addEvents()
     }
 

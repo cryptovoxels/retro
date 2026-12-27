@@ -22,6 +22,7 @@ export class AvatarAttachmentManager {
     private scene: BABYLON.Scene,
     private avatar: Avatar,
     private readonly avatarViewDistance: number,
+    private readonly isVrm = false,
   ) {
     this.skeleton = avatar.skeleton
   }
@@ -46,6 +47,8 @@ export class AvatarAttachmentManager {
    * @see /web/src/state.ts
    */
   async loadCostume(costume?: Costume, costumeId?: number) {
+    // VRMs already include their outfit. Keep parcel try-ons separate.
+    if (this.isVrm) return
     if (costume) return this.generateCostume(costume)
     this.abortController.abort()
     this.abortController = new AbortController()

@@ -1,4 +1,5 @@
-import type { Document } from '@gltf-transform/core'
+import type { Document, Primitive } from '@gltf-transform/core'
+import { costumeLimit } from '../common/messages/costumes'
 import { humanoidBones } from './vrm-bones'
 
 const REQUIRED_BONES = ['hips', 'spine', 'head', 'leftUpperArm', 'leftLowerArm', 'leftHand', 'rightUpperArm', 'rightLowerArm', 'rightHand', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot', 'rightUpperLeg', 'rightLowerLeg', 'rightFoot'] as const
@@ -6,6 +7,9 @@ const REQUIRED_BONES = ['hips', 'spine', 'head', 'leftUpperArm', 'leftLowerArm',
 const MAX_TEXTURES = 1
 const MAX_MATERIALS = 2
 const MAX_TRIANGLES = 5000
+const BODY_TRIANGLES = 1500
+const COSTUME_TRIANGLES = 131072
+const COSTUME_BYTES = 8 * 1024 * 1024
 const MAX_JOINTS = 100
 const MAX_BYTES = 5 * 1024 * 1024
 const MIN_HEIGHT = 1
@@ -15,6 +19,7 @@ const MAX_FOOTPRINT = 2
 export type CompileVrmResult = {
   bytes: Uint8Array | null
   errors: string[]
+  changes?: string
 }
 
 async function loadLibs() {
@@ -92,18 +97,16 @@ export function vrmTest(doc: Document, compiledBytes?: number): string[] {
   if (materials > MAX_MATERIALS) errors.push(`${materials} materials (max ${MAX_MATERIALS})`)
 
   const tris = countTriangles(doc)
-  if (tris > MAX_TRIANGLES) errors.push(`${tris} triangles (max ${MAX_TRIANGLES})`)
+  const costume = costumeMesh(doc)
+  const limit = costume ? COSTUME_TRIANGLES : MAX_TRIANGLES
+  if (tris > limit) errors.push(`${tris} triangles (max ${limit})`)
 
   const joints = countJoints(doc)
   if (joints > MAX_JOINTS) errors.push(`${joints} joints (max ${MAX_JOINTS})`)
 
-  const scene = doc.getRoot().getDefaultScene() || doc.getRoot().listScenes()[0]
-  if (scene) {
-    // getBounds imported lazily via caller; we compute AABB from POSITION attrs if needed below
-  }
-
-  if (compiledBytes != null && compiledBytes > MAX_BYTES) {
-    errors.push(`compiled size ${(compiledBytes / 1024 / 1024).toFixed(1)}MB (max 5MB)`)
+  const maxBytes = costume ? COSTUME_BYTES : MAX_BYTES
+  if (compiledBytes != null && compiledBytes > maxBytes) {
+    errors.push(`compiled size ${(compiledBytes / 1024 / 1024).toFixed(1)}MB (max ${maxBytes / 1024 / 1024}MB)`)
   }
 
   return errors
@@ -160,8 +163,101 @@ function mergePrims(doc: Document, joinPrimitives: (prims: any[]) => any) {
   }
 }
 
+type VrmLibs = Awaited<ReturnType<typeof loadLibs>>
+
+// The Costumer exports one Woody skin and up to twelve rigid, vertex-coloured pieces.
+// Check the actual layout before applying the native outfit budget.
+function costumeMesh(doc: Document) {
+  const root = doc.getRoot()
+  const vrm = root.listExtensionsUsed().find((e) => e.extensionName === 'VRM') as any
+  const meshes = root.listMeshes()
+  if (vrm?.data?.exporterVersion !== 'Voxels' || meshes.length !== 1 || root.listSkins().length !== 1) return
+  const [body, ...parts] = meshes[0].listPrimitives()
+  if (parts.length > costumeLimit || body?.getMaterial()?.getName() !== 'Skin' || body.getIndices()?.getCount() !== 18668 * 3) return
+  if (root.listNodes().filter((n) => n.getMesh()).length !== 1 || root.listAnimations().length) return
+  for (const p of [body, ...parts]) {
+    if (!p.getIndices() || p.getMode() !== 4 || p.listTargets().length || !p.getAttribute('JOINTS_0') || !p.getAttribute('WEIGHTS_0')) return
+    if (p !== body && (p.getMaterial()?.getName() !== 'Wearables' || !p.getAttribute('COLOR_0'))) return
+  }
+  return meshes[0]
+}
+
+// Keep the original vertices. Distant avatars use a second index list on the same buffers.
+function costumeLod(doc: Document, { functions, MeshoptSimplifier }: VrmLibs) {
+  const mesh = doc.getRoot().listMeshes()[0]
+  const [body, ...parts] = mesh.listPrimitives()
+  const indices = (p: Primitive) => new Uint32Array(p.getIndices()!.getArray()!)
+  const positions = (p: Primitive) => p.getAttribute('POSITION')!.getArray() as Float32Array
+  const count = (p: Primitive) => p.getIndices()!.getCount() / 3
+  const clothing = parts.reduce((sum, p) => sum + count(p), 0)
+  const budget = Math.max(BODY_TRIANGLES, MAX_TRIANGLES - clothing)
+  const [skin] = MeshoptSimplifier.simplify(indices(body), positions(body), 3, budget * 3, 0.01)
+  body.getMaterial()!.setExtras({ voxelsLod: Array.from(skin) })
+  if (!parts.length) return
+
+  // Only weights of 0 or 1 can be packed losslessly.
+  for (const p of parts) {
+    const weights = p.getAttribute('WEIGHTS_0')!
+    const w = weights.getArray()!
+    if (!weights.getNormalized() && w.every((v) => v === 0 || v === 1)) weights.setArray(Uint8Array.from(w, (v) => v * 255)).setNormalized(true)
+  }
+  const material = parts[0].getMaterial()!
+  const sizes = parts.map(count)
+  if (clothing > MAX_TRIANGLES - budget && (parts.length > 1 || !material.getExtras().voxelsLod)) {
+    // joinPrimitives renumbers vertices but preserves triangle order. Track the
+    // source index offsets so hands, shoes and small accessories stay separate.
+    const offsets: number[] = []
+    let start = 0
+    let remaining = MAX_TRIANGLES - budget
+    let total = sizes.reduce((sum, n) => sum + Math.sqrt(n), 0)
+    for (const [i, part] of parts.entries()) {
+      const src = indices(part)
+      const pos = positions(part)
+      const share = Math.sqrt(sizes[i])
+      const target = Math.min(sizes[i], Math.floor((remaining * share) / total))
+      const reduced = target === sizes[i] ? src : MeshoptSimplifier.simplifySloppy(src, pos, 3, null, target * 3, 1)[0]
+      const lookup = new Uint32Array(pos.length / 3)
+      for (let j = 0; j < src.length; j++) lookup[src[j]] = start + j
+      for (const index of reduced) offsets.push(lookup[index])
+      remaining -= reduced.length / 3
+      total -= share
+      start += src.length
+    }
+    mergePrims(doc, functions.joinPrimitives)
+    const joined = mesh.listPrimitives()[1].getIndices()!.getArray()!
+    material.setExtras({ voxelsLod: offsets.map((i) => joined[i]) })
+  } else {
+    mergePrims(doc, functions.joinPrimitives)
+  }
+}
+
+function fitCostume(doc: Document, { functions }: VrmLibs) {
+  const root = doc.getRoot()
+  const parts = root.listMeshes()[0].listPrimitives()
+  // Scale the bind pose together with the geometry so hats and wings still follow the rig.
+  const { min, max } = functions.getBounds(root.getDefaultScene() || root.listScenes()[0])
+  const scale = Math.min(MAX_HEIGHT / (max[1] - min[1]), MAX_FOOTPRINT / Math.max(max[0] - min[0], max[2] - min[2])) * 0.9999
+  if (scale >= 1) return 1
+  for (const node of root.listNodes()) {
+    const [x, y, z] = node.getTranslation()
+    node.setTranslation([x * scale, y * scale, z * scale])
+  }
+  for (const pos of new Set(parts.map((p) => p.getAttribute('POSITION')!))) {
+    const values = pos.getArray()!
+    for (let i = 0; i < values.length; i++) values[i] *= scale
+  }
+  const bind = root.listSkins()[0].getInverseBindMatrices()!.getArray()!
+  for (let i = 12; i < bind.length; i += 16) {
+    bind[i] *= scale
+    bind[i + 1] *= scale
+    bind[i + 2] *= scale
+  }
+  return scale
+}
+
 export async function compileVrm(file: File): Promise<CompileVrmResult> {
-  const { WebIO, functions, vrmExt, MeshoptSimplifier, MeshoptEncoder } = await loadLibs()
+  const libs = await loadLibs()
+  const { WebIO, functions, vrmExt, MeshoptSimplifier, MeshoptEncoder } = libs
   const io = new WebIO().registerExtensions(vrmExt.VRMC_VRM_EXTENSIONS)
 
   let doc: Document
@@ -177,18 +273,26 @@ export async function compileVrm(file: File): Promise<CompileVrmResult> {
     return { bytes: null, errors: early }
   }
 
+  const trisBefore = countTriangles(doc)
+  let scale = 1
   try {
-    await MeshoptEncoder.ready
-    const trisBefore = countTriangles(doc)
-    const pre: any[] = [functions.dedup(), functions.weld()]
-    if (trisBefore > MAX_TRIANGLES) {
-      const ratio = Math.max(0.05, MAX_TRIANGLES / trisBefore)
-      pre.push(functions.simplify({ simplifier: MeshoptSimplifier, ratio, error: 0.01 }))
+    await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready])
+    const costume = costumeMesh(doc)
+    if (costume && trisBefore > COSTUME_TRIANGLES) return { bytes: null, errors: early }
+    await doc.transform(functions.dedup(), functions.weld())
+    if (costume) {
+      costumeLod(doc, libs)
+      scale = fitCostume(doc, libs)
+    } else {
+      if (trisBefore > MAX_TRIANGLES) {
+        const ratio = Math.max(0.05, MAX_TRIANGLES / trisBefore)
+        await doc.transform(functions.simplify({ simplifier: MeshoptSimplifier, ratio, error: 0.01 }))
+      }
+      mergePrims(doc, functions.joinPrimitives)
     }
-    await doc.transform(...pre)
-    mergePrims(doc, functions.joinPrimitives)
     // keepLeaves: raw node indices in the legacy VRM humanoid block must not shift
-    await doc.transform(functions.prune({ keepLeaves: true }), functions.textureCompress({ targetFormat: 'webp', resize: [1024, 1024] }), functions.reorder({ encoder: MeshoptEncoder }))
+    await doc.transform(functions.prune({ keepLeaves: true }), functions.textureCompress({ targetFormat: costume ? 'png' : 'webp', resize: [1024, 1024] }))
+    if (!costume) await doc.transform(functions.reorder({ encoder: MeshoptEncoder }))
   } catch (e) {
     return { bytes: null, errors: [`compile failed: ${e instanceof Error ? e.message : String(e)}`] }
   }
@@ -203,9 +307,8 @@ export async function compileVrm(file: File): Promise<CompileVrmResult> {
     return { bytes: null, errors: [`write failed: ${e instanceof Error ? e.message : String(e)}`] }
   }
 
-  if (bytes.byteLength > MAX_BYTES) {
-    return { bytes: null, errors: [`compiled size ${(bytes.byteLength / 1024 / 1024).toFixed(1)}MB (max 5MB)`] }
-  }
+  const final = vrmTest(doc, bytes.byteLength)
+  if (final.length) return { bytes: null, errors: final }
 
   // canary: a shifted node index silently breaks the humanoid map - catch it here
   const map = humanoidBones(bytes.buffer as ArrayBuffer)
@@ -213,5 +316,9 @@ export async function compileVrm(file: File): Promise<CompileVrmResult> {
     if (!map[bone]) return { bytes: null, errors: [`compile corrupted humanoid (missing ${bone})`] }
   }
 
-  return { bytes, errors: [] }
+  const changes = []
+  const triangles = countTriangles(doc)
+  if (triangles < trisBefore) changes.push(`detail reduced from ${trisBefore.toLocaleString()} to ${triangles.toLocaleString()} triangles`)
+  if (scale < 1) changes.push(`scaled to ${Math.round(scale * 100)}% to fit`)
+  return { bytes, errors: [], changes: changes.join(', ') }
 }

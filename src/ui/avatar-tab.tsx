@@ -1,11 +1,15 @@
 import { Component } from 'preact'
 import { uploadWithProgress } from '../../common/helpers/upload-media'
+import { clearCostumes } from '../../web/src/costumer/utils'
+import { app } from '../../web/src/state'
+import { Animations } from '../avatar-animations'
+import Orbit from '../controls/orbit'
 
 type State = {
   busy: boolean
   progress: number
   errors: string[]
-  pendingSrc: string | null
+  walking: boolean
   status: string
 }
 
@@ -13,71 +17,91 @@ function localAvatar() {
   return window.connector?.persona?.avatar
 }
 
-function controls() {
-  return window.connector?.controls
-}
-
 export class AvatarTab extends Component<{}, State> {
   state: State = {
     busy: false,
     progress: 0,
     errors: [],
-    pendingSrc: null,
+    walking: false,
     status: '',
   }
 
-  private wasFirstPerson = true
-
-  beginPreviewCam() {
-    const c = controls()
-    if (!c) return
-    this.wasFirstPerson = c.firstPersonView
-    if (c.firstPersonView) c.enterThirdPerson()
-    c.camera.orbit = true
-    c.camera.autoRotate = true
+  private closed = false
+  private preview?: {
+    avatar: NonNullable<ReturnType<typeof localAvatar>>
+    file: File
+    url: string
+    animation: Animations | null
+    orbit?: Orbit
+    changes?: string
   }
 
-  endPreviewCam() {
-    const c = controls()
-    if (!c) return
-    c.camera.orbit = false
-    c.camera.autoRotate = false
-    if (this.wasFirstPerson) c.enterFirstPerson()
+  componentWillUnmount() {
+    this.closed = true
+    this.endPreview()
+  }
+
+  private endPreview(src?: string) {
+    if (!this.preview) return
+    const { avatar, animation, orbit, url } = this.preview
+    this.preview = undefined
+    avatar.animationOverride = animation
+    orbit?.dispose()
+    if (avatar.src === url) avatar.clearPreview(src)
+    URL.revokeObjectURL(url)
   }
 
   onFile = async (e: Event) => {
     const input = e.target as HTMLInputElement
     const file = input.files?.[0]
     input.value = ''
-    if (!file) return
+    if (!file || this.state.busy) return
 
-    this.setState({ busy: true, progress: 0, errors: [], pendingSrc: null, status: 'compiling...' })
-
-    const { compileVrm } = await import('../vrm')
-    const { bytes, errors } = await compileVrm(file)
-    if (errors.length || !bytes) {
-      this.setState({ busy: false, errors, status: '' })
-      return
+    this.endPreview()
+    this.setState({ busy: true, progress: 0, errors: [], walking: false, status: 'compiling...' })
+    try {
+      const { compileVrm } = await import('../vrm')
+      const { bytes, errors, changes } = await compileVrm(file)
+      if (this.closed) return
+      if (errors.length || !bytes) {
+        this.setState({ busy: false, errors, status: '' })
+        return
+      }
+      const avatar = localAvatar()
+      const controls = window.connector?.controls
+      if (!avatar || !controls) throw new Error('enter Voxels to preview your avatar')
+      const compiled = new File([bytes as BlobPart], file.name.replace(/\.vrm$/i, '') + '.vrm', { type: 'application/octet-stream' })
+      const url = URL.createObjectURL(compiled)
+      this.preview = { avatar, file: compiled, url, animation: avatar.animationOverride, changes }
+      const loaded = await avatar.wearPreview(url)
+      if (this.closed) return
+      if (!loaded || avatar !== localAvatar()) throw new Error('could not preview this avatar')
+      this.preview.orbit = new Orbit(controls, () => false)
+      controls.targetCameraDistance = 3
+      controls.camera.orbitHeight = -0.62
+      controls.camera.rotation.set(0.1, controls.persona.rotation.y + Math.PI, 0)
+      avatar.animationOverride = Animations.Idle
+      this.setState({ busy: false, status: 'drag to turn, scroll to zoom' })
+    } catch (e) {
+      this.endPreview()
+      if (!this.closed) this.setState({ busy: false, errors: [e instanceof Error ? e.message : 'preview failed'], status: '' })
     }
-
-    this.setState({ status: 'uploading...' })
-    const compiled = new File([bytes as BlobPart], file.name.replace(/\.vrm$/i, '') + '.vrm', { type: 'application/octet-stream' })
-    const result = await uploadWithProgress(compiled, (pct) => this.setState({ progress: pct }), 'avatar')
-    if (!result.success) {
-      this.setState({ busy: false, errors: [result.error || 'upload failed'], status: '' })
-      return
-    }
-
-    localAvatar()?.wearPreview(result.location)
-    this.beginPreviewCam()
-    this.setState({ busy: false, pendingSrc: result.location, progress: 100, status: 'previewing - hit save to keep it' })
   }
 
   save = async () => {
-    const src = this.state.pendingSrc
-    if (!src) return
-    this.setState({ busy: true, status: 'saving...' })
+    const preview = this.preview
+    const avatar = localAvatar()
+    if (!avatar || this.state.busy) return
+    this.setState({ busy: true, progress: 0, errors: [], status: preview ? 'uploading...' : 'removing...' })
     try {
+      let src = null
+      if (preview) {
+        const result = await uploadWithProgress(preview.file, (progress) => this.setState({ progress }), 'avatar')
+        if (this.closed) return
+        if (!result.success) throw new Error(result.error || 'upload failed')
+        src = result.location
+        this.setState({ status: 'saving...' })
+      }
       const res = await fetch('/api/avatar/appearance', {
         method: 'POST',
         credentials: 'include',
@@ -86,52 +110,38 @@ export class AvatarTab extends Component<{}, State> {
       })
       if (!res.ok) {
         const data = await res.json().catch(() => ({}))
-        this.setState({ busy: false, errors: [data.error || 'save failed'], status: '' })
-        return
+        throw new Error(data.error || 'save failed')
       }
-      localAvatar()?.clearPreview()
-      this.endPreviewCam()
-      this.setState({ busy: false, pendingSrc: null, status: 'saved' })
+      await clearCostumes()
+      if (this.preview && src) this.endPreview(src)
+      else avatar.clearPreview(src)
+      if (!this.closed) this.setState({ busy: false, status: src ? 'saved' : 'back to your Voxels avatar' })
     } catch (e) {
-      this.setState({ busy: false, errors: [e instanceof Error ? e.message : 'save failed'], status: '' })
+      if (!this.closed) this.setState({ busy: false, errors: [e instanceof Error ? e.message : 'save failed'], status: '' })
     }
   }
 
-  takeOff = async () => {
-    this.setState({ busy: true, status: 'removing...' })
-    try {
-      const res = await fetch('/api/avatar/appearance', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ src: null }),
-      })
-      if (!res.ok) {
-        this.setState({ busy: false, errors: ['could not take it off'], status: '' })
-        return
-      }
-      localAvatar()?.wearPreview(null)
-      localAvatar()?.clearPreview()
-      this.setState({ busy: false, pendingSrc: null, status: 'back to woody' })
-    } catch {
-      this.setState({ busy: false, errors: ['could not take it off'], status: '' })
-    }
+  walk = () => {
+    if (!this.preview) return
+    const walking = !this.state.walking
+    this.preview.avatar.animationOverride = walking ? Animations.Walk : Animations.Idle
+    this.setState({ walking })
   }
 
   cancelPreview = () => {
-    localAvatar()?.clearPreview()
-    this.endPreviewCam()
-    this.setState({ pendingSrc: null, status: '', errors: [] })
+    this.endPreview()
+    this.setState({ status: '', errors: [] })
   }
 
   render() {
-    const { busy, progress, errors, pendingSrc, status } = this.state
+    const { busy, progress, errors, walking, status } = this.state
     const wearing = localAvatar()?.src
+    const costume = app.state.costume
 
     return (
       <section>
         <h1>Avatar</h1>
-        <p>Upload a VRM 0.x avatar to preview it before saving.</p>
+        <p>Preview a VRM 0.x avatar here. It only uploads when you save.</p>
 
         <div class="f">
           <label htmlFor="avatar-file">vrm file</label>
@@ -163,9 +173,13 @@ export class AvatarTab extends Component<{}, State> {
           </div>
         )}
 
-        {pendingSrc && (
+        {this.preview?.changes && <p>{this.preview.changes}</p>}
+        {this.preview && (
           <div class="f">
             <label />
+            <button type="button" disabled={busy} onClick={this.walk}>
+              {walking ? 'stand' : 'walk'}
+            </button>
             <button type="button" disabled={busy} onClick={this.save}>
               save
             </button>
@@ -175,11 +189,11 @@ export class AvatarTab extends Component<{}, State> {
           </div>
         )}
 
-        {wearing && !pendingSrc && (
+        {wearing && !this.preview && !busy && (
           <div class="f">
             <label />
-            <button type="button" disabled={busy} onClick={this.takeOff}>
-              remove avatar
+            <button type="button" onClick={this.save}>
+              {costume?.id ? 'wear ' + (costume.name || 'my saved costume') : 'remove avatar'}
             </button>
           </div>
         )}
