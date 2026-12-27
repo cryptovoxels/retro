@@ -13,6 +13,8 @@ export default class XRBuild {
   private uv: BABYLON.FloatArray
   private copies: BABYLON.InstancedMesh[] = []
   private history: Stroke[] = []
+  private pending: BABYLON.AbstractMesh[] = []
+  private surface?: BABYLON.Mesh
   private origin = BABYLON.Vector3.Zero()
   private anchor = BABYLON.Vector3.Zero()
   private start: Cell = [0, 0, 0]
@@ -50,10 +52,10 @@ export default class XRBuild {
     this.cancel()
   }
 
-  private material() {
-    const mat = this.ghost.material as BABYLON.StandardMaterial
+  private material(mesh = this.ghost) {
+    const mat = mesh.material as BABYLON.StandardMaterial
     mat.emissiveColor.copyFrom(BABYLON.Color3.FromHexString(this.tray.color))
-    mat.alpha = this.tray.tile === 1 ? 0.38 : 0.73
+    mat.alpha = this.tray.tile === 1 ? 0.38 : mesh === this.ghost ? 0.73 : 1
     mat.diffuseTexture = (this.parcel.voxelMesh?.material as BABYLON.StandardMaterial)?.diffuseTexture || null
     const tile = (this.tray.tile + 1) % 16
     const uv = this.uv.slice()
@@ -61,7 +63,36 @@ export default class XRBuild {
       uv[i] = ((tile % 4) + 0.25 + uv[i] / 2) / 4
       uv[i + 1] = (Math.floor(tile / 4) + 0.25 + uv[i + 1] / 2) / 4
     }
-    this.ghost.setVerticesData(BABYLON.VertexBuffer.UVKind, uv)
+    mesh.setVerticesData(BABYLON.VertexBuffer.UVKind, uv)
+  }
+
+  // Keep new faces visible and targetable until the lighting worker replaces the parcel mesh.
+  private showCells(cells: Cell[]) {
+    this.surface = this.parcel.voxelMesh
+    const scene = this.ghost.getScene()
+    const block = BABYLON.MeshBuilder.CreateBox('build-placed', { size: VoxelSize }, scene)
+    const mat = new BABYLON.StandardMaterial('build-placed', scene)
+    mat.disableLighting = true
+    block.material = mat
+    this.material(block)
+    for (let i = 0; i < cells.length; i++) {
+      const mesh = i ? block.createInstance('build-placed') : block
+      mesh.isPickable = false
+      mesh.position
+        .set(...cells[i])
+        .scaleInPlace(VoxelSize)
+        .addInPlace(this.origin)
+      mesh.freezeWorldMatrix()
+      this.pending.push(mesh)
+    }
+  }
+
+  private clearCells(count = this.pending.length) {
+    while (count-- > 0 && this.pending.length) {
+      const mesh = this.pending.pop()!
+      if (mesh instanceof BABYLON.Mesh) mesh.material?.dispose()
+      mesh.dispose()
+    }
   }
 
   private feedback(sound: 'build.extend' | 'build.select' | 'build.place') {
@@ -97,6 +128,10 @@ export default class XRBuild {
     this.ghost.isVisible = false
     if (!voxelMesh || !field) return 1
     let hit = this.ray.intersectsMesh(voxelMesh)
+    for (const mesh of this.pending) {
+      const placed = this.ray.intersectsMesh(mesh)
+      if (placed.hit && (!hit.hit || placed.distance < hit.distance)) hit = placed
+    }
     if (glassMesh) {
       const glass = this.ray.intersectsMesh(glassMesh)
       if (glass.hit && (!hit.hit || glass.distance < hit.distance)) hit = glass
@@ -165,6 +200,7 @@ export default class XRBuild {
   }
 
   tick() {
+    if (this.pending.length && this.surface !== this.parcel.voxelMesh) this.clearCells()
     this.right.getWorldPointerRayToRef(this.ray)
     this.ray.length = 20
     const { direction, origin } = this.ray
@@ -211,6 +247,7 @@ export default class XRBuild {
     if (!this.writable() || !cells.every((cell) => this.empty(...cell))) return
     const block = this.tray.block
     this.parcel.set(cells, block)
+    this.showCells(cells)
     this.history.push({ cells, block })
     if (this.history.length > 32) this.history.shift()
     this.hint = 'X undo - left grip tools'
@@ -244,6 +281,7 @@ export default class XRBuild {
     if (!this.writable()) return
     const stroke = this.history.pop()
     if (!stroke) return
+    this.clearCells(stroke.cells.length)
     const cells = stroke.cells.filter((cell) => this.parcel.field!.get(...cell) === stroke.block)
     if (!cells.length) return
     this.parcel.set(cells, 0)
@@ -252,6 +290,7 @@ export default class XRBuild {
   }
 
   dispose() {
+    this.clearCells()
     this.tray.dispose()
     this.beam.dispose(false, true)
     this.ghost.material?.dispose()

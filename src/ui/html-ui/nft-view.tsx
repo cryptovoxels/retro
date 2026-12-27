@@ -161,6 +161,7 @@ export function NftView({ asset, onClose, feature, dialogEl }: Props) {
 let node: any = null
 
 export default function showNftView(feature: Pick<NftImage, 'asset'> & Partial<Pick<NftImage, 'scale'>>) {
+  if (window.connector?.controls?.xr?.review('View artwork?', () => showNftView(feature))) return
   const asset = feature.asset
   if (!asset) {
     return

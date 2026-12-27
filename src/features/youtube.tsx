@@ -191,12 +191,10 @@ export default class Youtube extends Feature2D<YoutubeRecord> {
   }
 
   onClick() {
-    if (this.isTwitch) {
-      window.open('https://twitch.tv/' + this.videoId, '_blank')
-    } else if (this.isYoutube && this.videoId) {
-      window.open('https://www.youtube.com/watch?v=' + this.videoId, '_blank')
-    } else if (this.url) {
-      window.open(this.url, '_blank')
+    const url = this.isTwitch ? 'https://twitch.tv/' + this.videoId : this.isYoutube && this.videoId ? 'https://www.youtube.com/watch?v=' + this.videoId : this.url
+    if (url) {
+      if (this.scene.activeCamera instanceof BABYLON.WebXRCamera) window.ui?.openLink(url)
+      else window.open(url, '_blank')
     }
     this.behaviours?.dispatch(this.uuid, 'click')
   }

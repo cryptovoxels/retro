@@ -117,6 +117,26 @@ it('locks the first direction, stops at an occupied block and cancels on grip', 
   expect(parcel.set).toHaveBeenCalledTimes(1)
 })
 
+it('can extend a new side face before the parcel mesh catches up', () => {
+  parcel.set.mockImplementation((cells: [number, number, number][], value: number) => {
+    for (const cell of cells) parcel.field.set(...cell, value)
+  })
+  pillar(-1)
+  const placed = () => scene.meshes.filter((m) => m.name === 'build-placed')
+  for (const x of [-0.75, -0.25]) {
+    target.set(x, 2.5, 2)
+    build.trigger(true)
+    build.trigger(false)
+  }
+  expect(parcel.set).toHaveBeenLastCalledWith([[9, 5, 13]], brick)
+  expect(placed()).toHaveLength(7)
+  build.undo()
+  expect(placed()).toHaveLength(6)
+  parcel.voxelMesh = parcel.voxelMesh.clone('rebuilt')
+  build.tick()
+  expect(placed()).toHaveLength(0)
+})
+
 it('samples an existing material and refuses stale, unauthorized or disconnected placements', () => {
   target.set(0, 0.25, 2)
   build.tick()
