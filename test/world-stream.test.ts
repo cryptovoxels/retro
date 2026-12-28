@@ -159,6 +159,36 @@ describe('WorldStream residency', () => {
 })
 
 describe('WorldStream scheduling', () => {
+  it('leaves more time per Quest frame and reduces distant streaming only under sustained load', async () => {
+    const worker = { nearbyLots: vi.fn(async () => []) }
+    stream.connect(grid, worker as any)
+    const controls = (window as any).connector.controls
+    controls.xr = { frames: { limited: false } }
+    const run = vi.fn(() => {
+      time += 0.5
+    })
+    stream.add(
+      parcel(
+        1,
+        Array.from({ length: 10 }, () => ({ run })),
+      ),
+    )
+    frame()
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(worker.nearbyLots).toHaveBeenLastCalledWith([0, 0, 0], 128)
+    await settle()
+    controls.xr.frames.limited = true
+    time += 251
+    frame()
+    expect(worker.nearbyLots).toHaveBeenLastCalledWith([0, 0, 0], 48)
+    await settle()
+    delete controls.xr
+    time += 251
+    frame()
+    expect(worker.nearbyLots).toHaveBeenLastCalledWith([0, 0, 0], 128)
+    expect(run).toHaveBeenCalledTimes(8)
+  })
+
   it('uses available frame time, rather than a single item per frame', () => {
     let built = 0
     const steps = Array.from({ length: 10 }, () => ({

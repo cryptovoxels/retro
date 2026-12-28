@@ -242,10 +242,12 @@ export class WorldStream {
     if (!this.grid || !this.scene.activeCamera) return
     const now = performance.now()
     const position = cameraPosition(this.scene)
-    const distance = window.draw?.distance || LOAD_DISTANCE
+    const frames = window.connector?.controls?.xr?.frames
+    const requested = window.draw?.distance || LOAD_DISTANCE
+    const distance = frames?.limited ? Math.min(requested, 48) : requested
     if (distance !== this.drawDistance) {
+      this.radius = distance < this.drawDistance ? Math.min(this.radius, distance) : distance
       this.drawDistance = distance
-      this.radius = distance
     }
     if (now >= this.nextMeasure) {
       this.nextMeasure = now + 1000
@@ -261,9 +263,9 @@ export class WorldStream {
     const teleported = !!this.lastPosition && BABYLON.Vector3.Distance(position, this.lastPosition) > this.radius * 1.5
     this.lastPosition ??= position.clone()
     this.lastPosition.copyFrom(position)
-    const deadline = performance.now() + 2
-    const current = this.grid.currentOrNearestParcel()
-    const direction = this.scene.activeCamera.getForwardRay().direction
+    const deadline = performance.now() + (frames ? 1 : 2)
+    let direction: BABYLON.Vector3 | undefined
+    let current: Parcel | undefined
     const builds: Array<{ entry: Resident; priority: number }> = []
     const retiring: Resident[] = []
     const fetches: Resident[] = []
@@ -283,6 +285,10 @@ export class WorldStream {
         continue
       }
       if (entry.stage !== 'building') continue
+      if (!direction) {
+        current = this.grid.currentOrNearestParcel()
+        direction = this.scene.activeCamera.getForwardRay().direction
+      }
       // Preview records stay resident so flying back can resume their build.
       if (d > this.radius && entry.parcel !== current && this.grid.preview?.ids.has(entry.lot.id)) continue
       const dx = (entry.lot.x1 + entry.lot.x2) / 2 - position.x
