@@ -165,7 +165,7 @@ export default class GridSocket {
   private async worldPublishShardMessage(message: GridShardMessage): Promise<void> {
     if (message.type === 'patchCreate') {
       this.patches.add(message.payload.parcelId, message.payload.patch)
-    } else if (message.type === 'patchStateCreate') {
+    } else if (message.type === 'patchStateCreate' && !message.payload.patch.__mop) {
       // Queue only changed features. Replaying a whole parcel can erase a newer signature.
       const { parcelId, patch } = message.payload
       this.pendingState.set(parcelId, Object.assign(this.pendingState.get(parcelId) || {}, patch))
