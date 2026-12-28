@@ -119,6 +119,31 @@ test('XR cuts distant static detail but keeps terrain, moving meshes and instanc
   expect(selected()).toEqual(expect.arrayContaining([terrain, moving, source]))
 })
 
+test('XR measures detail from the headset and never refreshes between eyes', () => {
+  camera.rigParent = new BABYLON.WebXRCamera('head', scene, new BABYLON.WebXRSessionManager(scene))
+  const now = vi.spyOn(performance, 'now').mockReturnValue(0)
+  // The unit box is just inside the cutoff from the head, outside from the left eye.
+  const edge = box(12.85)
+  ;(edge as any).feature = {}
+  meshCandidates(scene)
+  camera.position.set(0.03, 0, 0)
+  scene.updateTransformMatrix(true)
+  expect(selected()).toContain(edge)
+  now.mockReturnValue(251)
+  camera.position.x = -0.03
+  scene.updateTransformMatrix(true)
+  expect(selected()).toContain(edge)
+
+  camera.rigParent.position.x = -1
+  now.mockReturnValue(500)
+  expect(selected()).toContain(edge)
+  now.mockReturnValue(502)
+  const right = vi.spyOn(camera, 'isRightCamera', 'get').mockReturnValue(true)
+  expect(selected()).toContain(edge)
+  right.mockReturnValue(false)
+  expect(selected()).not.toContain(edge)
+})
+
 test('XR refreshes cached detail after movement and immediately drops disposed meshes', () => {
   camera.rigParent = Object.create(BABYLON.WebXRCamera.prototype)
   const now = vi.spyOn(performance, 'now').mockReturnValue(0)

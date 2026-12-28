@@ -138,7 +138,6 @@ export default class XROverlay {
     const autoClear = this.scene.autoClear
     const clearDepth = this.scene.autoClearDepthAndStencil
     this.webXR.baseExperience.onStateChangedObservable.add((state) => {
-      this.floorSnapPending = state === BABYLON.WebXRState.IN_XR
       if (state === BABYLON.WebXRState.IN_XR) {
         // XR eye textures need fresh depth; the flat renderer disables clearing.
         this.scene.autoClear = true
@@ -607,7 +606,8 @@ export default class XROverlay {
       pickResult = this.scene.pickWithRay(ray, floor)
     }
     if (!pickResult?.hit || !pickResult.pickedPoint) return false
-    camera.position.y = pickResult.pickedPoint.y + xrHeight(camera)
+    // Babylon adds tracked height on the first frame. Only late floor snaps need it here.
+    camera.position.y = pickResult.pickedPoint.y + (this.entered ? xrHeight(camera) : 0)
     return true
   }
 
