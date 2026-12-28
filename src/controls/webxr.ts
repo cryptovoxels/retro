@@ -268,7 +268,7 @@ export default class XROverlay {
       title: build ? 'building' : 'getting around',
       subtitle: 'Click the left stick to show or hide controls',
       text: build
-        ? 'Stand on a parcel you can edit.\nHold left grip to open the block tray.\nPoint and pull the right trigger to choose.\nRelease left grip to build.\n\nRight trigger    place a block or drag a row\nRight grip       copy a block or cancel a row\nX                undo\nLeft grip        tools and exit build'
+        ? 'Stand on a parcel you can edit.\nHold left grip for tools or to exit build.\nRight trigger to choose. Release left grip.\n\nBlocks     trigger to draw, grip to copy\nMy NFTs    pick a piece, aim at a wall\nMove art   hold trigger on an image or NFT\n           spread both grips to resize\nRelease trigger to place. X cancels or undoes.'
         : 'Left stick       walk or steer\nRight stick      turn gently or quickly\nPush it forward  aim, then release to teleport\nA / B            fly up / down\nY                switch walking speed\nTrigger          inspect art and links\nX                get in or out of a ride\n\nTeleport onto a ride to drive it.',
       action: { label: build ? 'movement' : 'building', run: () => this.guide(!build) },
     })
@@ -305,6 +305,7 @@ export default class XROverlay {
   }
 
   private buildMenu(left: BABYLON.WebXRInputSource, open: boolean) {
+    if (this.build?.holding || (!open && !this.build?.tray.mesh.isEnabled())) return
     this.closePanel()
     if (!open) {
       if (!this.build?.tray.active) return this.stopBuild()
