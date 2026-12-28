@@ -1,5 +1,6 @@
 import { defaultColors } from '../../common/content/blocks'
 import { imageUrlViaProxy } from '../utils/helpers'
+import XRViewer from './xr-viewer'
 
 const [white, grey, black, , , mint] = defaultColors
 
@@ -8,6 +9,8 @@ export type XRCard = {
   subtitle?: string
   text?: string
   image?: string
+  nft?: boolean
+  fallback?: BABYLON.BaseTexture | null
   action?: { label: string; run: () => void }
 }
 
@@ -37,7 +40,15 @@ export default class XRPanel {
   private page = 0
   private lines: string[]
   private pages: number
-  private count: number
+  readonly viewer?: XRViewer
+
+  private get focus() {
+    return !!this.viewer && !this.page
+  }
+
+  private get count() {
+    return this.focus ? 3 : 1 + Number(this.pages > 1) + Number(!!this.card.action)
+  }
 
   constructor(
     camera: BABYLON.WebXRCamera,
@@ -55,9 +66,9 @@ export default class XRPanel {
     this.mesh.position.copyFrom(camera.getFrontPosition(1.6))
     this.mesh.rotationQuaternion = camera.rotationQuaternion.clone()
     this.mesh.computeWorldMatrix(true)
-    this.lines = wrap(card.text || '', card.image ? 26 : 54)
-    this.pages = Math.ceil(this.lines.length / 9)
-    this.count = 1 + Number(this.pages > 1) + Number(!!card.action)
+    if (card.nft && (card.image || card.fallback?.isReady())) this.viewer = new XRViewer(this.mesh, camera)
+    this.lines = wrap(card.text || '', card.image && !this.viewer ? 26 : 54)
+    this.pages = Math.ceil(this.lines.length / 9) + Number(!!this.viewer)
     // Move a small underline on hover instead of uploading the 4 MB artwork canvas.
     const ink = new BABYLON.StandardMaterial('xr-hover', scene)
     ink.disableLighting = true
@@ -71,24 +82,28 @@ export default class XRPanel {
     if (card.image) {
       const url = card.image
       const remote = /^https?:\/\//i.test(url) && !url.startsWith(location.origin + '/')
-      const preview = imageUrlViaProxy(url, 768, 768)
+      const size = this.viewer ? 1536 : 768
+      const preview = imageUrlViaProxy(url, size, size)
       this.image.crossOrigin = 'anonymous'
       this.image.decoding = 'async'
       this.image.onload = async () => {
         try {
           await this.image.decode()
         } catch {}
-        if (!this.mesh.isDisposed()) this.draw()
+        if (this.mesh.isDisposed()) return
+        this.viewer?.load(this.image)
+        this.draw()
       }
       this.image.onerror = () => {
         this.image.onerror = () => {
           this.status = 'Artwork unavailable'
+          if (card.fallback?.isReady()) this.viewer?.load(card.fallback)
           this.draw()
         }
         this.image.src = remote ? url : preview
       }
       this.image.src = remote ? preview : url
-    }
+    } else if (card.fallback?.isReady()) this.viewer?.load(card.fallback)
     this.draw()
   }
 
@@ -99,7 +114,8 @@ export default class XRPanel {
   aim(controller: BABYLON.WebXRInputSource) {
     controller.getWorldPointerRayToRef(this.ray)
     const uv = this.ray.intersectsMesh(this.mesh).getTextureCoordinates()
-    const i = uv && uv.y >= 0.04 && uv.y <= 0.2 ? Math.min(this.count - 1, Math.floor(uv.x * this.count)) : -1
+    const v = uv && uv.y * this.mesh.scaling.y
+    const i = uv && v && v >= 0.04 && v <= 0.2 && !this.viewer?.held ? Math.min(this.count - 1, Math.floor(uv.x * this.count)) : -1
     if (i === this.hover) return
     this.hover = i
     this.marker.isVisible = i >= 0
@@ -109,6 +125,7 @@ export default class XRPanel {
   choose() {
     if (this.hover < 0) return
     if (this.hover === 1 && this.pages > 1) return this.next()
+    if (this.focus && this.hover === 2) return this.viewer!.reset()
     this.close()
     if (this.hover) this.card.action?.run()
   }
@@ -121,7 +138,19 @@ export default class XRPanel {
 
   private draw() {
     const ctx = this.texture.getContext() as CanvasRenderingContext2D
-    const { title, subtitle, image, action } = this.card
+    const { title, subtitle, action } = this.card
+    const image = !this.viewer && this.card.image
+    if (this.viewer) {
+      this.viewer.show(this.focus)
+      // Keep just the control strip below the artwork. UV picking uses the same crop.
+      const crop = this.focus ? 0.275 : 1
+      this.texture.vScale = this.mesh.scaling.y = crop
+      this.marker.scaling.y = 1 / crop
+      this.marker.position.y = -0.46875 + 0.047 / crop
+      this.marker.isVisible = false
+      this.hover = -1
+      this.mesh.computeWorldMatrix(true)
+    }
     const x = image ? 656 : 48
     const width = 1232 - x
     ctx.fillStyle = black
@@ -146,10 +175,19 @@ export default class XRPanel {
     ctx.fillText(subtitle || '', x, 140, width)
     ctx.fillStyle = white
     ctx.font = '36px monospace'
-    this.lines.slice(this.page * 9, this.page * 9 + 9).forEach((line, i) => ctx.fillText(line, x, 212 + i * 48, width))
+    const start = (this.page - Number(!!this.viewer)) * 9
+    if (this.focus) {
+      ctx.textAlign = 'center'
+      ctx.fillStyle = mint
+      ctx.fillText(this.viewer?.ready ? 'Grip to move   /   Hold both grips + spread to zoom' : this.status, 640, 611, 1200)
+    } else this.lines.slice(start, start + 9).forEach((line, i) => ctx.fillText(line, x, 212 + i * 48, width))
     const labels = ['X  close']
-    if (this.pages > 1) labels.push('Y  next ' + (this.page + 1) + '/' + this.pages)
-    if (action) labels.push(action.label)
+    if (this.focus) labels.push('Y  details', 'Reset')
+    else {
+      if (this.viewer) labels.push(this.page === this.pages - 1 ? 'Y  art' : 'Y  next ' + this.page + '/' + (this.pages - 1))
+      else if (this.pages > 1) labels.push('Y  next ' + (this.page + 1) + '/' + this.pages)
+      if (action) labels.push(action.label)
+    }
     ctx.textAlign = 'center'
     ctx.font = 'bold 42px monospace'
     const w = 1280 / this.count
@@ -166,6 +204,7 @@ export default class XRPanel {
 
   dispose() {
     this.image.onload = this.image.onerror = null
+    this.viewer?.dispose()
     this.mesh.dispose(false, true)
   }
 }
