@@ -1,6 +1,7 @@
 import { decodeCoords } from '../common/helpers/utils'
 import { cameraPosition } from './utils/camera'
 import { markLoaded } from './utils/loading-done'
+import { watchMop } from './controls/mop-wall'
 import Parcel from './parcel'
 import { wantsIsolate } from '../common/helpers/detector'
 import { sortBy, throttle } from 'lodash'
@@ -664,6 +665,7 @@ export default class Grid extends SocketClient {
   }
 
   private handleStatePatch(message: PatchStateMessage) {
+    if (message.patch.__mop) return this.withParcel(message.parcelId, (parcel) => watchMop(parcel, message.patch.__mop))
     this.withParcel(message.parcelId, (parcel) => parcel.receiveStatePatch(message.patch))
   }
 

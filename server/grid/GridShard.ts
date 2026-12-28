@@ -27,6 +27,9 @@ type StatefulGridClient = GridClient & {
   parcelSubscriptions: Set<number>
   lastSeen: number
   sandboxCheckpoints: Set<number>
+  editable: Set<number>
+  lastMop: number
+  mopParcel?: number
 }
 
 export default class GridShard {
@@ -102,6 +105,7 @@ export default class GridShard {
         this.handlePatch(statefulClient, message)
         break
       case 'patch-state':
+        if (message.patch?.__mop !== undefined) return this.mop(statefulClient, message)
         this.handlePatchState(statefulClient, message).catch((err) => {
           log.error('Could not save parcel state', err)
           client.send({ type: 'patch-error', parcelId: message.parcelId, patch: {}, error: 'Could not save. Please try again.' })
@@ -125,6 +129,8 @@ export default class GridShard {
       ...client,
       parcelSubscriptions: new Set(),
       sandboxCheckpoints: new Set(),
+      editable: new Set(),
+      lastMop: -Infinity,
       lastSeen: performance.now(),
     }
 
@@ -266,12 +272,15 @@ export default class GridShard {
       }
     } else {
       client.parcelSubscriptions.delete(msg.parcelId)
+      client.editable.delete(msg.parcelId)
       this.clientsByParcelId.get(msg.parcelId)?.delete(client.id)
     }
   }
 
   private async sendAuth(parcel: ParcelAuthRef, client: StatefulGridClient) {
     const auth = await this.authParcel(parcel, client.user)
+    if (auth && !client.user?.suspended && client.parcelSubscriptions.has(parcel.id)) client.editable.add(parcel.id)
+    else client.editable.delete(parcel.id)
 
     const parcelAuthMsg: ParcelAuthMessage = {
       type: 'parcel-auth',
@@ -280,6 +289,24 @@ export default class GridShard {
       auth,
     }
     client.send(parcelAuthMsg)
+  }
+
+  private mop(client: StatefulGridClient, { parcelId, patch }: PatchStateMessage) {
+    if (!client.editable.has(parcelId)) return
+    const now = performance.now()
+    const { ink, pose } = patch.__mop || {}
+    // A 128px two-bit alpha mask fits in a single 8k grid notification.
+    if (ink === '') {
+      if (client.mopParcel !== parcelId) return
+      client.mopParcel = undefined
+    } else {
+      if (now - client.lastMop < 120 || typeof ink !== 'string' || ink.length !== 5464 || !/^[A-Za-z0-9+/]+==$/.test(ink)) return
+      if (!Array.isArray(pose) || pose.length !== 6 || !pose.every(Number.isFinite) || pose[4] <= 0 || pose[4] > 2 || pose[5] <= 0 || pose[5] > 2) return
+      client.lastMop = now
+      client.mopParcel = parcelId
+    }
+    const preview = { sender: client.id, ink, pose: ink ? pose : null }
+    void this.publishShardMessage({ type: 'patchStateCreate', payload: { parcelId, sender: client.id, patch: { __mop: preview } } })
   }
 
   private async handlePatch(client: StatefulGridClient, msg: PatchMessage) {

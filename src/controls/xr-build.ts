@@ -1,7 +1,9 @@
 import type Parcel from '../parcel'
+import { uploadMedia } from '../../common/helpers/upload-media'
 import { VoxelSize } from '../../common/voxels/constants'
 import BuildTray from './build-tray'
 import XRArt, { type ArtEdit, pickArt } from './xr-art'
+import XRMop from './xr-mop'
 import type Feature from '../features/feature'
 
 type Cell = [number, number, number]
@@ -16,6 +18,7 @@ export default class XRBuild {
   private copies: BABYLON.InstancedMesh[] = []
   private history: (Stroke | ArtEdit)[] = []
   private art?: XRArt
+  private mop?: XRMop
   private target?: Feature
   private saving = false
   private pending: BABYLON.AbstractMesh[] = []
@@ -109,6 +112,10 @@ export default class XRBuild {
 
   menu(open: boolean) {
     this.cancel()
+    if (open) {
+      this.mop?.hide()
+      if (!this.saving) this.tray.tag = this.mop?.marked ? 'save tag' : ''
+    }
     this.tray.mesh.setEnabled(open)
     if (open) this.tray.draw()
     else if (this.tray.tab === 'my NFTs') {
@@ -124,6 +131,7 @@ export default class XRBuild {
   }
 
   cancel() {
+    this.mop?.stop()
     this.art?.dispose()
     this.art = this.target = undefined
     this.drawing = this.valid = false
@@ -236,11 +244,21 @@ export default class XRBuild {
   }
 
   tick() {
+    this.mop?.broadcast()
     if (this.pending.length && this.surface !== this.parcel.voxelMesh) this.clearCells()
     this.right.getWorldPointerRayToRef(this.ray)
     this.ray.length = 20
     const { direction, origin } = this.ray
     const menu = this.tray.mesh.isEnabled()
+    this.beam.isVisible = menu || this.tray.tab !== 'mop'
+    if (!this.beam.isVisible) {
+      this.ray.length = 0.14
+      if (this.saving) return 'saving tag...'
+      this.mop ??= new XRMop(this.parcel, this.right)
+      const hit = this.surfaceHit()
+      this.mop.tick(hit.pickedMesh === this.parcel.glassMesh ? null : hit, this.ray)
+      return this.hint
+    }
     if (menu) {
       this.tray.mesh.position.copyFrom(this.left.pointer.absolutePosition).y += 0.21
       this.tray.mesh.computeWorldMatrix(true)
@@ -257,9 +275,14 @@ export default class XRBuild {
 
   trigger(pressed: boolean) {
     if (this.saving) return
+    if (!this.tray.mesh.isEnabled() && this.tray.tab === 'mop') return
     if (pressed) {
       this.tick()
       if (this.tray.mesh.isEnabled()) {
+        if (this.tray.save) {
+          if (this.mop?.marked) void this.saveTag(this.mop)
+          return
+        }
         if (this.tray.choose()) {
           this.material()
           this.feedback('build.select')
@@ -292,6 +315,55 @@ export default class XRBuild {
     this.parcel.set(cells, block)
     this.showCells(cells)
     this.remember({ cells, block })
+  }
+
+  private async saveTag(mop: XRMop) {
+    const parcel = this.parcel
+    const status = (text: string) => {
+      if (this.mop !== mop) return
+      this.hint = this.tray.tag = text
+      if (this.tray.mesh.isEnabled()) this.tray.draw()
+    }
+    if (!this.writable()) return status('cannot edit this parcel')
+    if (!window.user?.wallet) return status('sign in at voxels.com/pair')
+    if (!parcel.budget.hasBudgetFor('image')) return status('image limit reached')
+    this.saving = true
+    status('saving tag...')
+    try {
+      const { canvas, pose } = mop.image()
+      const [x, y, z, yaw, w, h] = pose
+      parcel.syncWorldBounds()
+      const center = new BABYLON.Vector3(x, y, z).addInPlace(parcel.transform.position)
+      const half = new BABYLON.Vector3((Math.cos(yaw) * w) / 2, h / 2, (-Math.sin(yaw) * w) / 2)
+      if (!parcel.featureBounds.intersectsPoint(center.add(half)) || !parcel.featureBounds.intersectsPoint(center.subtract(half))) return status('outside parcel bounds')
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+      if (!blob || this.mop !== mop || !this.writable()) return status('save failed - retry')
+      const result = await uploadMedia(new File([blob], 'tag.png', { type: 'image/png' }))
+      if (!result.success || this.mop !== mop || !this.writable()) return status('save failed - retry')
+      const feature = await parcel.createFeature({
+        type: 'image',
+        url: result.location,
+        position: [x, y, z],
+        rotation: [0, yaw, 0],
+        scale: [w, h, 0],
+        transparent: true,
+        stretch: true,
+        blendMode: 'Combine',
+        wrapMode: 'Clamp',
+      })
+      if (feature.disposed || this.mop !== mop || !this.writable()) {
+        if (!feature.disposed) parcel.destroyFeature(feature)
+        return status('save failed - retry')
+      }
+      feature.sendToServer()
+      this.remember({ feature, saved: JSON.stringify(feature.description) })
+      mop.clear()
+      status('tag saved')
+    } catch {
+      status('save failed - retry')
+    } finally {
+      this.saving = false
+    }
   }
 
   private remember(edit: Stroke | ArtEdit) {
@@ -345,6 +417,12 @@ export default class XRBuild {
 
   undo() {
     if (this.saving) return
+    if (this.tray.tab === 'mop') {
+      this.mop?.clear()
+      this.tray.tag = this.hint = ''
+      if (this.tray.mesh.isEnabled()) this.tray.draw()
+      return
+    }
     if (this.drawing || this.art) return this.cancel()
     if (!this.writable()) return
     const stroke = this.history.pop()
@@ -366,6 +444,8 @@ export default class XRBuild {
 
   dispose() {
     this.cancel()
+    this.mop?.dispose()
+    this.mop = undefined
     this.clearCells()
     this.tray.dispose()
     this.beam.dispose(false, true)

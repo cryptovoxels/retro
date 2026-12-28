@@ -3,6 +3,10 @@ import ndarray from 'ndarray'
 import XRBuild from '../src/controls/xr-build'
 import { bakeLightmap } from '../src/monoworker/lightmap'
 import { getBlockId } from '../common/content/blocks'
+import { uploadMedia } from '../common/helpers/upload-media'
+import { watchMop } from '../src/controls/mop-wall'
+
+vi.mock('../common/helpers/upload-media', () => ({ uploadMedia: vi.fn() }))
 
 const floor = getBlockId(0, 0)
 const brick = getBlockId(4, 0)
@@ -11,6 +15,9 @@ let scene: BABYLON.Scene
 let build: XRBuild
 let parcel: any
 let spread = 0
+let pressure = 0
+let controller: BABYLON.Mesh
+const hand = BABYLON.Vector3.Zero()
 
 beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillRect() {}, fillText() {}, strokeRect() {} } as any)
@@ -32,27 +39,29 @@ beforeEach(() => {
   rebuild()
   parcel = {
     id: 1,
+    scene,
+    featuresActive: true,
+    budget: { hasBudgetFor: () => true },
     canEdit: true,
     field,
     voxelMesh: mesh,
-    grid: { isOpen: true },
+    grid: { isOpen: true, patchParcelState: vi.fn() },
     set: vi.fn((cells: [number, number, number][], value: number) => {
       cells.forEach((cell) => field.set(...cell, value))
       rebuild()
     }),
   }
   spread = 0
-  const motionController = { getComponentOfType: () => ({ pressed: !!spread }), pulse: async () => true }
+  hand.set(0.32, 1.42, -2.2)
+  pressure = 0
+  controller = new BABYLON.Mesh('controller', scene)
+  const motionController = { rootMesh: controller, getMainComponent: () => ({ value: pressure }), getComponentOfType: () => ({ pressed: !!spread }), pulse: async () => true }
   const left = { motionController, pointer: { absolutePosition: BABYLON.Vector3.Zero() } }
   const right = {
     motionController,
-    pointer: {
-      get absolutePosition() {
-        return new BABYLON.Vector3(spread, 0, 0)
-      },
-    },
+    pointer: Object.defineProperty(new BABYLON.TransformNode('pointer', scene), 'absolutePosition', { get: () => new BABYLON.Vector3(spread, 0, 0) }),
     getWorldPointerRayToRef(ray: BABYLON.Ray) {
-      ray.origin.set(0.32, 1.42, -2.2)
+      ray.origin.copyFrom(hand)
       ray.direction.copyFrom(target).subtractInPlace(ray.origin).normalize()
     },
   }
@@ -193,6 +202,143 @@ function artwork(type = 'image') {
   target.set(0, 1.5, 2)
   return feature
 }
+
+function startMop() {
+  const feature = artwork()
+  const strokes: number[][] = []
+  const ctx = {
+    createLinearGradient: () => ({ addColorStop() {} }),
+    setTransform() {},
+    resetTransform() {},
+    arc() {},
+    fill() {},
+    drawImage() {},
+    getImageData: () => ({ data: new Uint8ClampedArray(128 * 128 * 4).fill(255) }),
+    fillRect() {},
+    fillText() {},
+    clearRect: vi.fn(),
+    beginPath() {},
+    stroke() {},
+    moveTo(x: number, y: number) {
+      strokes.push([x, y, this.globalAlpha])
+    },
+    lineTo(x: number, y: number) {
+      strokes[strokes.length - 1].push(x, y)
+    },
+    globalAlpha: 1,
+  }
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(ctx as any)
+  vi.spyOn(scene.getEngine(), 'getDeltaTime').mockReturnValue(10)
+  build.tray.tab = 'mop'
+  hand.set(0, 1.5, 1.88)
+  return { strokes, feature }
+}
+
+it('writes only on contact, keeps ink running after lift and restores the controller', () => {
+  const { strokes } = startMop()
+  pressure = 1
+  build.menu(false)
+  build.tick()
+  expect(controller.isEnabled()).toBe(false)
+  expect(strokes).toHaveLength(0)
+  pressure = 0
+  build.tick()
+  pressure = 0.2
+  hand.z = 1.75
+  build.tick()
+  expect(strokes).toHaveLength(0)
+  hand.z = 1.88
+  build.tick()
+  const plane = scene.getMeshByName('mop-ink')!
+  expect(plane.position.z).toBeCloseTo(2)
+  pressure = 1
+  build.tick()
+  expect(strokes[1][2]).toBeGreaterThan(strokes[0][2])
+  target.x = hand.x = 0.5
+  build.tick()
+  expect(strokes[2]).toMatchObject([512, 512, expect.any(Number), 768, 512])
+  pressure = 0
+  build.tick()
+  strokes.length = 0
+  target.x = hand.x = -0.5
+  pressure = 1
+  for (let i = 0; i < 25; i++) build.tick()
+  expect(strokes[0][0]).toBe(256)
+  hand.z = 1.75
+  strokes.length = 0
+  build.tick()
+  const drips = strokes.length
+  expect(drips).toBeGreaterThan(0)
+  expect(strokes[0][4]).toBeGreaterThan(strokes[0][1])
+  build.undo()
+  build.tick()
+  expect(plane.isVisible).toBe(false)
+  expect(strokes).toHaveLength(drips)
+  build.menu(true)
+  expect(controller.isEnabled()).toBe(true)
+  expect(parcel.set).not.toHaveBeenCalled()
+})
+
+it('keeps the ink on upload failure, then saves one cropped transparent wall image and clears the preview', async () => {
+  vi.stubGlobal('user', { wallet: '0xabc' })
+  const { feature } = startMop()
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb) => cb(new Blob(['ink'], { type: 'image/png' })))
+  vi.mocked(uploadMedia).mockResolvedValueOnce({ success: false, error: 'offline' }).mockResolvedValue({ success: true, location: 'ugc://tag.png' })
+  parcel.createFeature = vi.fn(async () => feature)
+  build.tick()
+  pressure = 1
+  build.tick()
+  target.x = hand.x = 0.5
+  build.tick()
+  pressure = 0
+  build.tick()
+  build.menu(true)
+  vi.spyOn(build.tray, 'aim').mockReturnValue(1)
+  vi.spyOn(build.tray, 'save', 'get').mockReturnValue(true)
+  build.trigger(true)
+  await vi.waitFor(() => expect(build.tray.tag).toContain('retry'))
+  expect(parcel.createFeature).not.toHaveBeenCalled()
+  build.trigger(true)
+  build.trigger(true)
+  await vi.waitFor(() => expect(feature.sendToServer).toHaveBeenCalledTimes(1))
+  expect(parcel.createFeature).toHaveBeenCalledTimes(1)
+  expect(parcel.createFeature).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: 'image',
+      url: 'ugc://tag.png',
+      transparent: true,
+      stretch: true,
+      wrapMode: 'Clamp',
+      blendMode: 'Combine',
+      position: [-0.75, 1.5, expect.closeTo(1.997)],
+      scale: [304 / 512, 48 / 512, 0],
+    }),
+  )
+  expect(parcel.grid.patchParcelState).toHaveBeenLastCalledWith(1, { __mop: { ink: '' } })
+})
+
+it('shows a live ink mask without a feature and expires a lost connection', () => {
+  vi.useFakeTimers()
+  try {
+    startMop()
+    build.tick()
+    pressure = 1
+    build.tick()
+    build.tick()
+    const data = parcel.grid.patchParcelState.mock.calls[0][1].__mop
+    const pixels = new Uint8ClampedArray(128 * 128 * 4)
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue({ createImageData: () => ({ data: pixels }), putImageData() {} } as any)
+    parcel.transform = new BABYLON.TransformNode('parcel', scene)
+    watchMop(parcel, { ...data, sender: 'writer' })
+    const preview = scene.meshes.find((mesh) => mesh.parent === parcel.transform)!
+    expect(preview.isPickable).toBe(false)
+    expect(pixels[3]).toBe(255)
+    vi.advanceTimersByTime(13000)
+    expect(preview.isDisposed()).toBe(true)
+  } finally {
+    vi.useRealTimers()
+  }
+})
 
 it.each(['image', 'nft-image'])('moves and resizes a %s without writing until release, then undoes', async (type) => {
   const feature = artwork(type)

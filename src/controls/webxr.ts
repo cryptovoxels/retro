@@ -426,7 +426,7 @@ export default class XROverlay {
         this.buildHint = 'building unavailable - check access'
         this.buildUntil = now + 4000
       } else {
-        if (this.xrTeleportation?.teleportationTargetMesh?.isVisible) this.build.cancel()
+        if (this.panel || this.xrTeleportation?.teleportationTargetMesh?.isVisible) this.build.cancel()
         const hint = this.build.tick()
         if (hint !== this.buildHint) this.buildUntil = now + 2000
         this.buildHint = hint

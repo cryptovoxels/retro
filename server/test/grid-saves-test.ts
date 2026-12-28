@@ -4,8 +4,48 @@ import { afterEach, expect, it, vi } from 'vitest'
 import GridSocket from '../grid/GridSocket'
 import Parcel from '../parcel'
 
-vi.mock('../auth-parcel', () => ({ default: async () => 'Owner' }))
+vi.mock('../auth-parcel', () => ({ default: async (parcel: Parcel) => (parcel.id === 7 ? false : 'Owner') }))
 vi.mock('../pg', () => ({ default: { query: vi.fn().mockResolvedValue({ rows: [] }) } }))
+
+it('relays live ink only to parcel subscribers without saving the preview', async () => {
+  vi.useFakeTimers()
+  const grid = new GridSocket(createServer(), '/grid', async () => null, {
+    publish: (message) => (grid as any).worldGridShard.handleShardMessage(message),
+    subscribe() {},
+  })
+  vi.spyOn(Parcel, 'loadRef').mockImplementation(async (id) => new Parcel({ id }))
+  vi.spyOn(Parcel, 'getState').mockResolvedValue({})
+  const save = vi.spyOn(Parcel, 'patchState')
+  function connect(id: number) {
+    const ws = Object.assign(new EventEmitter(), { readyState: 1, send: vi.fn() })
+    ;(grid as any).wss.emit('connection', ws, {})
+    ws.emit('message', JSON.stringify({ type: 'subscription', parcelId: id, subscribed: true }))
+    return ws
+  }
+  const writer = connect(42)
+  const viewer = connect(42)
+  const other = connect(7)
+  const readonly = connect(7)
+  await vi.advanceTimersByTimeAsync(200)
+  for (const ws of [writer, viewer, other]) ws.send.mockClear()
+  const ink = Buffer.alloc(4096).toString('base64')
+  const preview = (data: string, parcelId = 42) => JSON.stringify({ type: 'patch-state', parcelId, patch: { __mop: { ink: data, pose: [1, 2, 3, 0, 1, 1] } } })
+  other.emit('message', preview(ink))
+  readonly.send.mockClear()
+  other.emit('message', preview(ink, 7))
+  expect(readonly.send).not.toHaveBeenCalled()
+  writer.emit('message', preview(ink + ink))
+  writer.emit('message', preview(ink))
+  writer.emit('message', preview(ink))
+  expect(viewer.send).toHaveBeenCalledTimes(1)
+  expect(JSON.parse(viewer.send.mock.calls[0][0]).patch.__mop.ink).toBe(ink)
+  expect(writer.send).not.toHaveBeenCalled()
+  expect(other.send).not.toHaveBeenCalled()
+  writer.emit('message', preview(''))
+  expect(viewer.send).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(2100)
+  expect(save).not.toHaveBeenCalled()
+})
 
 afterEach(() => {
   vi.restoreAllMocks()
