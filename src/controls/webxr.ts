@@ -1,12 +1,13 @@
 import Controls from './controls'
 import XRBuild from './xr-build'
+import XRFrames from './xr-frames'
 import XRPanel, { XRCard } from './xr-panel'
 import { defaultColors } from '../../common/content/blocks'
 import Snackbar from '../../web/src/components/snackbar'
 import { PanelType } from '../../web/src/components/panel'
 import { EYE } from './utils/player-body'
 import { xrHeight } from '../utils/camera'
-import { wantsGateway } from '../../common/helpers/detector'
+import { isOculusQuest, wantsGateway } from '../../common/helpers/detector'
 import { getWorldTerrain, worldSceneEvents, worldSceneLoaded } from '../init/world-scene'
 
 const MOVE_SPEED = 3.5
@@ -34,6 +35,9 @@ export default class XROverlay {
   private turnRate = 0
   private turn = BABYLON.Quaternion.Identity()
   private panel?: XRPanel
+  private pickTime = -1
+  private rays: BABYLON.Ray[] = []
+  frames?: XRFrames
   private flyUp = false
   private flyDown = false
   /** floors may not be meshed when we enter XR - retry the height snap until the ray hits */
@@ -140,6 +144,8 @@ export default class XROverlay {
         this.scene.autoClear = true
         this.scene.autoClearDepthAndStencil = true
         this.entered = true
+        const manager = this.helper.sessionManager
+        if (isOculusQuest() && manager.sessionMode === 'immersive-vr') this.frames = new XRFrames(manager)
         this.controls.body.resetMotion()
         this.controls.flying = false
         this.syncBody()
@@ -156,6 +162,7 @@ export default class XROverlay {
         this.scene.autoClear = autoClear
         this.scene.autoClearDepthAndStencil = clearDepth
         this.entered = false
+        this.frames = undefined
         if (this.controls.vehicleFeature) this.controls.stopVehicle()
         // PlayerCamera.place() reads the body, so Babylon's camera-only exit copy is lost.
         this.syncBody()
@@ -263,10 +270,35 @@ export default class XROverlay {
     return this.entered && this.helper.state === BABYLON.WebXRState.IN_XR
   }
 
+  canPick(mesh: BABYLON.AbstractMesh) {
+    if (this.panel || this.build) return false
+    if (!this.webXR || !mesh.isWorldMatrixFrozen || mesh.hasThinInstances) return true
+    const hands = this.webXR.input.controllers
+    if (!hands.length) return true
+    // Babylon otherwise inverts every pickable mesh's matrix for each hand, even behind us.
+    const time = this.helper.sessionManager.currentTimestamp
+    if (time !== this.pickTime || hands.length !== this.rays.length) {
+      this.pickTime = time
+      this.rays.length = hands.length
+      for (let i = 0; i < hands.length; i++) {
+        const ray = (this.rays[i] ??= new BABYLON.Ray(BABYLON.Vector3.Zero(), BABYLON.Vector3.Forward()))
+        hands[i].getWorldPointerRayToRef(ray)
+      }
+    }
+    const { boundingBox: box, boundingSphere: sphere } = mesh.getBoundingInfo()
+    const reach = this.controls.MAX_PICK_DISTANCE + sphere.radiusWorld
+    for (let i = 0; i < this.rays.length; i++) {
+      const ray = this.rays[i]
+      if (BABYLON.Vector3.DistanceSquared(ray.origin, sphere.centerWorld) <= reach * reach && ray.intersectsBoxMinMax(box.minimumWorld, box.maximumWorld, 0.05)) return true
+    }
+    return false
+  }
+
   private guide(build: boolean) {
+    const rate = this.frames?.label
     this.review({
       title: build ? 'building' : 'getting around',
-      subtitle: 'Click the left stick to show or hide controls',
+      subtitle: rate ? 'Click left stick to close    ' + rate : 'Click the left stick to show or hide controls',
       text: build
         ? 'Stand on a parcel you can edit.\nHold left grip for tools or to exit build.\nRight trigger to choose. Release left grip.\n\nBlocks     trigger to draw, grip to copy\nMy NFTs    pick a piece, aim at a wall\nMove art   hold trigger on an image or NFT\n           spread both grips to resize\nRelease trigger to place. X cancels or undoes.'
         : 'Left stick       walk or steer\nRight stick      turn gently or quickly\nPush it forward  aim, then release to teleport\nA / B            fly up / down\nY                switch walking speed\nTrigger          inspect art and links\nX                get in or out of a ride\n\nTeleport onto a ride to drive it.',
@@ -358,6 +390,7 @@ export default class XROverlay {
 
   private tick = () => {
     if (!this.webXR || this.helper.state !== BABYLON.WebXRState.IN_XR) return
+    this.frames?.tick()
     const camera = this.helper.camera
     const height = xrHeight(camera)
     const dt = Math.min(0.05, this.scene.getEngine().getDeltaTime() / 1000 || 1 / 60)

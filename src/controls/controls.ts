@@ -755,6 +755,7 @@ export default abstract class Controls implements IControls {
       // Default checks that Bablyon performs
       mesh.isPickable &&
       mesh.isVisible &&
+      (!inXR || !this.xr || this.xr.canPick(mesh)) &&
       mesh.isReady() &&
       mesh.isEnabled() &&
       (inXR || mesh.enablePointerMoveEvents || this.scene.constantlyUpdateMeshUnderPointer || mesh._getActionManagerForTrigger() != null) &&

@@ -19,6 +19,7 @@ export default class BuildTray {
   private images: HTMLImageElement[] = []
   private page = 0
   private status = ''
+  private dirty = false
   tab: (typeof tabs)[number] = 'blocks'
   selected?: { nft: OpenSeaNFTV2Extended; image: HTMLImageElement }
   block = getBlockId(4, 0)
@@ -55,7 +56,7 @@ export default class BuildTray {
       else if (this.tab === 'my NFTs') index = this.status ? -1 : (uv.y > 0.5 ? 0 : 4) + (col >> 1)
       else index = 24
     }
-    if (this.hover !== index) {
+    if (this.hover !== index || this.dirty) {
       this.hover = index
       this.draw()
     }
@@ -113,14 +114,17 @@ export default class BuildTray {
     this.images = this.nfts.slice(this.page * pageSize, (this.page + 1) * pageSize).map((nft) => {
       const image = new Image()
       image.crossOrigin = 'anonymous'
-      const redraw = () => this.draw()
+      image.decoding = 'async'
+      const redraw = () => {
+        this.dirty = true
+      }
       image.onload = redraw
       image.onerror = () => {
         image.onerror = redraw
         if (nft.image_url?.startsWith('https://')) image.src = nft.image_url
         else redraw()
       }
-      image.src = imageUrlViaProxy(nft.image_url!, 256)
+      image.src = imageUrlViaProxy(nft.image_url!, 256, 256)
       return image
     })
   }
@@ -138,6 +142,7 @@ export default class BuildTray {
   }
 
   draw() {
+    this.dirty = false
     const ctx = this.texture.getContext() as CanvasRenderingContext2D
     ctx.fillStyle = black
     ctx.fillRect(0, 0, 1024, 640)

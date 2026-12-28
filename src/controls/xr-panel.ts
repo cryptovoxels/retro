@@ -28,6 +28,7 @@ function wrap(text: string, width: number) {
 
 export default class XRPanel {
   private mesh: BABYLON.Mesh
+  private marker: BABYLON.Mesh
   private texture: BABYLON.DynamicTexture
   private ray = new BABYLON.Ray(BABYLON.Vector3.Zero(), BABYLON.Vector3.Forward())
   private image = new Image()
@@ -57,18 +58,36 @@ export default class XRPanel {
     this.lines = wrap(card.text || '', card.image ? 26 : 54)
     this.pages = Math.ceil(this.lines.length / 9)
     this.count = 1 + Number(this.pages > 1) + Number(!!card.action)
+    // Move a small underline on hover instead of uploading the 4 MB artwork canvas.
+    const ink = new BABYLON.StandardMaterial('xr-hover', scene)
+    ink.disableLighting = true
+    ink.emissiveColor = BABYLON.Color3.FromHexString(mint)
+    this.marker = BABYLON.MeshBuilder.CreatePlane('xr-hover', { width: 1.5 / this.count - 0.04, height: 0.014 }, scene)
+    this.marker.material = ink
+    this.marker.parent = this.mesh
+    this.marker.position.set(0, -0.422, -0.002)
+    this.marker.renderingGroupId = this.mesh.renderingGroupId
+    this.marker.isPickable = this.marker.isVisible = false
     if (card.image) {
       const url = card.image
+      const remote = /^https?:\/\//i.test(url) && !url.startsWith(location.origin + '/')
+      const preview = imageUrlViaProxy(url, 768, 768)
       this.image.crossOrigin = 'anonymous'
-      this.image.onload = () => this.draw()
+      this.image.decoding = 'async'
+      this.image.onload = async () => {
+        try {
+          await this.image.decode()
+        } catch {}
+        if (!this.mesh.isDisposed()) this.draw()
+      }
       this.image.onerror = () => {
         this.image.onerror = () => {
           this.status = 'Artwork unavailable'
           this.draw()
         }
-        this.image.src = imageUrlViaProxy(url)
+        this.image.src = remote ? url : preview
       }
-      this.image.src = url
+      this.image.src = remote ? preview : url
     }
     this.draw()
   }
@@ -83,7 +102,8 @@ export default class XRPanel {
     const i = uv && uv.y >= 0.04 && uv.y <= 0.2 ? Math.min(this.count - 1, Math.floor(uv.x * this.count)) : -1
     if (i === this.hover) return
     this.hover = i
-    this.draw()
+    this.marker.isVisible = i >= 0
+    this.marker.position.x = ((i + 0.5) / this.count - 0.5) * 1.5
   }
 
   choose() {
@@ -134,13 +154,11 @@ export default class XRPanel {
     ctx.font = 'bold 42px monospace'
     const w = 1280 / this.count
     labels.forEach((label, i) => {
-      ctx.fillStyle = this.hover === i ? mint : grey
+      ctx.fillStyle = grey
       ctx.fillRect(i * w + 16, 640, w - 32, 128)
-      if (this.hover !== i) {
-        ctx.fillStyle = black
-        ctx.fillRect(i * w + 20, 644, w - 40, 120)
-      }
-      ctx.fillStyle = this.hover === i ? black : white
+      ctx.fillStyle = black
+      ctx.fillRect(i * w + 20, 644, w - 40, 120)
+      ctx.fillStyle = white
       ctx.fillText(label, (i + 0.5) * w, 704, w - 64)
     })
     this.texture.update()

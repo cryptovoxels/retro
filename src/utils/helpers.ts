@@ -175,8 +175,9 @@ export const limitAbsoluteValue = (value: number, maximumAbsolute = 25) => {
   }
 }
 
-export const imageUrlViaProxy = (url: string, width = 1024) => {
-  return `https://proxy.crvox.com/image/unsecure/rs:fill:${width}/plain/` + (url && isURL(url) ? url : `${process.env.ASSET_PATH}/images/no-image.png`)
+export const imageUrlViaProxy = (url: string, width = 1024, height?: number) => {
+  const resize = height ? `fit:${width}:${height}` : `fill:${width}`
+  return `https://proxy.crvox.com/image/unsecure/rs:${resize}/plain/` + (url && isURL(url) ? url : `${process.env.ASSET_PATH}/images/no-image.png`)
 }
 
 export const round = (value: number, dp: number) => {
