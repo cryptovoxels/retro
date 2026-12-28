@@ -84,6 +84,18 @@ it('pans in the viewing plane, resizes about the artwork and stays put across ha
   expect(dispose).not.toHaveBeenCalled()
 })
 
+it('lets Babylon decode the large NFT as a bitmap on WebGPU', () => {
+  const engine = scene.getEngine()
+  vi.spyOn(engine, 'isWebGPU', 'get').mockReturnValue(true)
+  const create = vi.spyOn(engine, 'createTexture')
+  const image = new Image()
+  image.src = '/art.jpg'
+  viewer.load(image)
+  const [url, , , , , , , buffer] = create.mock.calls[0]
+  expect(url).toBe(image.src)
+  expect(buffer).toBeNull()
+})
+
 it('preserves portrait proportions, caps zoom, and drops the grab when tracking pauses', () => {
   viewer.load(new BABYLON.DynamicTexture('portrait', { width: 256, height: 1024 }, scene))
   viewer.show(true)
