@@ -1,6 +1,8 @@
 import type Parcel from '../parcel'
 import { VoxelSize } from '../../common/voxels/constants'
 import BuildTray from './build-tray'
+import XRArt, { type ArtEdit, pickArt } from './xr-art'
+import type Feature from '../features/feature'
 
 type Cell = [number, number, number]
 type Stroke = { cells: Cell[]; block: number }
@@ -12,7 +14,10 @@ export default class XRBuild {
   private ghost: BABYLON.Mesh
   private uv: BABYLON.FloatArray
   private copies: BABYLON.InstancedMesh[] = []
-  private history: Stroke[] = []
+  private history: (Stroke | ArtEdit)[] = []
+  private art?: XRArt
+  private target?: Feature
+  private saving = false
   private pending: BABYLON.AbstractMesh[] = []
   private surface?: BABYLON.Mesh
   private origin = BABYLON.Vector3.Zero()
@@ -106,9 +111,21 @@ export default class XRBuild {
     this.cancel()
     this.tray.mesh.setEnabled(open)
     if (open) this.tray.draw()
+    else if (this.tray.tab === 'my NFTs') {
+      if (this.tray.selected) this.art = new XRArt(this.parcel, undefined, this.tray.selected)
+      this.tray.selected = undefined
+      this.tray.tab = 'move art'
+    }
+    if (!open && this.tray.tab === 'move art') this.hint = 'point at an image or NFT'
+  }
+
+  get holding() {
+    return !!this.art?.held
   }
 
   cancel() {
+    this.art?.dispose()
+    this.art = this.target = undefined
     this.drawing = this.valid = false
     this.cells = []
     this.ghost.isVisible = false
@@ -121,13 +138,9 @@ export default class XRBuild {
     return x >= 0 && y > 0 && z >= 0 && x < f.shape[0] && y < f.shape[1] && z < f.shape[2] && !f.get(x, y, z)
   }
 
-  private aim() {
-    const { voxelMesh, glassMesh, field } = this.parcel
-    this.sample = 0
-    this.valid = false
-    this.ghost.isVisible = false
-    if (!voxelMesh || !field) return 1
-    let hit = this.ray.intersectsMesh(voxelMesh)
+  private surfaceHit() {
+    const { voxelMesh, glassMesh } = this.parcel
+    let hit = this.ray.intersectsMesh(voxelMesh!)
     for (const mesh of this.pending) {
       const placed = this.ray.intersectsMesh(mesh)
       if (placed.hit && (!hit.hit || placed.distance < hit.distance)) hit = placed
@@ -135,6 +148,29 @@ export default class XRBuild {
     if (glassMesh) {
       const glass = this.ray.intersectsMesh(glassMesh)
       if (glass.hit && (!hit.hit || glass.distance < hit.distance)) hit = glass
+    }
+    return hit
+  }
+
+  private aim() {
+    const { voxelMesh, field } = this.parcel
+    this.sample = 0
+    this.valid = false
+    this.ghost.isVisible = false
+    if (!voxelMesh || !field) return 1
+    const hit = this.surfaceHit()
+    if (this.tray.tab !== 'blocks') {
+      if (this.art) {
+        const both = this.left.motionController?.getComponentOfType('squeeze')?.pressed && this.right.motionController?.getComponentOfType('squeeze')?.pressed
+        const span = both ? BABYLON.Vector3.Distance(this.left.pointer.absolutePosition, this.right.pointer.absolutePosition) : 0
+        const distance = this.art.aim(this.ray, hit, span)
+        this.hint = !this.art.valid ? 'outside parcel bounds' : !this.holding ? 'trigger to place NFT' : both ? 'spread hands to resize' : 'both grips to resize\nrelease trigger to place'
+        return distance
+      }
+      const { target, distance } = pickArt(this.parcel, this.ray, hit.hit ? hit.distance + 0.02 : this.ray.length)
+      if (this.target !== target) this.hint = target ? 'hold trigger to move' : ''
+      this.target = target
+      return target || hit.hit ? distance : 1
     }
     const point = hit.pickedPoint
     const n = hit.getNormal(true, false)
@@ -220,6 +256,7 @@ export default class XRBuild {
   }
 
   trigger(pressed: boolean) {
+    if (this.saving) return
     if (pressed) {
       this.tick()
       if (this.tray.mesh.isEnabled()) {
@@ -227,19 +264,26 @@ export default class XRBuild {
           this.material()
           this.feedback('build.select')
         }
+      } else if (this.tray.tab !== 'blocks') {
+        if (this.target && !this.art) this.art = new XRArt(this.parcel, this.target)
+        if (!this.art) return
+        this.art.grab(this.ray, this.beam.scaling.z)
+        this.tick()
+        this.feedback('build.select')
       } else if (this.valid) {
         const d = this.ray.direction
         this.plane = Math.abs(d.x) > Math.abs(d.z) ? 'x' : 'z'
         this.axis = null
         this.steps = 0
-        const last = this.history[this.history.length - 1]?.cells
-        this.snap = last?.length > 1 ? last[last.length - 1][1] - this.start[1] : 0
+        const last = this.history[this.history.length - 1]
+        this.snap = last && 'cells' in last && last.cells.length > 1 ? last.cells[last.cells.length - 1][1] - this.start[1] : 0
         this.cells = [[...this.start]]
         this.drawing = true
         this.feedback('build.extend')
       }
       return
     }
+    if (this.art?.held) return void this.place(this.art)
     if (!this.drawing) return
     const cells = this.cells
     this.cancel()
@@ -247,12 +291,37 @@ export default class XRBuild {
     const block = this.tray.block
     this.parcel.set(cells, block)
     this.showCells(cells)
-    this.history.push({ cells, block })
+    this.remember({ cells, block })
+  }
+
+  private remember(edit: Stroke | ArtEdit) {
+    this.history.push(edit)
     if (this.history.length > 32) this.history.shift()
     this.feedback('build.place')
   }
 
+  private async place(art: XRArt) {
+    this.saving = true
+    try {
+      const edit = await art.place(() => this.art === art && !!this.writable())
+      if (art !== this.art) return
+      this.cancel()
+      if (edit === null) return
+      if (!edit) this.hint = 'art not placed'
+      else {
+        this.remember(edit)
+        this.hint = 'placed - X to undo'
+      }
+    } catch {
+      this.cancel()
+      this.hint = 'could not place art'
+    } finally {
+      this.saving = false
+    }
+  }
+
   grip() {
+    if (this.tray.tab !== 'blocks') return
     if (this.drawing) return this.cancel()
     if (this.tray.mesh.isEnabled() || !this.sample || !(this.sample % 32)) return
     this.tray.block = this.sample
@@ -275,19 +344,28 @@ export default class XRBuild {
   }
 
   undo() {
-    if (this.drawing) return this.cancel()
+    if (this.saving) return
+    if (this.drawing || this.art) return this.cancel()
     if (!this.writable()) return
     const stroke = this.history.pop()
     if (!stroke) return
-    this.clearCells(stroke.cells.length)
-    const cells = stroke.cells.filter((cell) => this.parcel.field!.get(...cell) === stroke.block)
-    if (!cells.length) return
-    this.parcel.set(cells, 0)
+    if ('feature' in stroke) {
+      const { feature, before, saved } = stroke
+      if (feature.disposed || JSON.stringify(feature.description) !== saved) return
+      if (before) feature.set(before)
+      else feature.delete()
+    } else {
+      this.clearCells(stroke.cells.length)
+      const cells = stroke.cells.filter((cell) => this.parcel.field!.get(...cell) === stroke.block)
+      if (!cells.length) return
+      this.parcel.set(cells, 0)
+    }
     this.feedback('build.select')
     this.hint = 'undone'
   }
 
   dispose() {
+    this.cancel()
     this.clearCells()
     this.tray.dispose()
     this.beam.dispose(false, true)

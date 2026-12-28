@@ -1,11 +1,9 @@
 import { useEffect, useState } from 'preact/hooks'
-import cachedFetch, { invalidateUrl } from '../../../web/src/helpers/cached-fetch'
+import { walletNfts } from '../../utils/wallet-nfts'
 import { imageUrlViaProxy } from '../../utils/helpers'
 import { requestPointerLock } from '../../../common/helpers/ui-helpers'
 import type { OpenSeaNFTV2Extended } from '../../../common/messages/api-opensea'
 import { truncate } from '../../../web/src/lib/string-utils'
-
-const URL = `${process.env.API}/externals/opensea/nfts.json`
 
 export function NftBrowser() {
   const [nfts, setNfts] = useState<OpenSeaNFTV2Extended[]>([])
@@ -13,11 +11,7 @@ export function NftBrowser() {
 
   const load = async (reload = false) => {
     setLoading(true)
-    if (reload) invalidateUrl(URL)
-    const r = await cachedFetch(URL, { credentials: 'include' }, 300)
-      .then((x) => x.json())
-      .catch(() => null)
-    setNfts(r?.success ? r.nfts : [])
+    setNfts((await walletNfts(reload)) || [])
     setLoading(false)
   }
 
@@ -44,15 +38,13 @@ export function NftBrowser() {
           ? 'loading...'
           : nfts.length === 0
             ? 'no nfts found'
-            : nfts
-                .filter((n) => n.image_url)
-                .map((nft) => (
-                  <div>
-                    <img key={nft.permalink} draggable onDragStart={drag(nft)} onClick={() => place(nft)} src={imageUrlViaProxy(nft.image_url!, 96)} title={nft.name} alt={nft.name} />
-                    <span>{truncate(nft.name, 50)}</span>
-                    <cite>{truncate(nft.collection, 50)}</cite>
-                  </div>
-                ))}
+            : nfts.map((nft) => (
+                <div>
+                  <img key={nft.permalink} draggable onDragStart={drag(nft)} onClick={() => place(nft)} src={imageUrlViaProxy(nft.image_url!, 96)} title={nft.name} alt={nft.name} />
+                  <span>{truncate(nft.name, 50)}</span>
+                  <cite>{truncate(nft.collection, 50)}</cite>
+                </div>
+              ))}
       </div>
     </div>
   )
