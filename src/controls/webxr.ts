@@ -206,7 +206,7 @@ export default class XROverlay {
         if (mc.handedness === 'left') {
           mc.getComponentOfType('squeeze')?.onButtonStateChangedObservable.add((c) => {
             if (!c.changes.pressed || this.helper.state !== BABYLON.WebXRState.IN_XR) return
-            this.buildMenu(controller, c.pressed)
+            if (!this.panel?.viewer) this.buildMenu(controller, c.pressed)
           })
           const stick = mc.getComponent('xr-standard-thumbstick')
           stick?.onButtonStateChangedObservable.add((c) => {
@@ -437,6 +437,7 @@ export default class XROverlay {
     if (this.panel) {
       if (this.panel.distant(camera)) this.closePanel()
       else {
+        this.panel.viewer?.tick(this.webXR.input.controllers, this.helper.sessionManager)
         for (const c of this.webXR.input.controllers) if (c.inputSource.handedness === 'right') this.panel.aim(c)
       }
     } else {

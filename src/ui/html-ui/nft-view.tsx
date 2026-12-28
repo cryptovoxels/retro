@@ -161,15 +161,16 @@ export function NftView({ asset, onClose, feature, dialogEl }: Props) {
 
 let node: any = null
 
-export default function showNftView(feature: Pick<NftImage, 'asset'> & Partial<Pick<NftImage, 'scale'>>) {
+export default function showNftView(feature: Pick<NftImage, 'asset'> & Partial<Pick<NftImage, 'scale' | 'mesh'>>) {
   const asset = feature.asset
-  if (!asset) {
-    return
-  }
-
-  track('view_nft')
   const xr = window.connector?.controls?.xr
+  if (asset) track('view_nft')
   if (xr?.active) {
+    const fallback = (feature.mesh?.material as BABYLON.StandardMaterial)?.diffuseTexture
+    if (!asset) {
+      xr.review({ title: 'NFT', text: 'Details unavailable. Try again later.', nft: true, fallback })
+      return
+    }
     const helper = new OpenseaAssetHelper(asset)
     const contract = asset.asset_contract
     const url = asset.permalink
@@ -177,12 +178,15 @@ export default function showNftView(feature: Pick<NftImage, 'asset'> & Partial<P
       title: helper.getName,
       subtitle: [contract?.name, contract?.chain, asset.token_id && '#' + shortId(String(asset.token_id))].filter(Boolean).join(' / '),
       text: helper.description || '',
-      image: helper.getBiggerImage(),
+      image: helper.getBiggerImage(1536),
+      nft: true,
+      fallback,
       action: url && isURL(url) && /^https?:\/\//i.test(url) ? { label: 'View link', run: () => xr.browser(new URL(url).host, url, () => window.ui?.openLink(url)) } : undefined,
     })
     return
   }
 
+  if (!asset) return
   if (node) {
     render(null, node)
     node = null
