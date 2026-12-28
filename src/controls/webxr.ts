@@ -1,4 +1,7 @@
 import Controls from './controls'
+import RAPIER from '@dimforge/rapier3d-compat'
+import { physics, PLAYER_QUERY } from '../physics/world'
+import { OCEAN_HEIGHT_OFFSET } from '../constants'
 import XRBuild from './xr-build'
 import XRFrames from './xr-frames'
 import XRPanel, { XRCard } from './xr-panel'
@@ -15,6 +18,7 @@ const STICK_DEADZONE = 0.15
 const TURN_SPEED = Math.PI / 2
 const SITTING_EYE = 1.1 // head above the seat point while driving
 const RIDE_SCAN_RANGE = 25 // rides inside this become teleport targets
+const waterMesh = (mesh: BABYLON.AbstractMesh) => mesh.name.startsWith('ocean_i_') || mesh.name.startsWith('ocean_clipped_')
 
 type Ride = import('../features/vox-model').Ride
 
@@ -37,6 +41,10 @@ export default class XROverlay {
   private panel?: XRPanel
   private pickTime = -1
   private rays: BABYLON.Ray[] = []
+  private arc?: BABYLON.LinesMesh
+  private segment = BABYLON.Vector3.Zero()
+  private wallRay = new RAPIER.Ray(BABYLON.Vector3.Zero(), this.segment)
+  private waterRay = new BABYLON.Ray(BABYLON.Vector3.Zero(), BABYLON.Vector3.Down(), 2)
   frames?: XRFrames
   private flyUp = false
   private flyDown = false
@@ -180,18 +188,19 @@ export default class XROverlay {
     this.xrTeleportation = featuresManager.enableFeature(BABYLON.WebXRFeatureName.TELEPORTATION, 'stable', {
       xrInput: this.webXR.input,
       floorMeshes: Array.from(this.teleportableMeshes),
+      generateRayPathMesh: this.aimUpdate,
       // right stick teleports; left stick is free locomotion (see tick)
       forceHandedness: 'right',
     }) as BABYLON.WebXRMotionControllerTeleportation
 
     this.xrTeleportation.setSelectionFeature(this.webXR.pointerSelection)
     this.xrTeleportation.rotationEnabled = false
+    // Babylon's blind backstep bypasses the arc and landing checks.
+    this.xrTeleportation.backwardsMovementEnabled = false
     // Babylon snap turns are independent of the teleport target's rotation.
     this.xrTeleportation.rotationAngle = 0
     this.xrTeleportation.parabolicRayEnabled = true
 
-    // aiming the arc at a free ride makes it glow; landing on it seats you
-    this.xrTeleportation.onTargetMeshPositionUpdatedObservable.add((pick) => this.aimUpdate(pick))
     // The shipped Babylon 6.11.2 emits this on the camera, not the teleport feature.
     camera.onAfterCameraTeleport.add(() => this.teleportLanded())
 
@@ -522,16 +531,52 @@ export default class XROverlay {
     return !!ride && !ride.disposed && (!ride.driverUuid || ride.driverUuid === this.controls.persona.uuid)
   }
 
-  private aimUpdate(pick: BABYLON.PickingInfo) {
+  private clipArc(points: BABYLON.Vector3[]) {
+    const world = physics()
+    if (!world) return true
+    const hand = this.webXR!.input.controllers.find((c) => c.inputSource.handedness === 'right')
+    let from = this.helper.camera.position
+    // Babylon starts its curved pick mid-air. Check the hand and the actual drawn path.
+    for (let i = hand ? -1 : 0; i < points.length; i++) {
+      const to = i < 0 ? hand!.pointer.absolutePosition : points[i]
+      to.subtractToRef(from, this.segment)
+      this.wallRay.origin = from
+      const hit = world.castRay(this.wallRay, 1, true, RAPIER.QueryFilterFlags.ONLY_FIXED, PLAYER_QUERY)
+      if (hit) {
+        BABYLON.Vector3.LerpToRef(from, to, hit.timeOfImpact, this.segment)
+        // Allow the floor itself within 2 cm of the picked point.
+        if (BABYLON.Vector3.DistanceSquared(this.segment, points[points.length - 1]) < 0.02 ** 2) return false
+        points.fill(this.segment, Math.max(0, i))
+        return true
+      }
+      from = to
+    }
+    return false
+  }
+
+  private wet(point: BABYLON.Vector3) {
+    if (point.y > OCEAN_HEIGHT_OFFSET) return false
+    this.waterRay.origin.set(point.x, OCEAN_HEIGHT_OFFSET + 1, point.z)
+    return this.scene.pickWithRay(this.waterRay, waterMesh, true)?.hit
+  }
+
+  private aimUpdate = (points: BABYLON.Vector3[], pick: BABYLON.PickingInfo) => {
     const mesh = pick?.pickedMesh
     const ride = mesh ? (this.rideMeshes.get(mesh) ?? this.rideMeshes.get(mesh.parent as BABYLON.AbstractMesh)) : null
-    const target = this.rideFree(ride) && !this.controls.vehicleFeature ? ride.mesh : null
+    const blocked = this.clipArc(points) || this.wet(pick.pickedPoint!) || (!ride && (pick.getNormal(true, false)?.y ?? 0) < 0.7)
+    const teleport = this.xrTeleportation!
+    teleport.skipNextTeleportation = blocked
+    teleport.teleportationTargetMesh?.setEnabled(!blocked)
+    const target = !blocked && this.rideFree(ride) && !this.controls.vehicleFeature ? ride.mesh : null
     if (this.highlighted !== target) this.clearHighlight()
-    if (!target) return
-    target.renderOverlay = true
-    target.overlayColor = this.highlightColor
-    this.highlighted = target
-    this.highlightAt = Date.now()
+    if (target) {
+      target.renderOverlay = true
+      target.overlayColor = this.highlightColor
+      this.highlighted = target
+      this.highlightAt = Date.now()
+    }
+    const instance = this.arc?.isDisposed() ? undefined : this.arc
+    return (this.arc = BABYLON.MeshBuilder.CreateLines('teleportation path line', { points, instance, updatable: true }, this.scene))
   }
 
   private clearHighlight() {
