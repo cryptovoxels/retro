@@ -77,6 +77,9 @@ export default class MainLoop extends TypedEventTarget<Record<LOOP_STATE, void>>
 
         FPSStats.begin()
       } catch (err) {
+        // An interrupted stereo pass leaves Babylon rendering just one eye on subsequent frames.
+        const head = this.scene?.activeCamera?.rigParent
+        if (head instanceof BABYLON.WebXRCamera) this.scene!.activeCamera = head
         this.logFrameError(err)
       }
     })
