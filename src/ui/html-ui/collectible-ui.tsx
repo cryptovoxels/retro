@@ -46,15 +46,19 @@ function TryLook({ feature, close }: { feature: CollectibleModel; close: () => v
   return (
     <>
       {rows.map((row) => (
-        <button
-          key={row.hash}
-          onClick={() => {
-            close()
-            void previewLook(feature, row.hash)
-          }}
-        >
-          Try full look - {row.name}
-        </button>
+        <div key={row.hash}>
+          <button
+            onClick={() => {
+              close()
+              void previewLook(feature, row.hash)
+            }}
+          >
+            Try full look - {row.name}
+          </button>{' '}
+          <a href={'/shop/looks/' + row.hash} onClick={close}>
+            View set
+          </a>
+        </div>
       ))}
     </>
   )
@@ -71,6 +75,8 @@ export async function previewLook(feature: CollectibleModel, hash: string) {
   panel.style.cssText = 'position:fixed;top:auto;bottom:1rem;max-width:95vw'
   const parent = document.querySelector('.client') || document.body
   parent.appendChild(panel)
+  // The preview keeps an overlay open, so the collectible dialog leaves the world blurred.
+  ;(window as any).engine?.setBlur?.(false)
   const original = manager.costume
   const attached = manager.attachments.slice()
   const vrm = avatar.src
@@ -324,7 +330,8 @@ export default function showCollectibleHTMLUi(collectible: CollectibleModel, sce
     CollectibleHTMLUi.close()
   }
 
-  const { el, close } = openDialog('pointer-lock-close nft-view', true)
+  // Fastview dismisses on mouse movement before shoppers can reach the try-on buttons.
+  const { el, close } = openDialog('pointer-lock-close nft-view', !collectible.description.tryable)
   CollectibleHTMLUi.currentElement = el
 
   const onClose = () => {
