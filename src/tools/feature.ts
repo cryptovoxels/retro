@@ -40,6 +40,7 @@ export type FeatureSelectionMode = 'inspect' | 'edit' | 'add' | 'move'
 interface Selection {
   position?: BABYLON.Vector3
   bounds?: BABYLON.BoundingBox
+  look?: BABYLON.BoundingBox
   feature?: MeshedFeature
   featureTemplate?: FeatureTemplate
   parcel?: Parcel
@@ -200,6 +201,7 @@ export default class FeatureTool implements Tool {
   }
 
   setMode = (mode: FeatureSelectionMode) => {
+    this.selection.look = undefined
     this.selection.mode = mode
   }
 
@@ -453,15 +455,35 @@ export default class FeatureTool implements Tool {
     const featureUuid = (conserveUuid && description.uuid) || uuid()
     const feature = this.createFeature(this.scene, parcel, featureUuid, description as any)
 
+    const selection = this.selection
+    const display = selection.look && children && feature instanceof Group
     await feature.generate()
     parcel.featuresList.push(feature)
-    parcel.budget.consume(feature)
-    feature.sendToServer()
+    const staged = [feature]
+    if (display) {
+      // Children need the local parent. Don't send any patches until all the models load.
+      try {
+        for (const child of children) staged.push(this.createFeature(this.scene, parcel, uuid(), { ...child, groupId: feature.uuid } as any))
+        const loaded = await Promise.allSettled(staged.slice(1).map((piece) => piece.generate()))
+        if (loaded.some((r) => r.status === 'rejected') || staged.some((f) => f.disposed || ('loadFailed' in f && f.loadFailed))) throw Error()
+        if (selection !== this.selection || !selection.look || !this.grid.isOpen || !parcel.canEdit || !parcel.budget.hasBudgetForFeature(selection.featureTemplate!).pass) throw Error()
+        parcel.featuresList.push(...staged.slice(1))
+      } catch {
+        const i = parcel.featuresList.indexOf(feature)
+        if (i >= 0) parcel.featuresList.splice(i, 1)
+        staged.reverse().forEach((f) => f.dispose())
+        throw Error('Could not place the full look. Check your connection and parcel space, then try again.')
+      }
+    }
+    for (const item of staged) {
+      parcel.budget.consume(item)
+      item.sendToServer()
+    }
     if (feature.type === 'lantern') parcel.relight()
 
     if (feature instanceof Group) {
       if (members) feature.addChildren(members)
-      if (children) await Promise.all(children.map((child) => this.addFeature({ ...child, groupId: feature.uuid })))
+      if (children && !display) await Promise.all(children.map((child) => this.addFeature({ ...child, groupId: feature.uuid })))
     }
     if (description.groupId) return feature
 
@@ -490,6 +512,16 @@ export default class FeatureTool implements Tool {
 
   onLeftClick(e: BABYLON.IMouseEvent, pickResult: BABYLON.PickingInfo | null) {
     if (!pickResult) return
+    if (this.selection.look) {
+      if (!this.updateSelectorAndSpawnPoint(pickResult)) {
+        app.showSnackbar('Choose a floor with room for the whole look.', PanelType.Warning)
+        return
+      }
+      if (!this.selection.parcel!.budget.hasBudgetForFeature(this.selection.featureTemplate!).pass) {
+        app.showSnackbar('Not enough collectible slots on this parcel.', PanelType.Warning)
+        return
+      }
+    }
     // pickResult pick point is null after voxel edit!
 
     // As well as picking a feature, you might pick an avatar
@@ -521,7 +553,7 @@ export default class FeatureTool implements Tool {
       this.moveFeature()
     } else if (this.selection.mode === 'add') {
       if (!this.selection.featureTemplate) throw new Error(`(onLeftClick) can't create feature without featureTemplate`)
-      this.addFeature(this.selection.featureTemplate)
+      this.addFeature(this.selection.featureTemplate).catch((e) => app.showSnackbar(e.message, PanelType.Warning))
     }
   }
 
@@ -537,6 +569,7 @@ export default class FeatureTool implements Tool {
     }
 
     if (this.selection.mode === 'add') {
+      if (this.selection.look) return
       if (!this._prematureFeature && this.selection.featureTemplate) {
         this.addPrematureFeature(this.selection.featureTemplate)
       }
@@ -801,12 +834,16 @@ export default class FeatureTool implements Tool {
       }
       this.selector.parent = parcel!.transform!
 
-      const bb = this.selection.bounds ?? this.selection.feature?.boundingBox ?? this._prematureFeature?.boundingBox ?? null
+      const look = this.selection.look
+      const bb = look ?? this.selection.bounds ?? this.selection.feature?.boundingBox ?? this._prematureFeature?.boundingBox ?? null
       const accurateScale = getAccurateScaleGivenBoundingBox(this.selection.featureTemplate, bb)
       const featureTemplateScale = this.selection.featureTemplate.scale
       const featureScale = () => (accurateScale ? accurateScale : featureTemplateScale)
       let rotation = getPlacementRotation(pickedNormal, this.selection.featureTemplate, pickedPointRounded, cameraPosition(this.scene))
-      if (this.selection.feature && pickedNormal.y > 0) {
+      if (look) {
+        const toward = cameraPos.subtract(pickedPointRounded)
+        rotation = new BABYLON.Vector3(0, Math.round(Math.atan2(toward.x, toward.z) / HALF) * HALF, 0)
+      } else if (this.selection.feature && pickedNormal.y > 0) {
         rotation = rotation.clone()
         rotation.y = this.selection.feature.rotation.y
       }
@@ -816,6 +853,13 @@ export default class FeatureTool implements Tool {
       const bounds = bb ? { min: bb.minimum, max: bb.maximum } : localBoundsForTemplate(this.selection.featureTemplate.type, scale)
       const { spawnPoint, selectorCenter } = placementFromPick(pickedPointRounded, pickedNormal, rotation, bounds.min, bounds.max, scaleVec, parcel.transform.position)
 
+      if (look) {
+        const world = BABYLON.Matrix.RotationY(rotation.y).setTranslation(spawnPoint.add(parcel.transform.position))
+        if (!parcel.canEdit || pickedNormal.y < 0.99 || look.vectors.some((v) => !parcel.contains(BABYLON.Vector3.TransformCoordinates(v, world)))) {
+          this.unHighlight()
+          return false
+        }
+      }
       this.selector.rotation = rotation
       const localSize = bounds.max.subtract(bounds.min)
       // zero-depth 2D templates (showbox scale.z=0) still need a visible ghost outline

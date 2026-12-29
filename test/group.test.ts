@@ -88,6 +88,29 @@ function editor(feature: Cube | Group) {
   return ui
 }
 
+test('a failed look leaves no group, partial patches or consumed slots', async () => {
+  const child = { type: 'cube', scale: [1, 1, 1], position: [0, 1, 0], rotation: [0, 0, 0] } as const
+  const template = { ...Group.template, children: [child, child] } as any
+  tool.setModeAdd(template)
+  tool.selection.parcel = parcel
+  tool.selection.look = new BABYLON.BoundingBox(BABYLON.Vector3.Zero(), BABYLON.Vector3.One())
+  Object.assign(tool.grid, { isOpen: true })
+  parcel.budget.hasBudgetForFeature = () => ({ pass: true })
+  const generate = vi.spyOn(Cube.prototype, 'generate').mockRejectedValueOnce(new Error('Model failed'))
+  try {
+    await expect(tool.addFeature(template)).rejects.toThrow('Could not place the full look')
+    expect(generate).toHaveBeenCalledTimes(2)
+    expect(parcel.featuresList).toHaveLength(0)
+    expect(parcel.sendPatch).not.toHaveBeenCalled()
+    expect(parcel.budget.consume).not.toHaveBeenCalled()
+    const group = (await tool.addFeature(template)) as Group
+    expect(group.children).toHaveLength(2)
+    expect(parcel.sendPatch).toHaveBeenCalledTimes(3)
+  } finally {
+    generate.mockRestore()
+  }
+})
+
 test.each(['moveFeature', 'copyFeature'] as const)('toolbar %s accepts a placement after editing a group', async (action) => {
   await tool.createGroup(await pair())
   const group = tool.selection.feature as Group

@@ -1,8 +1,8 @@
 import { debounce, isEqual, throttle } from 'lodash'
 import { Component } from 'preact'
-import { Dispatch, StateUpdater, useEffect, useState } from 'preact/hooks'
+import { Dispatch, StateUpdater, useEffect, useMemo, useState } from 'preact/hooks'
 import { JSXInternal } from 'preact/src/jsx'
-import { CostumeAttachment } from '../../../common/messages/costumes'
+import { BoneNames, boneName } from '../../../common/messages/costumes'
 import { Idling } from '../../../common/messages/feature'
 import type { AnimationDestination, ButtonRecord, EasingDescription, ImageMode, KeyFrame } from '../../../common/messages/feature'
 import { ColorInput } from '../../../web/src/components/ColorInput'
@@ -10,15 +10,15 @@ import { axisValues, ScaleInput, ScaleKeyframe } from '../../../web/src/componen
 import { VectorField } from '../../../web/src/components/editor/fields/vector-field'
 import { Keyframe } from '../../../web/src/components/editor/keyframe'
 
+import { part } from '../../../web/src/costumer/utils'
 import { app } from '../../../web/src/state'
-import { AvatarAttachmentManager } from '../../attachment-manager'
-import type Avatar from '../../avatar'
+
 import CollectibleModel from '../../features/collectible-model'
 import Feature from '../../features/feature'
 import type Parcel from '../../parcel'
 import { bindGizmosToFeature, unbindGizmosFromFeature } from '../../tools/gizmos'
 import { round, XYZ } from '../../utils/helpers'
-import { degToRad, floatArray, RADIAN_DP, radToDeg, truncate } from './common'
+import { degToRad, radToDeg } from './common'
 import { useFeatureContext } from './context'
 
 export const LOADING = 'Loading...'
@@ -531,30 +531,42 @@ export function Hyperlink(props: { feature: Feature }) {
   )
 }
 
-export function CollectibleTryPosition(props: { feature: CollectibleModel }) {
-  const tryPosition = props.feature.description.tryPosition
-  const [x, setX] = useState<number>(tryPosition ? truncate(tryPosition[0]) : 0)
-  const [y, setY] = useState<number>(tryPosition ? truncate(tryPosition[1]) : 0)
-  const [z, setZ] = useState<number>(tryPosition ? truncate(tryPosition[2]) : 0)
-  const positions = [x, y, z]
-
-  const throttledSet = throttle(
-    (position: any) => {
-      props.feature.set({ tryPosition: position })
-      updateCollectibleBeingTriedOn(props.feature as any)
-    },
-    100,
-    { leading: false, trailing: true },
+function useFit(feature: CollectibleModel, key: 'tryPosition' | 'tryRotation' | 'tryScale') {
+  const fallback = key === 'tryScale' ? 0.5 : 0
+  const initial = feature.description[key]
+  const [x, setX] = useState(initial?.[0] ?? fallback)
+  const [y, setY] = useState(initial?.[1] ?? fallback)
+  const [z, setZ] = useState(initial?.[2] ?? fallback)
+  const save = useMemo(
+    () =>
+      throttle(
+        (v: number[]) => {
+          feature.set({ [key]: v })
+          refreshFit(feature)
+        },
+        100,
+        { leading: false },
+      ),
+    [feature, key],
   )
 
   useEffect(() => {
-    if (isEqual(positions, tryPosition)) return
-    const position = floatArray(x, y, z)
-
-    if (position) {
-      throttledSet(position)
-    }
+    const values = [x, y, z]
+    if (isEqual(values, initial ?? [fallback, fallback, fallback])) save.cancel()
+    else if (values.every(Number.isFinite)) save(values)
   }, [x, y, z])
+  useEffect(
+    () => () => {
+      save.flush()
+    },
+    [save],
+  )
+
+  return { x, y, z, setX, setY, setZ }
+}
+
+export function CollectibleTryPosition(props: { feature: CollectibleModel }) {
+  const { x, y, z, setX, setY, setZ } = useFit(props.feature, 'tryPosition')
 
   const step = 0.05
   const [error, setError] = useState<string | undefined>('')
@@ -572,29 +584,7 @@ export function CollectibleTryPosition(props: { feature: CollectibleModel }) {
 }
 
 export function CollectibleTryRotation(props: { feature: CollectibleModel }) {
-  const tryRotation = props.feature.description.tryRotation
-  const [x, setX] = useState<number>(tryRotation ? truncate(tryRotation[0]) : 0)
-  const [y, setY] = useState<number>(tryRotation ? truncate(tryRotation[1]) : 0)
-  const [z, setZ] = useState<number>(tryRotation ? truncate(tryRotation[2]) : 0)
-  const rotations = [x, y, z]
-
-  const throttledSet = throttle(
-    (tryRot: any) => {
-      props.feature.set({ tryRotation: tryRot })
-      updateCollectibleBeingTriedOn(props.feature as any)
-    },
-    100,
-    { leading: false, trailing: true },
-  )
-
-  useEffect(() => {
-    if (isEqual(rotations, tryRotation)) return
-    const tryRot = floatArray(x, y, z, RADIAN_DP)
-
-    if (tryRot) {
-      throttledSet(tryRot)
-    }
-  }, [x, y, z])
+  const { x, y, z, setX, setY, setZ } = useFit(props.feature, 'tryRotation')
 
   const step = 10
   const [error, setError] = useState<string | undefined>('')
@@ -611,31 +601,9 @@ export function CollectibleTryRotation(props: { feature: CollectibleModel }) {
 }
 
 export function CollectibleTryScale(props: { feature: CollectibleModel }) {
-  const tryScale = props.feature.description.tryScale
-  const [x, setX] = useState<number>(tryScale ? truncate(tryScale[0]) : 0.5)
-  const [y, setY] = useState<number>(tryScale ? truncate(tryScale[1]) : 0.5)
-  const [z, setZ] = useState<number>(tryScale ? truncate(tryScale[2]) : 0.5)
-  const [aspectRatioLocked, setAspectRatioLocked] = useState<boolean>(false)
-
+  const { x, y, z, setX, setY, setZ } = useFit(props.feature, 'tryScale')
+  const [aspectRatioLocked, setAspectRatioLocked] = useState(false)
   const scaleValues = { x, y, z } as axisValues
-
-  const throttledSet = throttle(
-    (scale: [number, number, number]) => {
-      props.feature.set({ tryScale: scale })
-      updateCollectibleBeingTriedOn(props.feature as any)
-    },
-    100,
-    { leading: false, trailing: true },
-  )
-
-  useEffect(() => {
-    if (isEqual([scaleValues.x, scaleValues.y, scaleValues.z], tryScale)) return
-    const scale = floatArray(x, y, z)
-
-    if (scale) {
-      throttledSet(scale)
-    }
-  }, [x, y, z])
 
   const setScale = (axisChanged: string) => (e: JSXInternal.TargetedEvent<HTMLInputElement>) => {
     const value = e.currentTarget.value
@@ -684,35 +652,18 @@ export function CollectibleTryScale(props: { feature: CollectibleModel }) {
 }
 
 export function CollectibleTryBone(props: { feature: CollectibleModel; scene: BABYLON.Scene }) {
-  if (!window.connector.persona.avatar) {
-    return null
-  }
-
-  if (!window.connector?.persona.avatar?.skeleton) {
-    return null
-  }
-
-  const [skeleton, setSkeleton] = useState<BABYLON.Skeleton>(window.connector?.persona.avatar?.skeleton)
-
-  if (!skeleton) {
-    const rootURL = `/models/`
-    BABYLON.SceneLoader.ImportMesh(null, rootURL, 'avatar.glb', props.scene, (meshes, particleSystems, skeletons) => {
-      setSkeleton(skeletons[0])
-    })
-  }
-  const boneName = (b: any) => b.name.split(/:/)[1]
+  const feature = props.feature
   const update = (bone: string) => {
-    props.feature.set({ tryBone: bone })
-    updateCollectibleBeingTriedOn(props.feature as any)
+    feature.set({ tryBone: bone })
+    refreshFit(feature)
   }
-
   return (
     <>
       <dt>Bone</dt>
       <dd>
-        <select value={props.feature.description.tryBone} onChange={(e) => update(e.currentTarget['value'])}>
-          {skeleton?.bones.map((b) => (
-            <option value={boneName(b)}>{boneName(b)}</option>
+        <select value={boneName(feature.createAttachment().bone)} onChange={(e) => update(e.currentTarget.value)}>
+          {BoneNames.map((bone) => (
+            <option value={bone}>{part(bone)}</option>
           ))}
         </select>
       </dd>
@@ -720,35 +671,14 @@ export function CollectibleTryBone(props: { feature: CollectibleModel; scene: BA
   )
 }
 
-function updateCollectibleBeingTriedOn(feature: CollectibleModel) {
-  const avatar = window.connector.persona.avatar
-  const avatars = window.connector.avatars
-
-  avatars?.forEach((a) => {
-    refreshFromFeature(feature, a)
-  })
-  if (avatar) refreshFromFeature(feature, avatar)
-}
-
-function refreshFromFeature(feature: CollectibleModel, avatar: Avatar) {
-  const asset = feature.description.collectible
-  if (!asset || !avatar) {
-    return
-  }
-  const avatarAttachmentManager = avatar.attachmentManager as AvatarAttachmentManager
-  if (!avatarAttachmentManager) {
-    return
-  }
-  const wearable = avatarAttachmentManager.getAttachmentByWid(feature.collectibleWid)
-  if (!wearable) {
-    return
-  }
-
-  wearable.position = feature.description.tryPosition || [0, 0, 0]
-  wearable.rotation = feature.description.tryRotation || [0, 0, 0]
-  wearable.scaling = feature.description.tryScale || [0.5, 0.5, 0.5]
-  wearable.bone = feature.description.tryBone || 'Head'
-  avatarAttachmentManager.refreshSingleAttachment(wearable.wid)
+function refreshFit(feature: CollectibleModel) {
+  const manager = feature.currentAvatar?.attachmentManager
+  if (!manager || !feature.collectibleWid) return
+  // Only a temporary try-on belongs to this display. Never edit a saved fit with the same ID.
+  const temporary = manager.attachments.slice(manager.costume?.attachments?.length ?? 0).filter((a) => a.wid === feature.collectibleWid)
+  if (temporary.length !== 1) return
+  Object.assign(temporary[0], feature.createAttachment())
+  manager.refreshSingleAttachment(feature.collectibleWid)
 }
 
 export function Advanced(props: any) {

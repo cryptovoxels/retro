@@ -122,6 +122,20 @@ export function SellLook({ id }: { id: string }) {
   const [days, duration] = useState(30)
   const [review, reviewing] = useState(false)
   const [signed, hold] = useState<Listing>()
+  const [conflict, existingOrder] = useState('')
+  async function checkStock() {
+    existingOrder('')
+    return looks('/draft/' + id).catch(async (e) => {
+      if (e.response?.status === 409) {
+        const data = await e.response.json()
+        existingOrder(data.hash)
+        throw Error(data.message)
+      }
+      if (e.message.endsWith('400')) throw Error('Use at least two different minted pieces from one Polygon collection you own. Check the costume fit and name.')
+      if (e.message.endsWith('401')) throw Error('Sign in with the wallet that owns this costume.')
+      throw Error('Could not check your sets. Try again.')
+    })
+  }
   const { run, set, busy, message } = useAction()
   const refresh = () =>
     run('Checking your sets...', async () => {
@@ -130,12 +144,7 @@ export function SellLook({ id }: { id: string }) {
         route('/shop/looks/' + existing[0].hash, true)
         return
       }
-      const data = await looks('/draft/' + id).catch((e) => {
-        if (e.message.endsWith('400')) throw Error('Use at least two different minted pieces from one Polygon collection you own. Check the costume fit and name.')
-        if (e.message.endsWith('401')) throw Error('Sign in with the wallet that owns this costume.')
-        throw Error('Could not check your sets. Try again.')
-      })
-      load(data)
+      load(await checkStock())
       count(1)
     })
   useEffect(() => {
@@ -159,11 +168,22 @@ export function SellLook({ id }: { id: string }) {
           throw Error('The POL price changed. Review the new amount before listing.')
         }
       }
+      if (!signed) {
+        const current = await checkStock()
+        if (current.sets !== max || JSON.stringify(current.look) !== JSON.stringify(draft.look)) {
+          load(current)
+          reviewing(false)
+          throw Error('Your look or available sets changed. Review the updated listing before signing.')
+        }
+      }
       const listing = signed || (await sign(draft.look, amount, quantity, days, max - quantity, set))
       hold(listing)
       const { start, end, signature, counter, price: fixed, quantity: sets } = listing
       set('Publishing the signed listing...')
-      const data = await looks('', { id: Number(id), start, end, signature, counter, price: fixed, quantity: sets })
+      const data = await looks('', { id: Number(id), start, end, signature, counter, price: fixed, quantity: sets }).catch((e) => {
+        if (e.hash) existingOrder(e.hash)
+        throw e
+      })
       route('/shop/looks/' + data.hash, true)
     })
   return (
@@ -293,12 +313,19 @@ export function SellLook({ id }: { id: string }) {
                   })
                 }
               >
-                Cancel signed order
+                Cancel unpublished order on Polygon (network fee)
               </button>
             )}
           </>
         )}
         {message}
+        {conflict && (
+          <p>
+            <a href={'/shop/looks/' + conflict} target="_blank" rel="noopener noreferrer">
+              View existing listing
+            </a>
+          </p>
+        )}
         {!busy && !draft && <button onClick={refresh}>Retry</button>}
       </aside>
     </section>
@@ -309,7 +336,7 @@ export function Checkout({ hash }: { hash: string }) {
   const [rate] = useRate()
   const [detail, show] = useState<Detail>()
   const [review, confirm] = useState<{ fee: bigint; owned: number }>()
-  const [saved, save] = useState<number>()
+  const [saved, save] = useState<Look['costume']>()
   const { run, set, busy, message } = useAction()
   const key = receiptKey(hash)
   const sync = async () => {
@@ -336,11 +363,13 @@ export function Checkout({ hash }: { hash: string }) {
   const seller = l.seller.toLowerCase() === app.wallet?.toLowerCase()
   const pending = localStorage.getItem(key)
   async function finish(wear: boolean) {
-    const { costume } = await looks('/' + hash + '/save', {})
-    await clearCostumes()
-    save(costume.id)
-    localStorage.removeItem(key)
-    localStorage.removeItem(key + '-nonce')
+    const costume = saved || (await looks('/' + hash + '/save', {})).costume
+    if (!saved) {
+      await clearCostumes()
+      save(costume)
+      localStorage.removeItem(key)
+      localStorage.removeItem(key + '-nonce')
+    }
     if (wear) {
       await wearCostume(costume)
       route('/costumer/' + costume.id)
@@ -410,7 +439,7 @@ export function Checkout({ hash }: { hash: string }) {
               Wear now
             </button>{' '}
             {saved ? (
-              <a href={'/costumer/' + saved}>View saved costume</a>
+              <a href={'/costumer/' + saved.id}>View saved costume</a>
             ) : (
               <button disabled={busy} onClick={() => run('Saving look...', () => finish(false))}>
                 Save for later
