@@ -5,6 +5,7 @@ import { act } from 'preact/test-utils'
 import Group from '../src/features/group'
 import Cube from '../src/features/cube'
 import FeatureTool from '../src/tools/feature'
+import Grid from '../src/grid'
 import EditPane from '../src/ui/overlay/edit-pane'
 import { canGroup, checkedFeatures, nearestEditableParcel, selectedFeature } from '../src/store'
 import { initPhysics, physics, stepPhysics } from '../src/physics/world'
@@ -94,7 +95,11 @@ test('a failed look leaves no group, partial patches or consumed slots', async (
   tool.setModeAdd(template)
   tool.selection.parcel = parcel
   tool.selection.look = new BABYLON.BoundingBox(BABYLON.Vector3.Zero(), BABYLON.Vector3.One())
-  Object.assign(tool.grid, { isOpen: true })
+  parcel.id = 42
+  const grid = Object.create(Grid.prototype)
+  Object.defineProperty(grid, 'isOpen', { value: true })
+  grid.sendMessage = vi.fn()
+  tool.grid = grid
   parcel.budget.hasBudgetForFeature = () => ({ pass: true })
   const generate = vi.spyOn(Cube.prototype, 'generate').mockRejectedValueOnce(new Error('Model failed'))
   try {
@@ -103,9 +108,24 @@ test('a failed look leaves no group, partial patches or consumed slots', async (
     expect(parcel.featuresList).toHaveLength(0)
     expect(parcel.sendPatch).not.toHaveBeenCalled()
     expect(parcel.budget.consume).not.toHaveBeenCalled()
-    const group = (await tool.addFeature(template)) as Group
+    const interrupted = tool.addFeature(template)
+    await vi.waitFor(() => expect(grid.sendMessage).toHaveBeenCalledTimes(1))
+    expect(parcel.features).toHaveLength(0)
+    grid.onClose()
+    await expect(interrupted).rejects.toThrow('Connection lost')
+    expect(parcel.featuresList).toHaveLength(0)
+    expect(parcel.budget.consume).not.toHaveBeenCalled()
+
+    const saving = tool.addFeature(template)
+    await vi.waitFor(() => expect(grid.sendMessage).toHaveBeenCalledTimes(2))
+    const { patch } = grid.sendMessage.mock.calls[1][0]
+    expect(Object.keys(patch.features)).toHaveLength(3)
+    expect(parcel.features).toHaveLength(0)
+    grid.onMessage({ data: JSON.stringify({ type: 'look-saved', parcelId: 42, uuid: patch.look }) })
+    const group = (await saving) as Group
     expect(group.children).toHaveLength(2)
-    expect(parcel.sendPatch).toHaveBeenCalledTimes(3)
+    expect(parcel.features).toHaveLength(3)
+    expect(parcel.sendPatch).not.toHaveBeenCalled()
   } finally {
     generate.mockRestore()
   }

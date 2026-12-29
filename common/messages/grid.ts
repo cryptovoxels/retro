@@ -120,7 +120,8 @@ export const DeleteFeatureMessage = t.type(
 export type DeleteFeatureMessage = t.TypeOf<typeof DeleteFeatureMessage>
 
 // Grid Messages sent server->client
-export const GridMessage = t.union([PatchMessage, PatchErrorMessage, ParcelAuthMessage, PatchStateMessage, SuspendedMessage, ParcelMetaMessage, ParcelScriptMessage, PongMessage])
+const LookSaved = t.type({ type: t.literal('look-saved'), parcelId: t.number, uuid: t.string })
+export const GridMessage = t.union([LookSaved, PatchMessage, PatchErrorMessage, ParcelAuthMessage, PatchStateMessage, SuspendedMessage, ParcelMetaMessage, ParcelScriptMessage, PongMessage])
 export type GridMessage = t.TypeOf<typeof GridMessage>
 
 // Grid Messages sent client->server
