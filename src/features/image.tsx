@@ -94,9 +94,21 @@ export default class Image extends Feature2D<ImageRecord> {
     this.loading = this.loadContent()
   }
 
+  private get tag() {
+    if (!this.description.transparent) return
+    return this.url?.match(/^https:\/\/ugc\.voxels\.com\/[\w-]+\/tag(?:-(\d+)x(\d+))?_[a-f\d]+\.(png|webp)$/i)
+  }
+
+  nudge() {
+    // The mop already placed the canvas just off the wall.
+    return this.tag?.[1] ? null : super.nudge()
+  }
+
   private async loadContent() {
     try {
+      const tag = this.tag
       const texture = await fetchTexture(this.scene, this.textureURL, this.abortController.signal, {
+        tag: tag && tag[1] && tag[3] === 'png' ? [Number(tag[1]), Number(tag[2])] : undefined,
         size: this.parcel.textureSize,
         transparent: !!this.description.transparent,
         stretch: !!this.description.stretch,
@@ -146,6 +158,10 @@ export default class Image extends Feature2D<ImageRecord> {
     }
 
     this.mesh.visibility = tidyFloat(this.description.opacity, 1)
+    // Coplanar tags must stay in paint order as the camera moves. UUIDv7 starts with creation time.
+    if (this.tag) {
+      this.mesh.alphaIndex = parseInt(this.uuid.slice(0, 13).replace('-', ''), 16) || 1
+    }
 
     setTextureProperties(this, texture, material, this.mesh)
     material.blockDirtyMechanism = false

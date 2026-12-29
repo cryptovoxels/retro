@@ -21,10 +21,10 @@ export type UploadMediaResult =
 
 const uploaded = new Set<string>()
 
-async function prepare(file: File, mediaType: UploadMediaType) {
+async function prepare(file: File, mediaType: UploadMediaType, lossless = false) {
   const wallet = app.state.wallet
   if (!wallet) throw new Error('cant upload missing wallet')
-  if (mediaType === 'parcel-content' || mediaType === 'assetlibrary') file = await encodeMedia(file)
+  if (!lossless && (mediaType === 'parcel-content' || mediaType === 'assetlibrary')) file = await encodeMedia(file)
   const name = await generateFileName(file, mediaType, wallet)
   return { key: ugcKey(wallet, mediaType, name), name, file }
 }
@@ -56,10 +56,10 @@ async function requestPresign(name: string, file: File, mediaType: UploadMediaTy
   }
 }
 
-export async function uploadMedia(file: File, mediaType: UploadMediaType = 'parcel-content'): Promise<UploadMediaResult> {
+export async function uploadMedia(file: File, mediaType: UploadMediaType = 'parcel-content', lossless = false): Promise<UploadMediaResult> {
   onBeginUpload.notifyObservers(file)
   try {
-    const { name, key, file: body } = await prepare(file, mediaType)
+    const { name, key, file: body } = await prepare(file, mediaType, lossless)
     const location = `ugc://${key}`
 
     if (uploaded.has(key)) {

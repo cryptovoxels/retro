@@ -250,13 +250,14 @@ export default class XRBuild {
     this.ray.length = 20
     const { direction, origin } = this.ray
     const menu = this.tray.mesh.isEnabled()
-    this.beam.isVisible = menu || this.tray.tab !== 'mop'
+    this.beam.isVisible = menu || !this.tray.painting
     if (!this.beam.isVisible) {
-      this.ray.length = 0.14
+      const roller = this.tray.tab === 'roller'
+      this.ray.length = roller ? 0.32 : 0.14
       if (this.saving) return 'saving tag...'
       this.mop ??= new XRMop(this.parcel, this.right)
       const hit = this.surfaceHit()
-      this.mop.tick(hit.pickedMesh === this.parcel.glassMesh ? null : hit, this.ray)
+      this.mop.tick(hit.pickedMesh === this.parcel.glassMesh ? null : hit, this.ray, roller)
       return this.hint
     }
     if (menu) {
@@ -275,7 +276,7 @@ export default class XRBuild {
 
   trigger(pressed: boolean) {
     if (this.saving) return
-    if (!this.tray.mesh.isEnabled() && this.tray.tab === 'mop') return
+    if (!this.tray.mesh.isEnabled() && this.tray.painting) return
     if (pressed) {
       this.tick()
       if (this.tray.mesh.isEnabled()) {
@@ -338,7 +339,8 @@ export default class XRBuild {
       if (!parcel.featureBounds.intersectsPoint(center.add(half)) || !parcel.featureBounds.intersectsPoint(center.subtract(half))) return status('outside parcel bounds')
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
       if (!blob || this.mop !== mop || !this.writable()) return status('save failed - retry')
-      const result = await uploadMedia(new File([blob], 'tag.png', { type: 'image/png' }))
+      const file = new File([blob], `tag-${canvas.width}x${canvas.height}.png`, { type: 'image/png' })
+      const result = await uploadMedia(file, 'parcel-content', true)
       if (!result.success || this.mop !== mop || !this.writable()) return status('save failed - retry')
       const feature = await parcel.createFeature({
         type: 'image',
@@ -417,7 +419,7 @@ export default class XRBuild {
 
   undo() {
     if (this.saving) return
-    if (this.tray.tab === 'mop') {
+    if (this.tray.painting) {
       this.mop?.clear()
       this.tray.tag = this.hint = ''
       if (this.tray.mesh.isEnabled()) this.tray.draw()

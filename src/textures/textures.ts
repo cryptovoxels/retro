@@ -20,6 +20,7 @@ export interface TextureOptions {
   flipY?: boolean
   mipmaps?: boolean
   size?: 1024
+  tag?: [number, number]
   retry?: boolean
 }
 
@@ -79,7 +80,10 @@ async function textureAttempt(scene: BABYLON.Scene, srcURL: string | null, signa
   // The 1024px route always requests GPU block compression (at most one byte per texel).
   const highBytes = Math.ceil((1024 * 1024 * 4) / 3)
   if (options.size && used + highBytes > MOBILE_BYTES) options = { ...options, size: undefined }
-  const bytes = options.size ? highBytes : /\.gif(?:$|[?#])/i.test(srcURL || '') ? TEXTURE_BYTES * 4 : TEXTURE_BYTES
+  const tagBytes = options.tag ? options.tag[0] * options.tag[1] * 4 : 0
+  if (options.tag && (!tagBytes || used + tagBytes > MOBILE_BYTES)) options = { ...options, tag: undefined }
+  const fallback = options.size ? highBytes : /\.gif(?:$|[?#])/i.test(srcURL || '') ? TEXTURE_BYTES * 4 : TEXTURE_BYTES
+  const bytes = options.tag ? Math.max(tagBytes, fallback) : fallback
   if (used + bytes > MOBILE_BYTES) {
     if (options.retry) throw new Error('Mobile texture budget full')
     return fetchNoImageTexture(scene)
@@ -100,6 +104,18 @@ async function loadTexture(scene: BABYLON.Scene, srcURL: string | null, signal: 
   const { transparent = false, stretch = true, pixelated = false } = options
 
   if (srcURL?.startsWith('ugc://')) srcURL = 'https://ugc.voxels.com/' + srcURL.slice(6)
+
+  // Match the live, unmipped canvas. Verify the PNG dimensions before allocating GPU memory.
+  if (options.tag && srcURL) {
+    const [w, h] = options.tag
+    if (w > 0 && h > 0 && w <= 2048 && h <= 1024) {
+      const { buffer } = await fetchTextureData(srcURL, signal)
+      const png = new DataView(buffer)
+      if (buffer.byteLength >= 24 && png.getUint32(0) === 0x89504e47 && png.getUint32(16) === w && png.getUint32(20) === h) {
+        return createTexture(scene, srcURL, buffer, true, false, Math.max(w, h))
+      }
+    }
+  }
 
   if (functionTrial !== '0' && srcURL && /^https:\/\/ugc\.voxels\.com\/parcel\/\d+\/[\w-]+\.(png|jpe?g|webp|avif|gif)(?:$|[?#])/i.test(srcURL) && getGpuTextureFormat() === '.astc.ktx') {
     const size = options.size ?? (isMobile() && !/\.gif(?:$|[?#])/i.test(srcURL) ? 256 : 512)
