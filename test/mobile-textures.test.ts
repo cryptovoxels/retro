@@ -118,6 +118,47 @@ test.each(['ugc://parcel/1/large.jpg', 'https://ugc.voxels.com/parcel/1/large.jp
   expect(url.searchParams.get('hint')).toBe('.astc.ktx')
 })
 
+test.each([504, 'timeout'])('desktop gallery uses the small WebP after %s', async (failure) => {
+  vi.mocked(isMobile).mockReturnValue(false)
+  if (failure === 'timeout') fetchMock.mockRejectedValueOnce(new DOMException('Timeout', 'TimeoutError'))
+  else fetchMock.mockResolvedValueOnce({ ok: false, status: failure, headers: new Headers() })
+  fetchMock.mockResolvedValueOnce({ type: 'opaqueredirect' })
+  const texture = await fetchTexture(scene, 'ugc://parcel/7643/csEFj2.png?nonce=1', new AbortController().signal, { retry: true, stretch: true })
+  expect(fetchMock).toHaveBeenNthCalledWith(2, 'https://compressed.voxels.com/parcel/7643/csEFj2.png', expect.objectContaining({ redirect: 'manual' }))
+  expect(texture.url).toBe('data:https://ugc.voxels.com/parcel/7643/csEFj2.png.mobile-v1.webp')
+})
+
+test('a missing WebP leaves the original eligible for retry', async () => {
+  vi.mocked(isMobile).mockReturnValue(false)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const controller = new AbortController()
+  try {
+    fetchMock
+      .mockResolvedValueOnce(new Response(null, { status: 504 }))
+      .mockResolvedValueOnce({ type: 'opaqueredirect' })
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    const pending = fetchTexture(scene, 'ugc://parcel/7646/kuqvvn.png', controller.signal, { retry: true, stretch: true })
+    await vi.advanceTimersByTimeAsync(30000)
+    expect((await pending).url).toBe('data:' + fetchMock.mock.calls[0][0])
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  } finally {
+    controller.abort()
+    vi.useRealTimers()
+  }
+})
+
+test('unloading a gallery cancels the WebP request', async () => {
+  vi.mocked(isMobile).mockReturnValue(false)
+  const controller = new AbortController()
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 504 })).mockResolvedValueOnce({ type: 'opaqueredirect' })
+  fetchMock.mockImplementationOnce((_url, { signal }) => {
+    controller.abort('unloaded')
+    signal.throwIfAborted()
+  })
+  await expect(fetchTexture(scene, 'https://ugc.voxels.com/parcel/7643/gallery.jpg', controller.signal, { retry: true, stretch: true })).rejects.toBe('unloaded')
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+})
+
 test.each([true, false])('1024px artwork requests a separate compressor variant (mobile=%s)', async (mobile) => {
   vi.mocked(isMobile).mockReturnValue(mobile)
   textureSize = 1024
