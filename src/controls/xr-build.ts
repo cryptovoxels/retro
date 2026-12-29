@@ -314,8 +314,9 @@ export default class XRBuild {
           return
         }
         if (this.tray.choose()) {
-          this.material()
           this.feedback('build.select')
+          if (this.tray.active && this.tray.painting) return this.menu(false)
+          this.material()
         }
       } else if (this.tray.tab !== 'blocks') {
         if (this.target && !this.art) this.art = new XRArt(this.parcel, this.target)
