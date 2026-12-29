@@ -783,6 +783,13 @@ export default class UserInterface extends Component<UserInterfaceProps, UserInt
     this.placeFeature()
   }
 
+  placeLook(template: FeatureTemplate, bounds: BABYLON.BoundingBox) {
+    this.featureTool.setModeAdd(template)
+    this.featureTool.selection.look = bounds
+    this.placeFeature()
+    app.showSnackbar('Click the floor to place the look facing you.')
+  }
+
   private placeFeature() {
     this.setFirstPersonPerspective()
     this.closeInteractOverlay()

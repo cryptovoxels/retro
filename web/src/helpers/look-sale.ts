@@ -9,7 +9,7 @@ export async function looks(path: string, body?: object) {
   const url = '/api/looks' + path
   const r = body ? await fetch(url, { ...fetchParams, method: 'POST', body: JSON.stringify(body) }) : await cachedFetch(url + (url.includes('?') ? '&' : ''), { cache: 'reload' })
   const data = await r.json()
-  if (!data.success) throw Error(data.message || 'Could not load looks.')
+  if (!data.success) throw Object.assign(Error(data.message || 'Could not load looks.'), { hash: data.hash })
   if (body) await invalidateUrl('/api/looks*')
   return data
 }

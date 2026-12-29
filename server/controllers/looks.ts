@@ -17,12 +17,21 @@ function polygon(url: string) {
 const networks = ['https://polygon-bor-rpc.publicnode.com', 'https://polygon.drpc.org'].map(polygon)
 
 class Problem extends Error {}
+class Overlap extends Problem {
+  constructor(public hash: string) {
+    super('Some pieces are already in another listing. End that listing before offering this look.')
+  }
+}
 function endpoint(handle: (req: Request) => Promise<object>): RequestHandler {
   return async (req, res) => {
     res.set('Cache-Control', 'no-store')
     try {
       res.json({ success: true, ...(await handle(req)) })
     } catch (e: any) {
+      if (e instanceof Overlap) {
+        res.status(409).json({ success: false, message: e.message, hash: e.hash })
+        return
+      }
       const message = e instanceof Problem ? e.message : e.code === '23505' ? 'This costume already has a listing.' : 'Could not verify this look. Please retry.'
       res.status(e instanceof Problem ? 400 : 503).json({ success: false, message })
     }
@@ -68,6 +77,20 @@ export default function LooksController(db: Db, passport: PassportStatic, app: E
     return look
   }
 
+  async function checkStock(look: Look, hash = '', client?: import('pg').PoolClient) {
+    const { rows } = await db.query(
+      'looks/overlap',
+      `
+      SELECT hash FROM costume_listings
+      WHERE lower(seller)=lower($1) AND NOT closed AND expires>now() AND hash<>$2
+        AND EXISTS (SELECT 1 FROM jsonb_array_elements(listing->'items') item WHERE item->>'wid'=ANY($3::text[]))
+      LIMIT 1`,
+      [look.seller, hash, look.items.map((i) => i.wid)],
+      client,
+    )
+    if (rows.length) throw new Overlap(rows[0].hash)
+  }
+
   async function find(hash: string): Promise<Listing> {
     const { rows } = await db.query('looks/find', 'SELECT listing FROM costume_listings WHERE hash=$1', [hash])
     if (!rows.length) throw new Problem('Look not found.')
@@ -100,6 +123,7 @@ export default function LooksController(db: Db, passport: PassportStatic, app: E
     auth,
     endpoint(async (req) => {
       const look = await snapshot(Number(req.params.id), wallet(req))
+      await checkStock(look)
       const { sets } = await read((p) => inventory(look, look.seller, p))
       return { look, sets }
     }),
@@ -121,13 +145,25 @@ export default function LooksController(db: Db, passport: PassportStatic, app: E
       }
       const state = await read((p) => availability(listing, p))
       if (state.remaining !== quantity) throw new Problem('Check your available sets and collection approval.')
-      await db.query('looks/expire', 'UPDATE costume_listings SET closed=true WHERE costume_id=$1 AND expires<=now() AND NOT closed', [id])
-      await db.query(
-        'looks/post',
-        `INSERT INTO costume_listings(hash,costume_id,seller,listing,expires)
-      VALUES($1,$2,$3,$4,to_timestamp($5)) ON CONFLICT(hash) DO NOTHING`,
-        [listing.hash, id, seller, JSON.stringify(listing), end],
-      )
+      // Serialize competing signatures from the same seller. Keep Polygon calls outside the lock.
+      const client = await db.connect()
+      try {
+        await client.query('BEGIN')
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [seller.toLowerCase()])
+        await checkStock(look, listing.hash, client)
+        await client.query('UPDATE costume_listings SET closed=true WHERE costume_id=$1 AND expires<=now() AND NOT closed', [id])
+        await client.query(
+          `INSERT INTO costume_listings(hash,costume_id,seller,listing,expires)
+          VALUES($1,$2,$3,$4,to_timestamp($5)) ON CONFLICT(hash) DO NOTHING`,
+          [listing.hash, id, seller, JSON.stringify(listing), end],
+        )
+        await client.query('COMMIT')
+      } catch (e) {
+        await client.query('ROLLBACK')
+        throw e
+      } finally {
+        client.release()
+      }
       return { hash: listing.hash }
     }),
   )

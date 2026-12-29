@@ -57,27 +57,32 @@ function collectibleUrl(item: any) {
   return `${process.env.ASSET_PATH}/collections/${SUPPORTED_CHAINS_BY_ID[item.chain_id]}/${item.collection_address}/${item.token_id}`
 }
 
+type Match = { hash: string; name: string }
+
+async function matching(wid: string): Promise<Match[] | null> {
+  if (!wid) return []
+  try {
+    const r = await cachedFetch('/api/looks?wid=' + encodeURIComponent(wid) + '&', { cache: 'reload' })
+    const { looks } = await r.json()
+    return Array.isArray(looks) ? looks : null
+  } catch {
+    return null
+  }
+}
+
 function TryLook({ feature, close }: { feature: CollectibleModel; close: () => void }) {
-  const [rows, set] = useState<{ hash: string; name: string }[]>([])
-  const [failed, fail] = useState(false)
-  const [attempt, retry] = useState(0)
   const wid = feature.collectibleWid
+  const [matches, retry] = useState(() => matching(wid))
+  const [rows, set] = useState<Match[] | null>([])
   useEffect(() => {
-    if (!wid) return
     let active = true
-    cachedFetch('/api/looks?wid=' + encodeURIComponent(wid) + '&', { cache: 'reload' })
-      .then((r) => r.json())
-      .then((d) => {
-        if (!d.looks) throw Error()
-        if (active) set(d.looks)
-      })
-      .catch(() => {
-        if (active) fail(true)
-      })
+    matches.then((items) => {
+      if (active) set(items)
+    })
     return () => {
       active = false
     }
-  }, [wid, attempt])
+  }, [matches])
   const wearing = feature.currentAvatar?.isUser
   return (
     <>
@@ -85,22 +90,22 @@ function TryLook({ feature, close }: { feature: CollectibleModel; close: () => v
         onClick={() => {
           close()
           if (wearing) feature.takeOffCollectible()
-          else void previewLook(feature, rows.length === 1 ? rows[0].hash : undefined, false)
+          else void previewLook(feature, matches)
         }}
       >
         {wearing ? 'Take off wearable' : 'Try it on'}
       </button>
-      {failed && (
+      {!rows && (
         <button
           onClick={() => {
-            fail(false)
-            retry(attempt + 1)
+            set([])
+            retry(matching(wid))
           }}
         >
           Retry matching looks
         </button>
       )}
-      {rows.map((row) => (
+      {rows?.map((row) => (
         <div key={row.hash} style={{ display: 'grid', gap: '0.5rem' }}>
           <strong>{row.name}</strong>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -128,12 +133,13 @@ function TryLook({ feature, close }: { feature: CollectibleModel; close: () => v
   )
 }
 
-async function previewLook(feature: CollectibleModel, hash?: string, fullLook = true) {
+async function previewLook(feature: CollectibleModel, match: string | Promise<Match[] | null>) {
   const connector = window.connector
   const avatar = connector?.persona?.avatar
   const manager = avatar?.attachmentManager
   if (!connector || !avatar || !manager) return
-  const url = '/shop/looks/' + hash
+  let hash = typeof match === 'string' ? match : undefined
+  const fullLook = !!hash
   const name = feature.description.collectible?.name || 'Wearable'
   const panel = document.createElement('dialog')
   panel.className = 'pointer-lock-close'
@@ -186,6 +192,11 @@ async function previewLook(feature: CollectibleModel, hash?: string, fullLook = 
   panel.show()
   render(<button onClick={done}>Loading look... Cancel</button>, panel)
   try {
+    if (typeof match !== 'string') {
+      const rows = await match
+      if (!panel.isConnected) return
+      if (rows?.length === 1) hash = rows[0].hash
+    }
     const data = hash
       ? await cachedFetch('/api/looks/' + hash)
           .then((r) => r.json())
@@ -226,7 +237,7 @@ async function previewLook(feature: CollectibleModel, hash?: string, fullLook = 
               <button
                 onClick={() => {
                   done()
-                  route(url)
+                  route('/shop/looks/' + hash)
                 }}
               >
                 View set
@@ -245,7 +256,7 @@ async function previewLook(feature: CollectibleModel, hash?: string, fullLook = 
         <>
           Couldn't load preview.{' '}
           {hash && (
-            <a href={url} onClick={done}>
+            <a href={'/shop/looks/' + hash} onClick={done}>
               Open in shop
             </a>
           )}{' '}

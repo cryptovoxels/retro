@@ -72,7 +72,7 @@ async function cachedFetch(url: string, opts?: RequestInit, ttlSeconds?: Seconds
     }
 
     if (!r.ok) {
-      throw new Error(`HTTP error! Status: ${r.status}`)
+      throw Object.assign(new Error(`HTTP error! Status: ${r.status}`), { response: r })
     }
 
     const memo: Memo = {

@@ -4,6 +4,7 @@ import { act } from 'preact/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import { costumeParts } from '../common/messages/costumes'
 import { AvatarAttachmentManager } from '../src/attachment-manager'
+import { lookDisplay } from '../src/tools/look-display'
 import { CostumePane } from '../src/ui/interact/costume-pane'
 import Costumer from '../web/src/costumer'
 import { Wearable } from '../web/src/costumer/wearable'
@@ -78,6 +79,24 @@ it('keeps mixed-case bones and repairs incomplete transforms without changing th
   expect(missing.scaling).toEqual([0.5, 0.5, 0.5])
   head.position[0] = 4
   expect(hat.position[0]).toBe(0)
+})
+
+it('places both gloves as one display with the original signed fits and one model load', async () => {
+  const wearable = { id: 'gloves', hash: 'vox', token_id: 0 }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ wearable })))
+  vi.mocked(runCompute).mockResolvedValueOnce({ size: [15, 16, 16], positions: new Int8Array([-5, 0, -5, 5, 10, 5]) })
+  const glove = { ...hat, wid: wearable.id, rotation: [0, -90, 0] }
+  const { template, bounds } = await lookDisplay([
+    { ...glove, bone: 'RightHand' },
+    { ...glove, bone: 'lefthand', scaling: [-1, 1, 1] },
+  ])
+  expect(runCompute).toHaveBeenCalledTimes(1)
+  expect(template.type).toBe('group')
+  expect(template.children).toHaveLength(2)
+  expect(template.children?.[0]).toMatchObject({ type: 'collectible-model', collectible: wearable, tryable: true, tryBone: 'righthand', tryRotation: [0, -Math.PI / 2, 0] })
+  expect(template.children?.[1]).toMatchObject({ tryBone: 'lefthand', tryScale: [-1, 1, 1] })
+  expect(bounds.maximum.x - bounds.minimum.x).toBeGreaterThan(0.5)
+  expect(bounds.minimum.y).toBeGreaterThan(0)
 })
 
 it('waits for the last edit before wearing it', async () => {

@@ -5,6 +5,7 @@ import cachedFetch from '../../../web/src/helpers/cached-fetch'
 import { wearCostume } from '../../../web/src/costumer/utils'
 import { onListArrowKeys } from '../../../web/src/helpers/keynav'
 import { app } from '../../../web/src/state'
+import { lookDisplay } from '../../tools/look-display'
 import CostumeTool from '../../tools/costume'
 
 export function CostumePane({ onEdit }: { onEdit: () => void }) {
@@ -20,6 +21,39 @@ export function CostumePane({ onEdit }: { onEdit: () => void }) {
   const original = useRef<Costume | undefined>(undefined)
   const list = useRef<HTMLUListElement>(null)
   const wallet = app.state.wallet?.toLowerCase()
+
+  const placing = useRef(false)
+  const place = async () => {
+    const parts = worn?.attachments
+    if (!parts?.length || busy || placing.current) return
+    const parcel = window.ui?.grid?.nearestEditableParcel()
+    if (!parcel) {
+      setError('Go to a parcel you can edit to place this look.')
+      return
+    }
+    const free = parcel.budget.remaining('collectible-model')
+    if (parts.length > free) {
+      setError(`This look needs ${parts.length} collectible slots. You have ${free} left on this parcel.`)
+      return
+    }
+    placing.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const { template, bounds } = await lookDisplay(parts)
+      if (!placing.current) return
+      if (window.ui?.grid.nearestEditableParcel() !== parcel || !parcel.budget.hasBudgetForFeature(template).pass) {
+        setError('The parcel or its available space changed. Try again.')
+        return
+      }
+      window.ui.placeLook(template, bounds)
+    } catch {
+      setError('Could not load every wearable. Check the pieces and try again.')
+    } finally {
+      placing.current = false
+      setBusy(false)
+    }
+  }
 
   const restore = () => {
     if (highlighted.value === null) return
@@ -45,6 +79,7 @@ export function CostumePane({ onEdit }: { onEdit: () => void }) {
     original.current = avatar?.attachmentManager?.costume ?? app.state.costume
     window.addEventListener('blur', restore)
     return () => {
+      placing.current = false
       window.removeEventListener('blur', restore)
       if (editing.current) return
       restore()
@@ -130,6 +165,11 @@ export function CostumePane({ onEdit }: { onEdit: () => void }) {
         >
           Edit
         </button>
+        {!!worn?.attachments?.length && (
+          <button type="button" disabled={busy} onClick={place}>
+            {placing.current ? 'Loading look...' : 'Place look in world'}
+          </button>
+        )}
         <a href="/avatar">Upload avatar</a>
         <a href="/wearables/new">Create wearable</a>
       </div>

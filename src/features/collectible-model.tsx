@@ -33,6 +33,7 @@ export default class CollectibleModel extends Feature3D<CollectibleModelRecord> 
   }
   sharedState: CollectibleModelSharedState = { wornBy: null }
   lastAvatarId: string | null = null
+  loadFailed = false
   proximityTrigger: FeatureTrigger | null = null
   refreshAvatarsIntervalHandle: NodeJS.Timeout | null = null
   ActionGui: ActionGui | null = null
@@ -97,6 +98,7 @@ export default class CollectibleModel extends Feature3D<CollectibleModelRecord> 
   }
 
   async generate() {
+    this.loadFailed = false
     let url: string
 
     if (this.url) {
@@ -108,6 +110,7 @@ export default class CollectibleModel extends Feature3D<CollectibleModelRecord> 
     try {
       mesh = await voxImporter().import(url, { signal: this.abortController.signal })
     } catch (e) {
+      this.loadFailed = true
       await this.onError()
       return Promise.resolve()
     }
@@ -132,7 +135,7 @@ export default class CollectibleModel extends Feature3D<CollectibleModelRecord> 
       this.refreshAvatars()
     }, 2000)
 
-    if (this.collectible && !!this.description.tryable) {
+    if (this.collectible && this.description.tryable && this.shouldShowTryOnPopup) {
       this.proximityTrigger = this.addTrigger({ proximityToTrigger: 3.5, onTrigger: this.onTrigger, onUnTrigger: this.onUnTrigger })
     }
 

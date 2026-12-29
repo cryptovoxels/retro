@@ -109,6 +109,45 @@ it('keeps wearable actions clickable and restores the previous fit after trying 
     act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
     expect(manager.costume).toBe(original)
     await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+
+    let resolve!: () => void
+    const delayed = vi.fn(async (url: string) => {
+      if (url.includes('?wid=')) {
+        await new Promise<void>((ready) => (resolve = ready))
+        return { ok: true, json: async () => ({ looks: [{ hash: 'pair', name: 'Gloves' }] }) }
+      }
+      const attachments = ['lefthand', 'righthand'].map((bone) => ({ wid: 'glove', bone }))
+      return { ok: true, json: async () => ({ listing: { costume: { name: 'Gloves', attachments } } }) }
+    })
+    vi.stubGlobal('fetch', delayed)
+    const gloves = { ...feature, collectibleWid: 'glove' }
+    open(gloves)
+    act(() => button('Try it on')!.click())
+    expect(button('Loading look... Cancel')).toBeTruthy()
+    resolve()
+    await vi.waitFor(() => expect(button('Full look')).toBeTruthy())
+    expect(manager.costume.attachments.map((a) => a.bone)).toEqual(['head', 'spine2', 'lefthand', 'righthand'])
+    expect(button('View set')).toBeTruthy()
+    expect(delayed).toHaveBeenCalledTimes(2)
+    act(() => button('Take off')!.click())
+    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+
+    open(gloves)
+    act(() => button('Try it on')!.click())
+    act(() => button('Loading look... Cancel')!.click())
+    resolve()
+    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+    expect(delayed).toHaveBeenCalledTimes(3)
+    expect(manager.costume).toBe(original)
+
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(Error('offline')))
+    open({ ...feature, collectibleWid: 'hat' })
+    act(() => button('Try it on')!.click())
+    await vi.waitFor(() => expect(button('Take off')).toBeTruthy())
+    expect(manager.costume.attachments.map((a) => a.wid)).toEqual(['coat', 'hat'])
+    act(() => button('Take off')!.click())
+    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+    expect(manager.costume).toBe(original)
   } finally {
     delete (document as any).pointerLockElement
     delete (document as any).exitPointerLock
