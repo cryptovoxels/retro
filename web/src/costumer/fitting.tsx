@@ -41,8 +41,6 @@ export function Fitting({ file, bone, fit, change, ready, locked }: Props) {
       const scene = setupScene(el, engine, 'studio')
       const camera = scene.activeCamera as BABYLON.ArcRotateCamera
       camera.panningSensibility = 0
-      camera.beta = 1.45
-      camera.alpha = -1
       camera.fov = 0.68
       engine.runRenderLoop(() => scene.render())
       setScene(scene)

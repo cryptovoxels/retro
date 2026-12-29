@@ -64,7 +64,7 @@ export default class Avatar extends Component<Props, State> {
           this.dispose()
 
           const material = new BABYLON.StandardMaterial(`material/costume`, scene)
-          material.diffuseColor.set(0.82, 0.81, 0.8)
+          material.diffuseColor.setAll(0.82)
           material.specularPower = 1000
           this.material = material
 

@@ -2,7 +2,7 @@ import { createEngine } from '../../../common/helpers/utils'
 import { useEffect, useState } from 'preact/hooks'
 import { Costume } from '../../../common/types'
 import voxImport from '../../../common/vox-import/sync-vox-import'
-import { createRingLight } from '../helpers/scenes'
+import { studioLight } from '../helpers/scenes'
 
 type Props = {
   id?: string
@@ -13,7 +13,7 @@ async function loadCostume(scene: BABYLON.Scene, costume: Costume) {
   const imported = await BABYLON.SceneLoader.ImportMeshAsync(null, `/models/`, 'avatar.glb', scene)
 
   const material = new BABYLON.StandardMaterial(`material/costume`, scene)
-  material.diffuseColor.set(0.82, 0.81, 0.8)
+  material.diffuseColor.setAll(0.82)
   material.emissiveColor.set(0.1, 0.1, 0.1)
   material.specularPower = 1000
   material.blockDirtyMechanism = true
@@ -98,7 +98,7 @@ export default function RenderCostume(props: Props) {
         camera.attachControl(canvas, true)
 
         // Lighting
-        createRingLight(scene, scene.activeCamera as BABYLON.Camera)
+        studioLight(scene)
 
         // Load costme
         if (props.id) {

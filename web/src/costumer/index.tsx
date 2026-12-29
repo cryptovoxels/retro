@@ -614,13 +614,16 @@ export default class Costumer extends Component<Props, State> {
                 if (bone) this.addAttachmentForBone(bone)
               }}
             >
-              <option value="">+ Add wearable to...</option>
+              <option value="">{attachments.length >= costumeLimit ? 'All slots used' : '+ Add wearable to...'}</option>
               {BoneNames.filter((b) => !b.includes('index')).map((b) => (
                 <option key={b} value={b}>
                   {part(b)}
                 </option>
               ))}
             </select>{' '}
+            <small>
+              {attachments.length}/{costumeLimit} slots
+            </small>{' '}
             <a href="/wearables/new">Create wearable</a>
           </div>
 
