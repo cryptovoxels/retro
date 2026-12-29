@@ -77,6 +77,7 @@ export default class Avatar extends Component<Props, State> {
 
           const armature = meshes[1] as BABYLON.Mesh
           armature.material = material
+          armature.applyFog = false
           armature.isPickable = false
 
           applySkin(material, this.props.costume?.skin)
@@ -177,7 +178,8 @@ export default class Avatar extends Component<Props, State> {
     groups.forEach((group) => {
       group.targetedAnimations.forEach((targetedAnimationsKey) => {
         targetedAnimationsKey.animation.blendingSpeed = 0.1
-        targetedAnimationsKey.animation.enableBlending = true
+        // Blending from the bind pose spins the preview around on load.
+        targetedAnimationsKey.animation.enableBlending = !this.props.preview
         const boneNode = lookup[targetedAnimationsKey.target.name]
         if (!boneNode) {
           return

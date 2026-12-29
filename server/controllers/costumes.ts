@@ -57,8 +57,10 @@ export default function CostumesController(db: Db, passport: PassportStatic, app
       'embedded/update-costume',
       `
     update costumes set
-    name=coalesce($1,name),
-      attachments=coalesce($2,attachments), skin=coalesce($3, skin), default_color=coalesce($4, '#f3f3f3')
+      name=coalesce($1,name),
+      look_hash=case when attachments::jsonb is distinct from $2::json::jsonb or skin is distinct from coalesce($3,skin)
+        or default_color is distinct from coalesce($4,'#f3f3f3') then null else look_hash end,
+      attachments=coalesce($2::json,attachments), skin=coalesce($3, skin), default_color=coalesce($4, '#f3f3f3')
     where
       id=$5 and lower(wallet) = lower($6)
   `,
