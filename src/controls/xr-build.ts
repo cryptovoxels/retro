@@ -6,6 +6,7 @@ import XRArt, { type ArtEdit, pickArt } from './xr-art'
 import XRMop from './xr-mop'
 import type Feature from '../features/feature'
 import { blockUV } from '../utils'
+import { runGrid } from '../mono-pool'
 
 type Cell = [number, number, number]
 type Stroke = { cells: Cell[]; block: number }
@@ -19,6 +20,8 @@ export default class XRBuild {
   private history: (Stroke | ArtEdit)[] = []
   private art?: XRArt
   private mop?: XRMop
+  private sticker?: BABYLON.Mesh
+  private jumping = false
   private target?: Feature
   private saving = false
   private pending: BABYLON.AbstractMesh[] = []
@@ -104,6 +107,7 @@ export default class XRBuild {
   }
 
   menu(open: boolean) {
+    this.sticker?.setEnabled(false)
     this.cancel()
     if (open) {
       this.mop?.hide()
@@ -117,10 +121,53 @@ export default class XRBuild {
       this.tray.tab = 'move art'
     }
     if (!open && this.tray.tab === 'move art') this.hint = 'point at an image or NFT'
+    if (!open && this.tray.painting) this.hint = 'Tag Run - left trigger\nsave and jump to a random spot'
   }
 
   get holding() {
-    return !!this.art?.held
+    return !!this.art?.held || this.jumping
+  }
+
+  private wristSticker() {
+    const scene = this.ghost.getScene()
+    const sticker = BABYLON.MeshBuilder.CreatePlane('tag-run', { width: 0.088, height: 0.055 }, scene)
+    sticker.parent = this.left.grip || this.left.pointer
+    sticker.position.set(0.025, 0.055, -0.1)
+    sticker.billboardMode = BABYLON.Mesh.BILLBOARDMODE_ALL
+    sticker.isPickable = false
+    const mat = new BABYLON.StandardMaterial('tag-run', scene)
+    mat.diffuseTexture = new BABYLON.Texture('/images/tag-run.png', scene)
+    mat.diffuseTexture.hasAlpha = true
+    mat.emissiveColor = BABYLON.Color3.White()
+    mat.disableLighting = true
+    sticker.material = mat
+    return sticker
+  }
+
+  async tagRun(visited: Set<number>) {
+    const { tab } = this.tray
+    if ((tab !== 'mop' && tab !== 'roller') || this.tray.mesh.isEnabled() || this.saving || this.jumping || !this.writable()) return
+    const id = this.parcel.id
+    if (typeof id !== 'number') return
+    this.jumping = true
+    this.mop?.stop()
+    this.hint = 'finding a random spot...'
+    try {
+      const wallet = window.user?.wallet?.toLowerCase() || null
+      const spot = await runGrid((w) => w.tagSpot(wallet, id, visited))
+      if (this.tray.mesh.isDisposed() || !this.writable()) return
+      if (!spot) {
+        this.hint = 'no other spots to paint'
+        return
+      }
+      if (this.mop?.marked) await this.saveTag(this.mop)
+      if (this.mop?.marked || this.tray.mesh.isDisposed()) return
+      return { ...spot, tab }
+    } catch {
+      this.hint = 'Tag Run unavailable - try again'
+    } finally {
+      this.jumping = false
+    }
   }
 
   cancel() {
@@ -248,6 +295,9 @@ export default class XRBuild {
       const roller = this.tray.tab === 'roller'
       this.ray.length = roller ? 0.32 : 0.14
       if (this.saving) return 'saving tag...'
+      if (this.jumping) return this.hint
+      this.sticker ??= this.wristSticker()
+      if (!this.sticker.isEnabled()) this.sticker.setEnabled(true)
       this.mop ??= new XRMop(this.parcel, this.right)
       const hit = this.surfaceHit()
       this.mop.tick(hit.pickedMesh === this.parcel.glassMesh ? null : hit, this.ray, roller)
@@ -411,7 +461,7 @@ export default class XRBuild {
   }
 
   undo() {
-    if (this.saving) return
+    if (this.saving || this.jumping) return
     if (this.tray.painting) {
       this.mop?.clear()
       this.tray.tag = this.hint = ''
@@ -439,6 +489,7 @@ export default class XRBuild {
 
   dispose() {
     this.cancel()
+    this.sticker?.dispose(false, true)
     this.mop?.dispose()
     this.mop = undefined
     this.clearCells()

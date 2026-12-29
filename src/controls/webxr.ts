@@ -10,6 +10,7 @@ import { postWomp, WompType } from '../ui/take-womp'
 import type { PendingWomp } from '../store'
 import { app } from '../../web/src/state'
 import { defaultColors } from '../../common/content/blocks'
+import { CAMERA_HEIGHT } from '../../common/helpers/utils'
 import Snackbar from '../../web/src/components/snackbar'
 import { PanelType } from '../../web/src/components/panel'
 import { EYE } from './utils/player-body'
@@ -71,6 +72,8 @@ export default class XROverlay {
   private build?: XRBuild
   private buildHint = ''
   private buildUntil = 0
+  private visited = new Set<number>()
+  private landing?: { id: number; tab: 'mop' | 'roller'; left: BABYLON.WebXRInputSource; until: number }
 
   constructor(scene: BABYLON.Scene, canvas: HTMLCanvasElement, controls: Controls) {
     this.scene = scene
@@ -218,6 +221,9 @@ export default class XROverlay {
     const bindController = (controller: BABYLON.WebXRInputSource) => {
       const bind = (mc: BABYLON.WebXRAbstractMotionController) => {
         if (mc.handedness === 'left') {
+          mc.getMainComponent()?.onButtonStateChangedObservable.add((c) => {
+            if (c.changes.pressed?.current && this.active && !this.panel && !this.xrTeleportation?.teleportationTargetMesh?.isVisible) void this.tagRun(controller)
+          })
           mc.getComponentOfType('squeeze')?.onButtonStateChangedObservable.add((c) => {
             if (!c.changes.pressed || this.helper.state !== BABYLON.WebXRState.IN_XR) return
             if (!this.womp && !this.panel?.viewer) this.buildMenu(controller, c.pressed)
@@ -423,7 +429,42 @@ export default class XROverlay {
     this.panel = undefined
   }
 
+  private async tagRun(left: BABYLON.WebXRInputSource) {
+    const build = this.build
+    const grid = this.controls.grid
+    if (!build || !grid?.openWorldReady || grid.isolating || !build.tracked(this.helper.sessionManager) || grid.currentParcel(true) !== build.parcel) return
+    const spot = await build.tagRun(this.visited)
+    if (!spot || this.build !== build || !this.active || this.panel || grid.currentParcel(true) !== build.parcel) return
+    if (spot.reset) this.visited.clear()
+    this.visited.add(build.parcel.id as number)
+    this.stopBuild()
+    this.buildHint = 'Tag Run - loading spot...'
+    this.buildUntil = Date.now() + 15000
+    this.landing = { id: spot.id, tab: spot.tab, left, until: this.buildUntil }
+    window.persona.teleport({ position: new BABYLON.Vector3(spot.x, spot.y + CAMERA_HEIGHT, spot.z) })
+  }
+
+  private resumePaint(now: number) {
+    const landing = this.landing!
+    const grid = this.controls.grid
+    if (now >= landing.until || !grid?.openWorldReady || this.controls.vehicleFeature || this.womp) {
+      this.landing = undefined
+      this.buildHint = 'Tag Run - spot unavailable'
+      this.buildUntil = now + 3000
+      return
+    }
+    const parcel = grid.currentParcel()
+    if (parcel?.id !== landing.id || !parcel.canEdit || !parcel.voxelMesh || !parcel.field || !grid.isOpen) return
+    this.landing = undefined
+    this.buildMenu(landing.left, true)
+    if (!this.build) return
+    this.build.tray.tab = landing.tab
+    this.build.tray.active = true
+    this.build.menu(false)
+  }
+
   private buildMenu(left: BABYLON.WebXRInputSource, open: boolean) {
+    if (this.landing) return
     if (this.build?.holding || (!open && !this.build?.tray.mesh.isEnabled())) return
     this.closePanel()
     if (!open) {
@@ -458,6 +499,8 @@ export default class XROverlay {
   }
 
   private resetInput() {
+    this.landing = undefined
+    this.visited.clear()
     this.stow()
     this.stopBuild()
     this.controls.body.resetMotion()
@@ -502,6 +545,7 @@ export default class XROverlay {
     }
 
     const now = Date.now()
+    if (this.landing) this.resumePaint(now)
     if (now - this.rideScanAt > 500) {
       this.rideScanAt = now
       this.scanRides(camera.position)
