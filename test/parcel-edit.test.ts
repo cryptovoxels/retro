@@ -28,6 +28,32 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+test('a buyer can retry a failed ownership check and start editing without reloading', async () => {
+  app.state.wallet = '0xbuyer'
+  stubFetch({ '/api/parcels/42.json': { success: true, parcel }, '/api/parcels/42/query': { success: false } })
+  root = await renderView('parcel-edit-buyer', h(ParcelEdit, { id: '42' }) as any, '[role=status]')
+  expect(root.textContent).toContain('Could not check ownership')
+  expect(root.querySelector('form')).toBeNull()
+
+  stubFetch({
+    '/api/parcels/42/query': { success: true },
+    '/api/parcels/42.json': { success: true, parcel: { ...parcel, owner: { owner: '0xBuyer' } } },
+  })
+  root.querySelector('button')!.click()
+  await vi.waitFor(() => expect(root.querySelector('#parcel-edit-form')).toBeTruthy())
+  expect(root.textContent).toContain('collaborators')
+})
+
+test('an unconfirmed transfer leaves editing locked and explains which wallet to use', async () => {
+  app.state.wallet = '0xbuyer'
+  stubFetch({ '/api/parcels/42.json': { success: true, parcel }, '/api/parcels/42/query': { success: true } })
+  const fetch = vi.spyOn(globalThis, 'fetch')
+  root = await renderView('parcel-edit-pending', h(ParcelEdit, { id: '42' }) as any, '[role=status]')
+  expect(root.textContent).toContain('wallet you used to buy it')
+  expect(root.querySelector('form')).toBeNull()
+  expect(fetch.mock.calls.filter(([url]) => String(url).includes('/42/query'))).toHaveLength(1)
+})
+
 test('history has explicit actions, readable sections and no unlabeled upload', async () => {
   await mount()
   expect([...root.querySelectorAll('h2')].map((el) => el.textContent)).toEqual(['parcel details', 'build permissions', 'collaborators', 'parcel edit history'])

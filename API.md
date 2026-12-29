@@ -390,7 +390,7 @@ Redirect to the parcel preview renderer
 
 Re-read the parcel's owner from the contract, then return it
 
-A read with a side effect: it asks the contract who owns the parcel and writes the answer back before answering. The `parcel` it returns is the model object, not the `/api/parcels/{id}.json` shape.
+A read with a side effect: it asks the contract who owns the parcel and writes the answer back before answering. The `parcel` it returns is the model object, not the `/api/parcels/{id}.json` shape. Returns `{"success": false}` if the parcel is missing or the refresh fails. Ownership changes also refresh build permissions for connected players.
 
 **parameters**
 

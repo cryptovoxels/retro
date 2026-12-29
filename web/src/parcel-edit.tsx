@@ -7,6 +7,7 @@ import { route } from 'preact-router'
 import { app } from './state'
 import { ParcelUser } from '../../common/helpers/parcel-helper'
 import { AvatarLink } from './components/avatar-link'
+import { ParcelOwnership } from './components/parcel-ownership'
 
 type Version = {
   id: number
@@ -294,7 +295,8 @@ export default function ParcelEdit(props: Props) {
       <section>
         <article>
           {title}
-          <p>You don't have permission to edit this parcel.</p>
+          <p>Just bought this parcel? It can take a minute for editing to unlock.</p>
+          <ParcelOwnership key={parcel.id} id={parcel.id} auto onRefresh={setParcel} />
         </article>
       </section>
     )

@@ -20,6 +20,25 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+test('a connected buyer can build on the same parcel after a sale', () => {
+  const p = parcel(false)
+  const user = { wallet: '0xbuyer', parcels: [] }
+  vi.stubGlobal('user', user)
+  p.authFromSocket(undefined)
+  expect(p.canEdit).toBe(false)
+  p.updateMeta({ owner: '0xBuyer' })
+  p.authFromSocket('Owner')
+  expect(user.parcels).toContain(p)
+  expect(p.canEdit).toBe(true)
+  const patch = { voxels: { positions: [[1, 2, 3]], value: 17 } }
+  p.sendPatch(patch)
+  expect(p.grid.patchParcel).toHaveBeenCalledWith(p.id, patch)
+  p.updateMeta({ owner: '0xnext' })
+  p.authFromSocket(undefined)
+  expect(p.canEdit).toBe(false)
+  expect(user.parcels).not.toContain(p)
+})
+
 test.each(['Owner', 'Collaborator'])('%s saves sandbox builds', (role) => {
   const p = parcel(true, role)
   const edit = { voxels: { positions: [[1, 2, 3]], value: 5 } }
