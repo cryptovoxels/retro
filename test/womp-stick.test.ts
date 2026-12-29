@@ -73,14 +73,20 @@ it('frames a selfie, mirrors the prop on another player and captures only once a
   const remote = new Stick(scene)
   const tick = () => stick.tick(1 / 72)
   const preview = scene.getTextureByName('womp') as BABYLON.RenderTargetTexture
+  const pole = scene.getMeshByName('womp-pole')!
+  const grip = scene.getMeshByName('womp-grip')!
   let yaw = 0
   preview.onBeforeRenderObservable.add(() => {
     yaw = avatar.orientation.y
+    expect(pole.isEnabled()).toBe(stick.selfie)
+    expect(grip.isEnabled()).toBe(stick.selfie)
+    expect(stick.head.isEnabled()).toBe(false)
   })
   const read = vi.spyOn(preview, 'readPixels').mockResolvedValue(new Uint8Array(4))
   vi.spyOn(BABYLON.Tools, 'DumpDataAsync').mockResolvedValue('data:image/jpeg;base64,AA==')
   try {
     tick()
+    expect(stick.head.isEnabled()).toBe(true)
     expect(preview.activeCamera!.getForwardRay().direction.z).toBeLessThan(0)
     expect(scene.activeCamera).toBe(head)
     remote.place(stick.pose, pos)

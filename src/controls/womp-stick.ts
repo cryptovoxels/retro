@@ -94,7 +94,8 @@ export default class WompStick extends Stick {
     if (this.selfie) rotation.multiplyInPlace(this.flip)
     const avatar = this.controls.persona.avatar
     const yaw = avatar?.orientation.y
-    this.root.setEnabled(false)
+    const hidden = this.selfie ? this.head : this.root
+    hidden.setEnabled(false)
     try {
       if (this.selfie && avatar) {
         this.camera.position.subtractToRef(avatar.position, this.target)
@@ -109,7 +110,7 @@ export default class WompStick extends Stick {
     } finally {
       if (avatar && yaw !== undefined) avatar.orientation.y = yaw
       avatar?.hide()
-      this.root.setEnabled(true)
+      hidden.setEnabled(true)
     }
   }
 
