@@ -97,10 +97,10 @@ export default class WompStick extends Stick {
     }
   }
 
-  tick(dt: number, left?: BABYLON.WebXRInputSource) {
+  tick(dt: number, left?: BABYLON.WebXRInputSource, canHop = true) {
     if (this.capturing) return 'Developing...'
     const now = performance.now()
-    if (left && this.controls.grid?.openWorldReady && !this.controls.grid.isolating) this.sticker ??= wristSticker(left, 'womp-hop')
+    if (canHop && left && this.controls.grid?.openWorldReady && !this.controls.grid.isolating) this.sticker ??= wristSticker(left, 'womp-hop')
     this.length = BABYLON.Scalar.Clamp(this.length + this.extend * dt, 0.45, 2)
     this.hand.getWorldPointerRayToRef(this.ray)
     const { origin, direction } = this.ray

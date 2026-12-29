@@ -146,9 +146,14 @@ export default class XRBuild {
     return this.left
   }
 
-  async tagRun(visited: Set<number>) {
+  get paintTool() {
     const { tab } = this.tray
-    if ((tab !== 'mop' && tab !== 'roller') || this.tray.mesh.isEnabled() || this.saving || this.jumping || !this.writable()) return
+    if ((tab === 'mop' || tab === 'roller') && !this.tray.mesh.isEnabled() && !this.saving && !this.jumping) return tab
+  }
+
+  async tagRun(visited: Set<number>) {
+    const tab = this.paintTool
+    if (!tab || !this.writable()) return
     const id = this.parcel.id
     if (typeof id !== 'number') return
     this.jumping = true
@@ -286,8 +291,15 @@ export default class XRBuild {
     return t
   }
 
-  tick() {
+  tick(paused = false) {
     this.mop?.broadcast()
+    if (paused && this.tray.painting) {
+      this.armed = false
+      this.sticker?.setEnabled(false)
+      this.mop?.stop()
+      this.mop?.hide()
+      return ''
+    }
     if (this.pending.length && this.surface !== this.parcel.voxelMesh) this.clearCells()
     this.right.getWorldPointerRayToRef(this.ray)
     this.ray.length = 20
