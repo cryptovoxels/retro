@@ -9,18 +9,21 @@ import { clearCostumes, wearCostume } from './costumer/utils'
 import { buy, cancel, looks, pol, quote, receipt, receiptKey, sign } from './helpers/look-sale'
 
 const layout = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 23rem), 1fr))', gap: '1rem', alignItems: 'start' }
+async function spot() {
+  try {
+    const r = await cachedFetch('https://api.coinbase.com/v2/prices/POL-USD/spot', {}, 60)
+    const { data } = await r.json()
+    if (data?.base === 'POL' && data.currency === 'USD' && Number(data.amount) > 0) return Number(data.amount)
+  } catch {}
+  return 0
+}
+
 function useRate() {
   const [rate, update] = useState<number>()
   useEffect(() => {
-    cachedFetch('https://api.coinbase.com/v2/prices/POL-USD/spot', {}, 60)
-      .then((r) => r.json())
-      .then(({ data }) => {
-        if (data?.base === 'POL' && data.currency === 'USD' && Number(data.amount) > 0) update(Number(data.amount))
-        else update(0)
-      })
-      .catch(() => update(0))
+    void spot().then(update)
   }, [])
-  return rate
+  return [rate, update] as const
 }
 
 const dollars = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' })
@@ -111,7 +114,7 @@ function useAction() {
 
 export function SellLook({ id }: { id: string }) {
   const [draft, load] = useState<{ look: Look; sets: number }>()
-  const rate = useRate()
+  const [rate, update] = useRate()
   const [usd, setUsd] = useState('')
   const [amount, price] = useState('')
   const valid = /^\d+(\.\d{1,18})?$/.test(amount) && amount.length <= 42 && Number(amount) > 0
@@ -119,27 +122,42 @@ export function SellLook({ id }: { id: string }) {
   const [days, duration] = useState(30)
   const [signed, hold] = useState<Listing>()
   const { run, set, busy, message } = useAction()
-  useEffect(() => {
-    void run('Checking your sets...', async () => {
+  const refresh = () =>
+    run('Checking your sets...', async () => {
       const { looks: existing } = await looks('?costume=' + id)
       if (existing.length) {
         route('/shop/looks/' + existing[0].hash, true)
         return
       }
-      const data = await looks('/draft/' + id)
+      const data = await looks('/draft/' + id).catch((e) => {
+        if (e.message.endsWith('400')) throw Error('Use at least two different minted pieces from one Polygon collection you own. Check the costume fit and name.')
+        if (e.message.endsWith('401')) throw Error('Sign in with the wallet that owns this costume.')
+        throw Error('Could not check your sets. Try again.')
+      })
       load(data)
       count(Math.max(1, data.sets - 1))
     })
+  useEffect(() => {
+    void refresh()
   }, [])
   const max = draft?.sets || 0
   const publish = () =>
     run('Checking Polygon...', async () => {
       if (!draft) return
-      const listing = signed || (await sign(draft.look, amount, quantity, days, quantity < max, set))
+      if (!signed && usd) {
+        const current = await spot()
+        if (!current) throw Error('Could not refresh the USD price. Try again or enter POL.')
+        if (current !== rate) {
+          update(current)
+          price((Number(usd) / current).toFixed(6))
+          throw Error('The POL price changed. Review the new amount before listing.')
+        }
+      }
+      const listing = signed || (await sign(draft.look, amount, quantity, days, max - quantity, set))
       hold(listing)
-      const { start, end, signature, counter, price, quantity: sets } = listing
+      const { start, end, signature, counter, price: fixed, quantity: sets } = listing
       set('Publishing the signed listing...')
-      const data = await looks('', { id: Number(id), start, end, signature, counter, price, quantity: sets })
+      const data = await looks('', { id: Number(id), start, end, signature, counter, price: fixed, quantity: sets })
       route('/shop/looks/' + data.hash, true)
     })
   return (
@@ -199,7 +217,7 @@ export function SellLook({ id }: { id: string }) {
               </div>
               {Number.isInteger(quantity) && quantity >= 1 && quantity <= max && (
                 <p aria-live="polite">
-                  You will keep {max - quantity} {max - quantity === 1 ? 'set' : 'sets'} if all {quantity} sell.
+                  {max - quantity} {max - quantity === 1 ? 'set' : 'sets'} left in your wallet if {quantity} {quantity === 1 ? 'sells' : 'sell'}.
                 </p>
               )}
               <div class="f">
@@ -221,7 +239,7 @@ export function SellLook({ id }: { id: string }) {
               </p>
             )}
             <p>No Voxels fee. Polygon charges for approvals and cancellations.</p>
-            <p>Approval lets Seaport transfer items across this collection. Only sign the sale after checking the price and quantity.</p>
+            <p>Approval lets Seaport transfer items across this collection. Your wallet signs the total for all sets. Editing or deleting the costume won't cancel the sale.</p>
             <button class="primary" disabled={busy || !valid || !Number.isInteger(quantity) || quantity < 1 || quantity > max} onClick={publish}>
               {signed ? 'Retry publishing' : amount && quantity > 0 ? 'List ' + quantity + (quantity === 1 ? ' set' : ' sets') + ' at ' + amount + ' POL each' : 'List for sale'}
             </button>
@@ -240,13 +258,14 @@ export function SellLook({ id }: { id: string }) {
           </>
         )}
         {message}
+        {!busy && !draft && <button onClick={refresh}>Retry</button>}
       </aside>
     </section>
   )
 }
 
 export function Checkout({ hash }: { hash: string }) {
-  const rate = useRate()
+  const [rate] = useRate()
   const [detail, show] = useState<Detail>()
   const [review, confirm] = useState<{ fee: bigint; owned: number }>()
   const [saved, save] = useState<number>()
@@ -280,6 +299,7 @@ export function Checkout({ hash }: { hash: string }) {
     await clearCostumes()
     save(costume.id)
     localStorage.removeItem(key)
+    localStorage.removeItem(key + '-nonce')
     if (wear) {
       await wearCostume(costume)
       route('/costumer/' + costume.id)
@@ -287,6 +307,7 @@ export function Checkout({ hash }: { hash: string }) {
   }
   const checkout = () =>
     run('Checking wallet...', async () => {
+      if (pending && (await sync()).owned === l.items.length) return
       if (!pending) {
         if (!review) {
           confirm(await quote(l))
@@ -340,7 +361,7 @@ export function Checkout({ hash }: { hash: string }) {
             <a href={'/costumer/' + l.costume.id}>My costume</a>
           </>
         ) : !app.signedIn ? (
-          <a href="/login">Sign in to buy or wear</a>
+          <a href={'/account?redirect=' + encodeURIComponent('/shop/looks/' + l.hash)}>Sign in to buy or wear</a>
         ) : owned === l.items.length ? (
           <>
             <p>{saved ? 'Saved to your costumes.' : 'You own every piece.'} Your other outfits stay saved.</p>
@@ -356,9 +377,14 @@ export function Checkout({ hash }: { hash: string }) {
             )}
           </>
         ) : pending ? (
-          <button disabled={busy} onClick={checkout}>
-            Retry sync
-          </button>
+          <>
+            <a href={'https://polygonscan.com/tx/' + pending} target="_blank" rel="noopener noreferrer">
+              Check transaction
+            </a>{' '}
+            <button disabled={busy} onClick={checkout}>
+              Retry sync
+            </button>
+          </>
         ) : remaining > 0 ? (
           <>
             {(review?.owned ?? owned) > 0 && <p>You own {review?.owned ?? owned} of these pieces. This purchase includes duplicates.</p>}

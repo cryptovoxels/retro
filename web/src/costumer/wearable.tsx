@@ -167,6 +167,7 @@ export class Wearable extends Component<Props, State> {
     this.mesh = new BABYLON.Mesh('wearable-transform', this.scene)
     this.mesh.parent = this.origin
     this.model.parent = this.mesh
+    this.model.applyFog = false
     this.model.id = this.props.attachment.wid
     this.model.actionManager = new BABYLON.ActionManager(this.scene)
 

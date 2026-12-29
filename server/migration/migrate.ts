@@ -25,4 +25,16 @@ export async function runMigrations() {
        WHERE island = 'Texas' AND minted AND sandbox AND is_common IS NOT TRUE
      $$)`,
   )
+  await db.query(
+    'embedded/costume-listings',
+    `SELECT apply_migration('costume-listings', $$
+       CREATE TABLE costume_listings (
+         hash text PRIMARY KEY, costume_id integer NOT NULL, seller text NOT NULL,
+         listing jsonb NOT NULL, expires timestamptz NOT NULL, closed boolean NOT NULL DEFAULT false
+       );
+       CREATE UNIQUE INDEX costume_live ON costume_listings (costume_id) WHERE NOT closed;
+       ALTER TABLE costumes ADD COLUMN look_hash text;
+       CREATE UNIQUE INDEX costume_saved ON costumes (lower(wallet), look_hash) WHERE look_hash IS NOT NULL;
+     $$);`,
+  )
 }

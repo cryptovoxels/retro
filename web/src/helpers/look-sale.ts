@@ -30,12 +30,15 @@ async function account() {
   return signer
 }
 
-export async function sign(look: Look, amount: string, quantity: number, days: number, keep: boolean, status: (s: string) => void) {
+export async function sign(look: Look, amount: string, quantity: number, days: number, keep: number, status: (s: string) => void) {
   if (!/^\d+(\.\d{1,18})?$/.test(amount) || parseEther(amount) <= 0) throw Error('Enter a positive price in POL.')
   const signer = await account()
   if (signer.address !== look.seller) throw Error('Switch to the collection owner.')
-  const { sets } = await inventory(look, signer.address, signer)
-  if (quantity + (keep ? 1 : 0) > sets) throw Error('There are fewer complete sets available. Refresh to review.')
+  async function checkStock() {
+    const { sets } = await inventory(look, signer.address, signer)
+    if (quantity + keep > sets) throw Error('There are fewer complete sets available. Refresh to review.')
+  }
+  await checkStock()
   const counter = String(await exchange(signer).getCounter(signer.address))
   const block = await signer.provider.getBlock('latest')
   if (!block) throw Error('Could not check Polygon time.')
@@ -48,6 +51,7 @@ export async function sign(look: Look, amount: string, quantity: number, days: n
     const tx = await token.setApprovalForAll(domain.verifyingContract, true)
     status('Waiting for Polygon approval...')
     await tx.wait()
+    await checkStock()
   }
   status('Sign the listing in your wallet.')
   listing.signature = await signer.signTypedData(domain, orderTypes, order)
@@ -89,6 +93,7 @@ export async function buy(l: Listing, owned: number) {
   await market.fulfillAdvancedOrder.staticCall(...args)
   const tx = await market.fulfillAdvancedOrder(...args)
   localStorage.setItem(key, tx.hash)
+  localStorage.setItem(key + '-nonce', String(tx.nonce))
 }
 
 export async function receipt(hash: string) {
@@ -96,10 +101,18 @@ export async function receipt(hash: string) {
   const tx = localStorage.getItem(key)
   if (!tx) return
   const signer = await account()
-  const result = await signer.provider.waitForTransaction(tx, 1, 45000)
+  const nonce = localStorage.getItem(key + '-nonce')
+  let result = await signer.provider.getTransactionReceipt(tx)
+  if (!result && nonce && (await signer.getNonce('finalized')) > Number(nonce)) {
+    localStorage.removeItem(key)
+    localStorage.removeItem(key + '-nonce')
+    throw Error('Polygon finalized another transaction in its place. Reload to check your pieces before buying again.')
+  }
+  result ??= await signer.provider.waitForTransaction(tx, 1, 45000)
   if (!result) throw Error('Waiting for Polygon. Retry sync.')
   if (!result.status) {
     localStorage.removeItem(key)
+    localStorage.removeItem(key + '-nonce')
     throw Error('The purchase failed. Refresh to review the listing.')
   }
 }
