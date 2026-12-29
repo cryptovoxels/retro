@@ -396,12 +396,12 @@ it('writes only on contact, keeps ink running after lift and restores the contro
   pressure = 0
   build.tick()
   pressure = 0.2
-  hand.z = 1.85
+  hand.z = 1.68
   build.tick()
   expect(strokes).toHaveLength(0)
   const plane = scene.getMeshByName('mop-ink')!
   expect(plane.isVisible).toBe(false)
-  hand.z = 1.88
+  hand.z = 1.71
   build.tick()
   expect(plane.position.z).toBeCloseTo(2)
   pressure = 1
@@ -417,7 +417,7 @@ it('writes only on contact, keeps ink running after lift and restores the contro
   pressure = 1
   for (let i = 0; i < 25; i++) build.tick()
   expect(strokes[0][0]).toBe(256)
-  hand.z = 1.75
+  hand.z = 1.66
   strokes.length = 0
   build.tick()
   const drips = strokes.length
@@ -463,10 +463,34 @@ it.each([-1, 1])('extends a wet stroke across the wall in direction %i without m
   expect(plane.scaling.x).toBe(2)
 })
 
+it.each([
+  ['mop', 0.12, 0.3],
+  ['roller', 0.42, 0.65],
+] as const)('extends the %s toward the wall and retracts on lift', (tool, rest, reach) => {
+  startMop()
+  build.tray.tab = tool
+  const tip = (distance: number) => {
+    hand.z = 2 - distance
+    build.tick()
+    const mesh = scene.getMeshByName(tool === 'roller' ? 'sleeve' : 'mop')!
+    mesh.computeWorldMatrix(true)
+    return mesh.getBoundingInfo().boundingBox.maximumWorld.z
+  }
+  expect(tip(1)).toBeCloseTo(rest)
+  pressure = 1
+  expect(tip(reach + 0.1)).toBeCloseTo((rest + reach) / 2)
+  expect((build as any).mop.marked).toBe(false)
+  expect(tip(reach)).toBeCloseTo(reach)
+  expect((build as any).mop.marked).toBe(true)
+  expect(tip(reach - 0.06)).toBeCloseTo(reach - 0.06)
+  expect(tip(1)).toBeCloseTo(rest)
+  expect((build as any).mop.x).toBe(-1)
+})
+
 it('rolls over a wall in coats, then writes on the same draft', () => {
   const { strokes } = startMop()
   build.tray.tab = 'roller'
-  hand.z = 1.7
+  hand.z = 1.36
   build.tick()
   const ctx = document.createElement('canvas').getContext('2d')!
   const stamps = vi.spyOn(ctx, 'setTransform')
@@ -474,7 +498,7 @@ it('rolls over a wall in coats, then writes on the same draft', () => {
   build.tick()
   const mop = (build as any).mop
   expect(mop.marked).toBe(true)
-  expect(mop.image().pose[4]).toBeGreaterThanOrEqual(0.3)
+  expect(mop.image().pose[4]).toBeGreaterThanOrEqual(0.4)
   stamps.mockClear()
   build.tick()
   expect(parcel.grid.patchParcelState.mock.calls[0][1].__mop.buff).toBe(true)
@@ -489,16 +513,16 @@ it('rolls over a wall in coats, then writes on the same draft', () => {
   build.tray.tab = 'mop'
   build.menu(false)
   pressure = 0
-  hand.z = 2 - 0.003 - 0.14
+  hand.z = 2 - 0.003 - 0.3
   build.tick()
   pressure = 1
   build.tick()
   expect(strokes).toHaveLength(1)
   // At 45 degrees the edge of the felt touches before the center.
-  hand.z = 1.89
-  target.x = 0.11
+  hand.z = 1.78
+  target.x = 0.22
   build.tick()
-  expect(strokes[1][3]).toBeCloseTo(512 + (0.14 * 512) / Math.SQRT2)
+  expect(strokes[1][3]).toBeCloseTo(512 + (0.3 * 512) / Math.SQRT2)
   const count = strokes.length
   hand.z -= 0.01
   target.x += 0.01
