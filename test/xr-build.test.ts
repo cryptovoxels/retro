@@ -28,6 +28,7 @@ const hand = BABYLON.Vector3.Zero()
 beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillRect() {}, fillText() {}, strokeRect() {} } as any)
   scene = new BABYLON.Scene(new BABYLON.NullEngine())
+  scene.activeCamera = new BABYLON.FreeCamera('head', new BABYLON.Vector3(0, 1.6, 0), scene)
   const field = ndarray(new Uint16Array(20 * 12 * 20), [20, 12, 20])
   for (let x = 0; x < 20; x++) for (let z = 0; z < 20; z++) field.set(x, 0, z, floor)
   const mesh = new BABYLON.Mesh('voxelizer/opaque-1', scene)
@@ -80,6 +81,22 @@ afterEach(() => {
   scene.getEngine().dispose()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('opens the tray a meter ahead and only recenters on reopen', () => {
+  const camera = scene.activeCamera as BABYLON.FreeCamera
+  const { mesh } = build.tray
+  const front = new BABYLON.Vector3(0, 1.6, 1)
+  expect(mesh.position.equalsWithEpsilon(front)).toBe(true)
+  build.menu(true)
+  camera.rotation.y = Math.PI / 2
+  spread = 0.5
+  build.tick()
+  expect(mesh.position.equalsWithEpsilon(front)).toBe(true)
+  build.menu(false)
+  build.menu(true)
+  expect(mesh.position.equalsWithEpsilon(new BABYLON.Vector3(1, 1.6, 0))).toBe(true)
+  expect(camera.getForwardRay().intersectsMesh(mesh).distance).toBeCloseTo(1)
 })
 
 function pillar(x: number) {
