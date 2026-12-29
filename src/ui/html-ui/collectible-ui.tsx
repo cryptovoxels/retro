@@ -8,6 +8,7 @@ import { route } from 'preact-router'
 import type CollectibleModel from '../../features/collectible-model'
 import { openDialog } from '../../../common/helpers/ui-helpers'
 import { HTMLUi } from './html-ui'
+import Orbit from '../../controls/orbit'
 import { SUPPORTED_CHAINS_BY_ID } from '../../../common/helpers/chain-helpers'
 import { avatarName } from '../../../common/messages/avatar-ref'
 
@@ -77,19 +78,28 @@ function TryLook({ feature, close }: { feature: CollectibleModel; close: () => v
       active = false
     }
   }, [wid, attempt])
-  if (failed)
-    return (
-      <button
-        onClick={() => {
-          fail(false)
-          retry(attempt + 1)
-        }}
-      >
-        Retry matching looks
-      </button>
-    )
+  const wearing = feature.currentAvatar?.isUser
   return (
     <>
+      <button
+        onClick={() => {
+          close()
+          if (wearing) feature.takeOffCollectible()
+          else void previewLook(feature, rows.length === 1 ? rows[0].hash : undefined, false)
+        }}
+      >
+        {wearing ? 'Take off wearable' : 'Try it on'}
+      </button>
+      {failed && (
+        <button
+          onClick={() => {
+            fail(false)
+            retry(attempt + 1)
+          }}
+        >
+          Retry matching looks
+        </button>
+      )}
       {rows.map((row) => (
         <div key={row.hash} style={{ display: 'grid', gap: '0.5rem' }}>
           <strong>{row.name}</strong>
@@ -118,15 +128,16 @@ function TryLook({ feature, close }: { feature: CollectibleModel; close: () => v
   )
 }
 
-export async function previewLook(feature: CollectibleModel, hash: string) {
+async function previewLook(feature: CollectibleModel, hash?: string, fullLook = true) {
   const connector = window.connector
   const avatar = connector?.persona?.avatar
   const manager = avatar?.attachmentManager
   if (!connector || !avatar || !manager) return
   const url = '/shop/looks/' + hash
+  const name = feature.description.collectible?.name || 'Wearable'
   const panel = document.createElement('dialog')
   panel.className = 'pointer-lock-close'
-  panel.style.cssText = 'position:fixed;top:auto;bottom:1rem;max-width:95vw'
+  panel.style.cssText = 'position:fixed;top:auto;bottom:1rem;max-width:95vw;transform:translateX(-50%)'
   const parent = document.querySelector('.client') || document.body
   parent.appendChild(panel)
   // The preview keeps an overlay open, so the collectible dialog leaves the world blurred.
@@ -134,13 +145,24 @@ export async function previewLook(feature: CollectibleModel, hash: string) {
   const original = manager.costume
   const attached = manager.attachments.slice()
   const vrm = avatar.src
-  const first = connector.controls.enterThirdPerson()
+  const controls = connector.controls
+  const orbit = new Orbit(controls, () => false)
+  controls.camera.orbitHeight = -0.9
+  controls.camera.rotation.set(0.08, controls.persona.rotation.y + Math.PI, 0)
+  controls.targetCameraDistance = 1.6 / Math.tan(controls.camera.fov / 2)
   const parcel = connector.enteredParcel
   const scene = window.scene
   const check = scene?.onBeforeRenderObservable.add(() => {
     if (connector.enteredParcel !== parcel || !panel.isConnected || avatar !== connector.persona?.avatar) done()
   })
+  function escape(e: KeyboardEvent) {
+    if (e.key === 'Escape') done()
+  }
+  let closed = false
   function done() {
+    if (closed) return
+    closed = true
+    window.removeEventListener('keydown', escape)
     check?.remove()
     scene?.onDisposeObservable.removeCallback(done)
     window.removeEventListener('dialogopen', done)
@@ -153,44 +175,80 @@ export async function previewLook(feature: CollectibleModel, hash: string) {
       for (const temp of attached.slice(original?.attachments?.length ?? 0)) avatar.attachmentManager.wear(temp)
     }
     if (vrm) avatar?.clearPreview()
-    if (first) connector?.controls.enterFirstPerson()
+    orbit.dispose()
   }
   let preview: Costume | undefined
   scene?.onDisposeObservable.addOnce(done)
   panel.onclose = done
   window.addEventListener('dialogopen', done)
-  panel.showModal()
+  // Keep the canvas available for orbit and zoom.
+  window.addEventListener('keydown', escape)
+  panel.show()
   render(<button onClick={done}>Loading look... Cancel</button>, panel)
   try {
-    const data = await (await cachedFetch('/api/looks/' + hash)).json()
+    const data = hash
+      ? await cachedFetch('/api/looks/' + hash)
+          .then((r) => r.json())
+          .catch(() => null)
+      : null
     if (!panel.isConnected) return
     if (vrm) await avatar.wearPreview(null)
     if (!panel.isConnected) return
-    const costume: Costume = data.listing.costume
-    const item = costume.attachments?.filter((p) => p.wid === feature.collectibleWid) ?? []
+    const costume: Costume | undefined = data?.listing?.costume
+    if (fullLook && !costume) throw Error()
+    const item = costume?.attachments?.filter((p) => p.wid === feature.collectibleWid) || []
+    if (!item.length) item.push(feature.createAttachment())
+    const rest = (original?.attachments || []).filter((p) => !item.some((i) => i.bone === p.bone)).slice(0, costumeLimit - item.length)
+    const single: Costume = { id: 0, name, wallet: original?.wallet, default_color: original?.default_color, skin: original?.skin || '', attachments: [...rest, ...item] }
+    const selected = { fontWeight: 'bold', textDecoration: 'underline' }
     function change(full: boolean) {
-      const rest = (original?.attachments || []).filter((p) => !item.some((i) => i.bone === p.bone)).slice(0, costumeLimit - item.length)
-      preview = full ? costume : { ...costume, skin: original?.skin || '', attachments: [...rest, ...item] }
+      const next = full && costume ? costume : single
+      if (preview === next) return
+      preview = next
       avatar?.attachmentManager?.generateCostume(preview, true)
       render(
-        <>
-          <strong>{costume.name}</strong> <button onClick={() => change(!full)}>{full ? 'Just this item' : 'Full look'}</button>{' '}
-          <a href={url} onClick={done}>
-            View set
-          </a>{' '}
-          <button onClick={done}>Done</button>
-        </>,
+        <div style={{ display: 'grid', gap: '0.5rem' }}>
+          <div aria-live="polite">
+            <strong>{next.name}</strong> / Drag to turn
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            {costume && (
+              <>
+                <button aria-pressed={!full} style={!full ? selected : undefined} onClick={() => change(false)}>
+                  Item only
+                </button>
+                <button aria-pressed={full} style={full ? selected : undefined} onClick={() => change(true)}>
+                  Full look
+                </button>
+              </>
+            )}
+            {hash && (
+              <button
+                onClick={() => {
+                  done()
+                  route(url)
+                }}
+              >
+                View set
+              </button>
+            )}
+            <button onClick={done}>Take off</button>
+          </div>
+        </div>,
         panel,
       )
     }
-    change(true)
+    change(fullLook)
   } catch {
     if (panel.isConnected)
       render(
         <>
-          <a href={url} onClick={done}>
-            Open in shop
-          </a>{' '}
+          Couldn't load preview.{' '}
+          {hash && (
+            <a href={url} onClick={done}>
+              Open in shop
+            </a>
+          )}{' '}
           <button onClick={done}>Done</button>
         </>,
         panel,
@@ -203,8 +261,6 @@ class CollectibleHTMLUi extends HTMLUi<{ feature: CollectibleModel; close: () =>
     const { feature, close } = this.props
     const item = feature.description.collectible
     if (!item) return <></>
-    const avatar = window.connector?.persona?.avatar
-    const wearing = !!avatar && feature.currentAvatar === avatar
     const entered = !!window.connector?.enteredParcel
     const chain = item.chain_id == 137 ? 'Polygon' : 'Ethereum'
     return (
@@ -221,21 +277,7 @@ class CollectibleHTMLUi extends HTMLUi<{ feature: CollectibleModel; close: () =>
               </small>
               <h1>{item.name}</h1>
             </header>
-            {feature.description.tryable && (
-              <>
-                <button
-                  disabled={!entered && !wearing}
-                  onClick={() => {
-                    if (wearing) feature.takeOffCollectible()
-                    else feature.tryOnCollectible()
-                    close()
-                  }}
-                >
-                  {wearing ? 'Take it off' : entered ? 'Try it on' : 'Enter the parcel to try it on'}
-                </button>
-                {entered && <TryLook feature={feature} close={close} />}
-              </>
-            )}
+            {feature.description.tryable && (entered || feature.currentAvatar?.isUser ? <TryLook feature={feature} close={close} /> : <small>Enter the parcel to try it on</small>)}
             {item.description && <div style={{ maxHeight: '9rem', overflow: 'auto', whiteSpace: 'pre-line' }}>{item.description}</div>}
             {item.author && <small>By {avatarName(item.author as any)}</small>}
             <div>
