@@ -42,13 +42,12 @@ export default class BuildTray {
     mat.emissiveTexture = this.texture
     mat.disableLighting = true
     this.mesh = BABYLON.MeshBuilder.CreatePlane('build-tray', { width: 0.52, height: 0.325 }, scene)
-    this.mesh.billboardMode = BABYLON.AbstractMesh.BILLBOARDMODE_ALL
+    this.mesh.renderingGroupId = 3
     this.mesh.material = mat
     this.mesh.isPickable = false
     this.atlas.crossOrigin = 'anonymous'
     this.atlas.onload = () => this.draw()
     this.atlas.src = parcel.tileset ? tilesetRuntimeUrl(parcel.tileset) : '/textures/atlas-ao.png'
-    this.draw()
   }
 
   aim(ray: BABYLON.Ray) {

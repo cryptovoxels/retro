@@ -59,7 +59,7 @@ export default class XRBuild {
     this.ghost.material = mat
     this.ghost.isPickable = false
     this.material()
-    this.cancel()
+    this.menu(true)
   }
 
   private material(mesh = this.ghost) {
@@ -109,13 +109,19 @@ export default class XRBuild {
   menu(open: boolean) {
     this.sticker?.setEnabled(false)
     this.cancel()
+    const { mesh } = this.tray
+    mesh.setEnabled(open)
     if (open) {
+      const camera = mesh.getScene().activeCamera
+      if (camera instanceof BABYLON.TargetCamera) {
+        mesh.position.copyFrom(camera.getFrontPosition(1))
+        mesh.rotationQuaternion = camera.absoluteRotation.clone()
+        mesh.computeWorldMatrix(true)
+      }
       this.mop?.hide()
       if (!this.saving) this.tray.tag = this.mop?.marked ? 'save tag' : ''
-    }
-    this.tray.mesh.setEnabled(open)
-    if (open) this.tray.draw()
-    else if (this.tray.tab === 'my NFTs') {
+      this.tray.draw()
+    } else if (this.tray.tab === 'my NFTs') {
       if (this.tray.selected) this.art = new XRArt(this.parcel, undefined, this.tray.selected)
       this.tray.selected = undefined
       this.tray.tab = 'move art'
@@ -286,10 +292,6 @@ export default class XRBuild {
       const hit = this.surfaceHit()
       this.mop.tick(hit.pickedMesh === this.parcel.glassMesh ? null : hit, this.ray, roller)
       return this.hint
-    }
-    if (menu) {
-      this.tray.mesh.position.copyFrom(this.left.pointer.absolutePosition).y += 0.21
-      this.tray.mesh.computeWorldMatrix(true)
     }
     const distance = menu ? this.tray.aim(this.ray) : this.drawing ? this.stretch() : this.aim()
     this.beam.scaling.z = distance
