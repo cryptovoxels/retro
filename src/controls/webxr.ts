@@ -445,9 +445,7 @@ export default class XROverlay {
     if (spot.reset) this.visited.clear()
     this.visited.add(build.parcel.id as number)
     this.stopBuild()
-    this.buildHint = 'Tag Run - loading spot...'
-    this.buildUntil = Date.now() + 15000
-    this.landing = { id: spot.id, tab: spot.tab, left, until: this.buildUntil }
+    this.landing = { id: spot.id, tab: spot.tab, left, until: Date.now() + 15000 }
     window.persona.teleport({ position: new BABYLON.Vector3(spot.x, spot.y + CAMERA_HEIGHT, spot.z) })
   }
 
@@ -566,8 +564,11 @@ export default class XROverlay {
         this.buildHint = 'building unavailable - check access'
         this.buildUntil = now + 4000
       } else {
-        if (this.panel || this.xrTeleportation?.teleportationTargetMesh?.isVisible) this.build.cancel()
+        const blocked = this.panel || this.xrTeleportation?.teleportationTargetMesh?.isVisible
+        if (blocked) this.build.cancel()
         const hint = this.build.tick()
+        const left = !blocked && this.build.tap()
+        if (left) void this.tagRun(left)
         if (hint !== this.buildHint) this.buildUntil = now + 2000
         this.buildHint = hint
       }

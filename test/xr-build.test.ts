@@ -275,8 +275,9 @@ it.each(['mop', 'roller'] as const)('Tag Run waits for the destination before re
   expect(sticker.isEnabled()).toBe(false)
   expect(await build.tagRun(new Set())).toBeUndefined()
   build.menu(false)
-  build.tick()
+  expect(build.tick()).toBe('')
   expect(sticker.isEnabled()).toBe(true)
+  expect(build.tap()).toBeUndefined()
   const left = (build as any).left
   const right = (build as any).right
   right.inputSource = { handedness: 'right' }
@@ -289,7 +290,12 @@ it.each(['mop', 'roller'] as const)('Tag Run waits for the destination before re
   const teleport = vi.fn()
   vi.stubGlobal('persona', { teleport })
   vi.stubGlobal('user', { wallet: null })
-  await Promise.all([xr.tagRun(left), xr.tagRun(left)])
+  hand.copyFrom(sticker.absolutePosition)
+  build.tick()
+  const tap = build.tap()
+  expect(tap).toBe(left)
+  expect(build.tap()).toBeUndefined()
+  await Promise.all([xr.tagRun(tap), xr.tagRun(left)])
   expect(teleport).toHaveBeenCalledTimes(1)
   expect(teleport.mock.calls[0][0].position.asArray()).toEqual([12, 5.5, 24])
   expect(sticker.isDisposed()).toBe(true)
@@ -308,6 +314,27 @@ it.each(['mop', 'roller'] as const)('Tag Run waits for the destination before re
   expect(build.tray.mesh.isEnabled()).toBe(false)
   build.tick()
   expect(scene.getMeshByName('tag-run')?.isEnabled()).toBe(true)
+  expect(build.tap()).toBeUndefined()
+})
+
+it('ignores wrist contact while painting and requires a new tap', () => {
+  startMop()
+  build.tick()
+  build.tap()
+  const sticker = scene.getMeshByName('tag-run')!
+  hand.copyFrom(sticker.absolutePosition)
+  pressure = 1
+  build.tick()
+  expect(build.tap()).toBeUndefined()
+  pressure = 0
+  build.tick()
+  expect(build.tap()).toBeUndefined()
+  hand.z += 0.15
+  build.tick()
+  build.tap()
+  hand.z -= 0.15
+  build.tick()
+  expect(build.tap()).toBeDefined()
 })
 
 it('keeps the tag on a failed jump and saves it before leaving on retry', async () => {
