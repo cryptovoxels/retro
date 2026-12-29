@@ -9,7 +9,7 @@ import { loadVoxelsMap } from './helpers/load-voxels-map'
 import ParcelEvents from './components/parcel-events'
 import cachedFetch, { invalidateUrl } from './helpers/cached-fetch'
 import { app, AppEvent } from './state'
-import { fetchOptions } from './utils'
+import { ParcelOwnership } from './components/parcel-ownership'
 import { AvatarLink } from './components/avatar-link'
 import { ActivitySection } from './activity'
 import { ParcelMetrics as Metrics } from './components/metrics'
@@ -33,7 +33,6 @@ type SidebarTab = 'about' | 'map'
 
 export interface State {
   parcel?: ParcelWithMintednessRecord | (ParcelWithMintednessRecord & FullParcelRecord)
-  querying?: boolean
   nearby?: NearbyParcelRecord[]
   loading: boolean
   parcelId: number
@@ -329,22 +328,6 @@ export default class Parcel extends Component<Props, State> {
     this.setState({ tab })
   }
 
-  updateStateFromBlockChain() {
-    if (this.state.querying) {
-      return
-    }
-    this.setState({ querying: true })
-    return fetch(`/api/parcels/${this.state.parcelId}/query`, fetchOptions())
-      .then((r) => r.json())
-      .then(() => {
-        window.location.reload()
-      })
-      .catch((e) => {
-        console.error(e)
-        this.setState({ querying: false })
-      })
-  }
-
   renderAbout(islandSlug: string) {
     if (!this.state.parcel) {
       return null
@@ -360,6 +343,7 @@ export default class Parcel extends Component<Props, State> {
 
     return (
       <>
+        {!this.canEdit && <p>Just bought this parcel? Refresh ownership to check if you can edit it.</p>}
         <div class="parcel-actions">
           {this.canEdit && (
             <a
@@ -373,9 +357,7 @@ export default class Parcel extends Component<Props, State> {
               Edit
             </a>
           )}
-          <button type="button" disabled={this.state.querying} onClick={() => this.updateStateFromBlockChain()}>
-            {this.state.querying ? 'Refreshing...' : 'Refresh ownership'}
-          </button>
+          <ParcelOwnership key={p.id} id={p.id} onRefresh={(parcel) => this.setState({ parcel })} />
         </div>
         {this.state.parcel?.description && (
           <details class="inspector-section parcel-description" key={p.id}>

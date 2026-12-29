@@ -1,6 +1,6 @@
-import './view-helper'
+import { stubFetch } from './view-helper'
 import { afterEach, expect, test, vi } from 'vitest'
-import { render } from 'preact'
+import { h, render } from 'preact'
 import Parcel from '../web/src/parcel'
 import { app } from '../web/src/state'
 
@@ -22,6 +22,26 @@ function page(wallet = '0xowner') {
 afterEach(() => {
   app.state.wallet = originalWallet
   vi.restoreAllMocks()
+})
+
+test('refreshing ownership shows Edit on the parcel page without a reload', async () => {
+  app.state.wallet = '0xbuyer'
+  const root = document.createElement('div')
+  stubFetch({ '/api/parcels/42.json': { success: true, parcel: record } })
+  render(h(Parcel, { id: 42 }), root)
+  try {
+    await vi.waitFor(() => expect(root.textContent).toContain('Just bought this parcel?'))
+    expect(root.querySelector('a[href="/parcels/42/edit"]')).toBeNull()
+    stubFetch({
+      '/api/parcels/42/query': { success: true },
+      '/api/parcels/42.json': { success: true, parcel: { ...record, owner: '0xBuyer' } },
+    })
+    root.querySelector<HTMLButtonElement>('.parcel-actions button')!.click()
+    await vi.waitFor(() => expect(root.querySelector('a[href="/parcels/42/edit"]')).toBeTruthy())
+    expect(root.textContent).toContain('You can edit it now.')
+  } finally {
+    render(null, root)
+  }
 })
 
 test.each(['0xowner', '0xcollaborator', '0xother', ''])('transfer form visibility for %s', (wallet) => {

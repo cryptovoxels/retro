@@ -317,19 +317,21 @@ export abstract class AbstractParcel implements ParcelRef {
 
   async queryContract(): Promise<AbstractParcel> {
     const contract = await getContract('parcel', SUPPORTED_CHAINS['eth'])
-    let exists = false
-    try {
-      exists = await contract.exists(this.id)
-    } catch {}
+    const exists = await contract.exists(this.id)
+    const minted = exists || isCommonParcel(this) || isTestIsland(this)
+    const owner = exists && !isSecurityTeamParcel(this) ? await contract.ownerOf(this.id) : this.owner
+    if (minted === this.minted && owner?.toLowerCase() === this.owner?.toLowerCase()) return this
 
-    if (exists) {
-      if (!this.minted) this._justGotMinted = true
-      this.minted = true
-      if (!isSecurityTeamParcel(this)) this.owner = await contract.ownerOf(this.id)
+    this._justGotMinted = exists && !this.minted
+    this.minted = minted
+    this.owner = owner
+    if (this._justGotMinted) {
+      await this.save()
     } else {
-      this.minted = isCommonParcel(this) || isTestIsland(this)
+      // A transfer must not overwrite a build edited during the contract lookup.
+      await db.query('embedded/update-parcel-owner', 'update properties set owner = $1, minted = $2, updated_at = now() where id = $3', [owner, minted, this.id])
     }
-    await this.save()
+    this.broadcastMeta()
     return this
   }
 

@@ -16,9 +16,13 @@ export default async function queryParcel(req: Request, res: Response) {
     return
   }
 
-  await parcel.queryContract()
-
-  res.json({ success: true, parcel })
+  try {
+    await parcel.queryContract()
+    res.json({ success: true, parcel })
+  } catch (error) {
+    log.error('Could not refresh parcel ownership', { parcel_id, error: String(error) })
+    res.json({ success: false })
+  }
 }
 
 export async function refreshParcelsByWallet(req: Request, res: Response) {
