@@ -1,6 +1,8 @@
 import { Component } from 'preact'
 import VoxelImage from './voxel-image'
 
+export const wearableBackground = '#e0e0e0'
+
 type Props = {
   id: string
   class?: string
@@ -13,7 +15,7 @@ export default class WearableIcon extends Component<Props> {
     if (!id) return null
     return (
       <span class={['wearable-icon', className].filter(Boolean).join(' ')} title={title}>
-        <VoxelImage src={`/api/collectibles/${id}/vox`} background="#e0e0e0" alt={title || ''} />
+        <VoxelImage src={`/api/collectibles/${id}/vox`} background={wearableBackground} alt={title || ''} />
       </span>
     )
   }

@@ -159,7 +159,7 @@ export default class CollectibleModel extends Feature3D<CollectibleModelRecord> 
   }
 
   async toggleUI() {
-    this.collectible && showCollectibleHTMLUi(this, this.scene)
+    this.collectible && showCollectibleHTMLUi(this)
   }
 
   showGUI = () => {
