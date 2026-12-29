@@ -2,6 +2,7 @@ import { inkPlane, packInk, paint } from './mop-wall'
 import type Parcel from '../parcel'
 
 const pixels = 512 // per meter
+const layer = 0.003
 
 function bottle(scene: BABYLON.Scene) {
   // Radius and height in mm, from the recessed base to the felt.
@@ -294,9 +295,9 @@ export default class XRMop {
     }
     const flow = mc?.getMainComponent()?.value || 0
     if (flow < 0.03) this.ready = true
-    const touching = hit?.hit && hit.distance <= ray.length
+    const length = rolling ? ray.length : 0.14
+    const reach = hit?.hit ? Math.min(length, hit.distance) : length
     this.body.isVisible = !rolling
-    const reach = touching ? hit.distance : ray.length
     if (rolling) {
       if (!this.roller) {
         this.roller = roller(this.parcel.scene)
@@ -310,7 +311,7 @@ export default class XRMop {
     this.roller?.grip.setEnabled(rolling)
 
     const dt = Math.min(50, this.plane.getEngine().getDeltaTime() || 16) / 1000
-    const writing = touching && this.ready && flow >= 0.03 && this.write(hit, ray.direction, flow, dt, rolling)
+    const writing = hit?.hit && this.ready && flow >= 0.03 && this.write(hit, ray.direction, hit.distance - reach, flow, dt, rolling)
     if (!writing) {
       this.x = -1
       this.pool = 0
@@ -371,23 +372,27 @@ export default class XRMop {
     this.y = y
   }
 
-  private write(hit: BABYLON.PickingInfo, direction: BABYLON.Vector3, flow: number, dt: number, rolling: boolean) {
+  private write(hit: BABYLON.PickingInfo, direction: BABYLON.Vector3, gap: number, flow: number, dt: number, rolling: boolean) {
     const point = hit.pickedPoint!
+    const n = this.plane.isVisible ? this.normal : hit.getNormal(true, false)
+    if (!n || Math.abs(n.y) > 0.01) return false
+    const facing = -BABYLON.Vector3.Dot(direction, n)
+    if (facing < 0.25) return false
+    // The tilted 16 mm felt rim can touch the paint before the center ray reaches the wall.
+    if (gap > layer && gap * facing > layer + 0.016 * Math.sqrt(Math.max(0, 1 - facing * facing))) return false
     if (!this.plane.isVisible) {
-      const normal = hit.getNormal(true, false)
-      if (!normal || Math.abs(normal.y) > 0.01) return false
-      this.normal.copyFrom(normal)
-      this.plane.rotation.y = Math.atan2(-normal.x, -normal.z)
-      this.plane.position.copyFrom(normal).scaleInPlace(0.003).addInPlace(point)
+      this.normal.copyFrom(n)
+      this.plane.rotation.y = Math.atan2(-n.x, -n.z)
+      this.plane.position.copyFrom(n).scaleInPlace(layer).addInPlace(point)
       this.plane.isVisible = true
     }
-    const n = this.normal
     const center = this.plane.position
     const dx = point.x - center.x
     const dz = point.z - center.z
-    let x = pixels * (this.plane.scaling.x / 2 + dz * n.x - dx * n.z)
-    const y = pixels * (1 + center.y - point.y)
-    if (Math.abs(dx * n.x + dz * n.z) > 0.01 || BABYLON.Vector3.Dot(direction, n) > -0.25 || y < 0 || y > pixels * 2) return false
+    if (Math.abs(dx * n.x + dz * n.z) > 0.01) return false
+    let x = pixels * (this.plane.scaling.x / 2 + (dz - gap * direction.z) * n.x - (dx - gap * direction.x) * n.z)
+    const y = pixels * (1 + center.y - point.y + gap * direction.y)
+    if (y < 0 || y > pixels * 2) return false
     const pad = rolling ? 80 : 24
     if (this.plane.scaling.x === 2 && (x < pad || x > pixels * 2 - pad) && Math.abs(x - pixels) <= pixels * 3) x += this.expand(x < pad)
     if (x < 0 || x > pixels * this.plane.scaling.x) return false

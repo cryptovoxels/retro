@@ -277,7 +277,7 @@ export default class XRBuild {
     this.beam.isVisible = menu || !this.tray.painting
     if (!this.beam.isVisible) {
       const roller = this.tray.tab === 'roller'
-      this.ray.length = roller ? 0.32 : 0.14
+      this.ray.length = 0.32
       if (this.saving) return 'saving tag...'
       if (this.jumping) return this.hint
       this.sticker ??= wristSticker(this.left, 'tag-run')
