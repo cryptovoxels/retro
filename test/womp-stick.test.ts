@@ -65,7 +65,7 @@ it('frames a selfie, mirrors the prop on another player and captures only once a
       this.pointer.getDirectionToRef(BABYLON.Axis.Z, ray.direction)
     },
   }
-  const avatar = { show: vi.fn(), hide: vi.fn() }
+  const avatar = { position: pos, orientation: new BABYLON.Vector3(0, Math.PI / 2, 0), show: vi.fn(), hide: vi.fn() }
   const controls = { persona: { position: pos, avatar }, grid: { currentOrNearestParcel: () => ({ id: 123 }) }, getCoords: () => '17E,23S' }
   const finish = vi.fn()
   const now = vi.spyOn(performance, 'now').mockReturnValue(100)
@@ -73,6 +73,10 @@ it('frames a selfie, mirrors the prop on another player and captures only once a
   const remote = new Stick(scene)
   const tick = () => stick.tick(1 / 72)
   const preview = scene.getTextureByName('womp') as BABYLON.RenderTargetTexture
+  let yaw = 0
+  preview.onBeforeRenderObservable.add(() => {
+    yaw = avatar.orientation.y
+  })
   const read = vi.spyOn(preview, 'readPixels').mockResolvedValue(new Uint8Array(4))
   vi.spyOn(BABYLON.Tools, 'DumpDataAsync').mockResolvedValue('data:image/jpeg;base64,AA==')
   try {
@@ -91,6 +95,9 @@ it('frames a selfie, mirrors the prop on another player and captures only once a
     stick.tick(1 / 72, { pointer: left } as any)
     expect(stick.pose.slice(7)).toEqual([-0.5, 0.25, 0])
     const camera = preview.activeCamera!
+    const offset = camera.position.subtract(pos)
+    expect(yaw).toBeCloseTo(Math.atan2(offset.x, offset.z))
+    expect(avatar.orientation.y).toBe(Math.PI / 2)
     const forward = hand.pointer.getDirection(BABYLON.Axis.Z)
     expect(BABYLON.Vector3.Dot(camera.getForwardRay().direction, forward)).toBeCloseTo(-1)
     expect(BABYLON.Vector3.Dot(camera.getDirection(BABYLON.Axis.Y), hand.pointer.getDirection(BABYLON.Axis.Y))).toBeCloseTo(1)
@@ -104,6 +111,7 @@ it('frames a selfie, mirrors the prop on another player and captures only once a
     now.mockReturnValue(3299)
     tick()
     expect(BABYLON.Vector3.Dot(camera.getForwardRay().direction, forward)).toBeCloseTo(1)
+    expect(yaw).toBe(Math.PI / 2)
     expect(stick.pose).toHaveLength(7)
     expect(read).not.toHaveBeenCalled()
     now.mockReturnValue(3300)
