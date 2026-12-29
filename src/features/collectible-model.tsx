@@ -181,8 +181,10 @@ export default class CollectibleModel extends Feature3D<CollectibleModelRecord> 
     this.sendState({ wornBy: this.avatar.uuid })
     this.refreshAvatars()
 
-    this.connector.controls.enterThirdPerson()
-    app.showSnackbar('Press C to switch back to first person')
+    const controls = this.connector.controls
+    // Closing the dialog grabs the mouse and would switch back to first person.
+    controls.autoPerspective = false
+    if (controls.enterThirdPerson()) app.showSnackbar('Press C to switch back to first person')
   }
 
   createAttachment() {
