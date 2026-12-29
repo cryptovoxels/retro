@@ -183,7 +183,7 @@ export default class BuildTray {
         const roller = this.tab === 'roller'
         ctx.fillText(roller ? 'squeeze and roll to buff' : 'touch a wall and squeeze', 512, 203)
         ctx.fillText(roller ? 'repeat for cover - X clears' : 'hold for drips - X clears', 512, 278)
-        ctx.fillText('Tag Run - left trigger saves + jumps', 512, 353, 940)
+        ctx.fillText('tap wrist sticker to save + jump', 512, 353, 940)
         if (this.tag) button(this.tag, prev + 2, 0, 384, 1024, true)
         else ctx.fillText('exit discards unsaved ink', 512, 462)
       } else if (!gallery) {

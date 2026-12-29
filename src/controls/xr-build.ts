@@ -21,6 +21,7 @@ export default class XRBuild {
   private art?: XRArt
   private mop?: XRMop
   private sticker?: BABYLON.Mesh
+  private armed = false
   private jumping = false
   private target?: Feature
   private saving = false
@@ -127,11 +128,22 @@ export default class XRBuild {
       this.tray.tab = 'move art'
     }
     if (!open && this.tray.tab === 'move art') this.hint = 'point at an image or NFT'
-    if (!open && this.tray.painting) this.hint = 'Tag Run - left trigger\nsave and jump to a random spot'
   }
 
   get holding() {
     return !!this.art?.held || this.jumping
+  }
+
+  tap() {
+    if (!this.sticker?.isEnabled() || this.saving || this.jumping) return
+    const distance = BABYLON.Vector3.DistanceSquared(this.ray.origin, this.sticker.absolutePosition)
+    // Separate the hands before another tap, including after landing.
+    if (distance > 0.12 ** 2) this.armed = true
+    if (!this.armed || distance > 0.065 ** 2) return
+    this.armed = false
+    if ((this.right.motionController?.getMainComponent()?.value || 0) >= 0.03) return
+    this.feedback('build.select')
+    return this.left
   }
 
   async tagRun(visited: Set<number>) {
@@ -141,7 +153,7 @@ export default class XRBuild {
     if (typeof id !== 'number') return
     this.jumping = true
     this.mop?.stop()
-    this.hint = 'finding a random spot...'
+    this.hint = ''
     try {
       const wallet = window.user?.wallet?.toLowerCase() || null
       const spot = await runGrid((w) => w.tagSpot(wallet, id, visited))
@@ -161,6 +173,7 @@ export default class XRBuild {
   }
 
   cancel() {
+    this.armed = false
     this.mop?.stop()
     this.art?.dispose()
     this.art = this.target = undefined
@@ -284,8 +297,8 @@ export default class XRBuild {
     if (!this.beam.isVisible) {
       const roller = this.tray.tab === 'roller'
       this.ray.length = 0.85
+      if (this.jumping) return ''
       if (this.saving) return 'saving tag...'
-      if (this.jumping) return this.hint
       this.sticker ??= wristSticker(this.left, 'tag-run')
       if (!this.sticker.isEnabled()) this.sticker.setEnabled(true)
       this.mop ??= new XRMop(this.parcel, this.right)
