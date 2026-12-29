@@ -73,6 +73,7 @@ export default class XROverlay {
   private buildHint = ''
   private buildUntil = 0
   private visited = new Set<number>()
+  private wompStops = new Set<number>()
   private landing?: { id: number; tab: 'mop' | 'roller'; left: BABYLON.WebXRInputSource; until: number }
 
   constructor(scene: BABYLON.Scene, canvas: HTMLCanvasElement, controls: Controls) {
@@ -222,7 +223,9 @@ export default class XROverlay {
       const bind = (mc: BABYLON.WebXRAbstractMotionController) => {
         if (mc.handedness === 'left') {
           mc.getMainComponent()?.onButtonStateChangedObservable.add((c) => {
-            if (c.changes.pressed?.current && this.active && !this.panel && !this.xrTeleportation?.teleportationTargetMesh?.isVisible) void this.tagRun(controller)
+            if (!c.changes.pressed?.current || !this.active || this.panel) return
+            if (this.womp) return void this.womp.hop(this.wompStops)
+            if (!this.xrTeleportation?.teleportationTargetMesh?.isVisible) void this.tagRun(controller)
           })
           mc.getComponentOfType('squeeze')?.onButtonStateChangedObservable.add((c) => {
             if (!c.changes.pressed || this.helper.state !== BABYLON.WebXRState.IN_XR) return
@@ -501,6 +504,7 @@ export default class XROverlay {
   private resetInput() {
     this.landing = undefined
     this.visited.clear()
+    this.wompStops.clear()
     this.stow()
     this.stopBuild()
     this.controls.body.resetMotion()

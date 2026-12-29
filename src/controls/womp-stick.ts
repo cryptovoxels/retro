@@ -2,6 +2,9 @@ import type Controls from './controls'
 import Stick from './utils/stick'
 import { collectMetadata, playShutter, WompSize } from '../ui/take-womp'
 import type { PendingWomp } from '../store'
+import { CAMERA_HEIGHT, fetchFromMPServer } from '../../common/helpers/utils'
+import { runGrid } from '../mono-pool'
+import { wristSticker } from '../utils'
 
 export default class WompStick extends Stick {
   pose = [0, 0, 0, 0, 0, 0]
@@ -16,6 +19,10 @@ export default class WompStick extends Stick {
   private next = 0
   private due = 0
   private capturing = false
+  private sticker?: BABYLON.Mesh
+  private hopping = false
+  private hint = ''
+  private until = 0
 
   constructor(
     readonly hand: BABYLON.WebXRInputSource,
@@ -39,7 +46,7 @@ export default class WompStick extends Stick {
       BABYLON.Frustum.GetPlanesToRef(scene.getTransformMatrix(), planes)
       visible.length = 0
       for (const mesh of scene.meshes) {
-        if (!mesh.isVisible || !mesh.isEnabled() || !mesh.visibility || mesh.name === 'xr-hint') continue
+        if (!mesh.isVisible || !mesh.isEnabled() || !mesh.visibility || mesh.name === 'xr-hint' || mesh === this.sticker) continue
         if (!mesh.isWorldMatrixFrozen) mesh.computeWorldMatrix()
         if (mesh.infiniteDistance || mesh.hasInstances || mesh.isInFrustum(planes)) visible.push(mesh)
       }
@@ -59,9 +66,41 @@ export default class WompStick extends Stick {
     if (!this.capturing && !this.due) this.due = performance.now() + delay
   }
 
+  async hop(visited: Set<number>) {
+    const grid = this.controls.grid
+    if (!this.sticker || this.hopping || this.due || this.capturing || !grid?.openWorldReady || grid.isolating || performance.now() < this.until) return
+    const current = grid.currentParcel(true)?.id
+    if (typeof current === 'string') return
+    this.hopping = true
+    this.hint = 'Womp Hop - looking for people...'
+    try {
+      const data = await fetchFromMPServer<{ activeParcels: Record<number, number> }>('/api/active-parcels.json', { signal: AbortSignal.timeout(5000) })
+      if (!data?.activeParcels) {
+        this.hint = 'Womp Hop unavailable - try again'
+        return
+      }
+      const spot = await runGrid((w) => w.wompSpot(data.activeParcels, current, visited))
+      if (this.root.isDisposed() || this.due || this.capturing || !grid.openWorldReady || grid.currentParcel(true)?.id !== current) return
+      if (!spot) {
+        this.hint = 'No other busy spots right now'
+        return
+      }
+      if (spot.reset) visited.clear()
+      if (current !== undefined) visited.add(current)
+      this.hint = 'Womp Hop - joining the crowd'
+      this.controls.persona.teleport({ position: new BABYLON.Vector3(spot.x, spot.y + CAMERA_HEIGHT, spot.z) })
+    } catch {
+      this.hint = 'Womp Hop unavailable - try again'
+    } finally {
+      this.hopping = false
+      this.until = performance.now() + 2000
+    }
+  }
+
   tick(dt: number, left?: BABYLON.WebXRInputSource) {
     if (this.capturing) return 'Developing...'
     const now = performance.now()
+    if (left && this.controls.grid?.openWorldReady && !this.controls.grid.isolating) this.sticker ??= wristSticker(left, 'womp-hop')
     this.length = BABYLON.Scalar.Clamp(this.length + this.extend * dt, 0.45, 2)
     this.hand.getWorldPointerRayToRef(this.ray)
     const { origin, direction } = this.ray
@@ -83,6 +122,8 @@ export default class WompStick extends Stick {
       this.render()
     }
     if (this.due) return String(Math.ceil((this.due - now) / 1000))
+    if (this.hopping || now < this.until) return this.hint
+    if (this.sticker) return 'L hop   R snap   A flip   B timer\nStick length   X put away'
     return 'Trigger snap   A flip   B 3s timer\nStick length   X put away'
   }
 
@@ -131,6 +172,7 @@ export default class WompStick extends Stick {
   }
 
   dispose() {
+    this.sticker?.dispose(false, true)
     this.camera.dispose()
     this.root.dispose(false, true)
   }
