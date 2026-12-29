@@ -50,8 +50,8 @@ export default class WearableSelector extends Component<Props, State> {
       void this.loadOwned()
     }
     if (prev.bone !== this.props.bone) {
-      this.setState({ query: '', free: null, freeSearch: null })
-      if (this.state.mode === 'free') void this.loadFree()
+      this.setState({ free: null, freeSearch: null })
+      if (this.state.mode === 'free') void this.loadFree(this.state.query.trim())
     }
   }
 
@@ -120,7 +120,7 @@ export default class WearableSelector extends Component<Props, State> {
     }
     const grid = (list: WearableRow[]) =>
       list.map((w) => (
-        <li key={w.id} class={attachment.wid === w.id ? 'active' : ''} onClick={() => pick(w)}>
+        <li key={w.id} class={attachment.wid === w.id ? 'active' : ''} title={w.name} onClick={() => pick(w)}>
           <WearableIcon id={w.id} title={w.name} />
           <span>{w.name}</span>
         </li>

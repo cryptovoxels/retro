@@ -94,13 +94,10 @@ export default class Wearable extends Component<Props, State> {
     return (
       <section>
         <article>
-          <hgroup>
-            <h1>{this.wearable.name}</h1>
-
-            <p>
-              <a href={this.collectionUrl}>Back to collection</a>
-            </p>
-          </hgroup>
+          <h1>{this.wearable.name}</h1>
+          <p>
+            <a href={this.collectionUrl}>Back to collection</a>
+          </p>
           <figcaption>
             <a class="buttonish" href={this.previousUrl ?? undefined}>
               Previous
@@ -114,7 +111,8 @@ export default class Wearable extends Component<Props, State> {
           </figure>
         </article>
         <aside>
-          <h2>Details</h2>
+          <h2>details</h2>
+          {this.wearable.description && <p>{this.wearable.description}</p>}
           <dl>
             <dt>Author</dt>
             <dd>

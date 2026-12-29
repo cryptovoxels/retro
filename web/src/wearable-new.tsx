@@ -9,18 +9,12 @@ import { uploadAsset } from './components/upload-button'
 import VoxelImage from './components/voxel-image'
 import Icon from './components/icons/icons'
 import { Fitting, initialFit } from './costumer/fitting'
+import { part } from './costumer/utils'
 import cachedFetch, { invalidateUrl } from './helpers/cached-fetch'
 import { deployCollection, mintWearable, pendingTx } from './helpers/mint-collection'
 import { app, AppEvent } from './state'
 
 type Collection = { id: number; name: string; chainid: number; address: string; type: string }
-const parts: Record<string, string> = { spine: 'Waist', spine1: 'Torso', spine2: 'Chest', headtop_end: 'Top of head', upleg: 'thigh', leg: 'shin', toebase: 'toes' }
-
-function part(bone: string) {
-  const side = bone.match(/^(left|right)/)?.[0] || ''
-  const name = bone.slice(side.length)
-  return (side ? side[0].toUpperCase() + side.slice(1) + ' ' : '') + (parts[name] || (side ? name : name[0].toUpperCase() + name.slice(1)))
-}
 
 export default function WearableNew({ collection }: { path?: string; collection?: string }) {
   const [wallet, setWallet] = useState(app.wallet)
@@ -123,14 +117,12 @@ function Creator({ wallet, collection }: { wallet: string; collection: number })
       if (!form.current || app.wallet !== wallet) return
       if (!mint) return route(`/collections/${c.id}`)
       if (!c.address) {
-        setBusy(sync ? 'Syncing...' : 'Deploying...')
-        const { address } = await deployCollection(c)
+        const { address } = await deployCollection(c, setBusy)
         setList((rows) => rows?.map((row) => (row.id === c?.id ? { ...row, address } : row)))
         invalidateUrl('/api/collections*')
         return
       }
-      setBusy(sync ? 'Syncing...' : 'Minting...')
-      const { token_id } = await mintWearable(c, wid, count)
+      const { token_id } = await mintWearable(c, wid, count, setBusy)
       invalidateUrl('/api/collections*')
       invalidateUrl(`/api/avatars/${wallet.toLowerCase()}/assets*`)
       if (form.current) route(`/collections/${c.id}/collectibles/${token_id}`)
@@ -147,7 +139,7 @@ function Creator({ wallet, collection }: { wallet: string; collection: number })
       <h1>
         <Icon name="assets" /> Create wearable
       </h1>
-      <div>
+      <div class={review ? 'review' : ''}>
         <Fitting file={file} bone={bone} fit={fit} change={setFit} ready={setReady} locked={review || !!busy} />
         <form
           ref={form}
@@ -166,12 +158,22 @@ function Creator({ wallet, collection }: { wallet: string; collection: number })
               <p>
                 <strong>{name.trim()}</strong>
                 <br />
+                {part(bone)} / {category}
+                <br />
                 {count.toLocaleString()} {count === 1 ? 'edition' : 'editions'} in {current?.name || fresh.name} on {network}
               </p>
+              {description.trim() && <p>{description.trim()}</p>}
               {!current && fresh.description && <p>{fresh.description}</p>}
-              <p>{sync ? 'Check the transaction you already sent.' : current?.address ? 'Confirm the mint and network fee in your wallet.' : 'Deploy this collection once, then confirm the mint. Each step has a network fee.'}</p>
+              <p role="status">
+                {busy ||
+                  (sync
+                    ? 'Check the transaction you already sent. No new fee.'
+                    : current?.address
+                      ? 'Review the network fee in your wallet. Minting is permanent.'
+                      : 'Deploy this collection once, then confirm the mint. Each step has a network fee.')}
+              </p>
               <button type="submit" class="active" disabled={!!busy}>
-                {busy || (current?.address ? (sync ? 'Sync mint' : 'Confirm mint') : sync ? 'Sync deployment' : 'Deploy collection')}
+                {current?.address ? (sync ? 'Sync mint' : 'Confirm mint') : sync ? 'Sync deployment' : 'Deploy collection'}
               </button>{' '}
               {draft ? (
                 <a href={`/collections/${id}`}>View saved draft</a>
@@ -271,7 +273,7 @@ function Creator({ wallet, collection }: { wallet: string; collection: number })
                 !error && <p>Loading collections...</p>
               )}
               <button type="submit" class="active" disabled={!canSave || !valid}>
-                {valid ? `Mint ${count === 1 ? '' : count.toLocaleString() + ' '}on ${network}` : 'Mint'}
+                Review mint
               </button>{' '}
               <button type="button" class="secondary" disabled={!canSave} onClick={() => save(false)}>
                 {busy || 'Save draft'}
