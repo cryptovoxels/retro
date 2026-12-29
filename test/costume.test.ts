@@ -201,3 +201,74 @@ it('uses the same geometry and bone transform in Costumer and the game', async (
     engine.dispose()
   }
 })
+
+it('mirrors the fit through the bind pose and saves a separate, selectable copy', async () => {
+  vi.useFakeTimers()
+  const request = vi.fn().mockResolvedValue(response({ success: true }))
+  vi.stubGlobal('fetch', request)
+  const page = editor()
+  const engine = new BABYLON.NullEngine()
+  try {
+    const scene = new BABYLON.Scene(engine)
+    Object.assign(page, { scene })
+    const avatar = new BABYLON.Mesh('avatar', scene)
+    const skeleton = (avatar.skeleton = new BABYLON.Skeleton('rig', 'rig', scene))
+    const left = BABYLON.Matrix.RotationZ(0.7).setTranslationFromFloats(-0.3, 1, 0)
+    const right = BABYLON.Matrix.RotationZ(-0.65).setTranslationFromFloats(0.31, 1, 0)
+    new BABYLON.Bone('leftarm', skeleton, null, left)
+    new BABYLON.Bone('rightarm', skeleton, null, right)
+    const sleeve = { ...hat, wid: 'sleeve', bone: 'leftarm', position: [0.01, 0.23, 0.02], rotation: [5, -89, 164], scaling: [0.4, 0.6, 0.5] }
+    await page.updateAttachment(0, sleeve)
+    page.state.attachmentIdx = 0
+    expect(page.opposite).toBe('rightarm')
+    page.mirror()
+    const pair = page.state.costumes![0].attachments!
+    expect(pair[0]).toBe(sleeve)
+    expect(pair[1]).toMatchObject({ wid: 'sleeve', bone: 'rightarm', scaling: [-0.4, 0.6, 0.5] })
+    expect(page.state.attachmentIdx).toBe(1)
+    const world = (a: typeof hat, joint: BABYLON.Matrix) => {
+      const [x, y, z] = a.rotation.map(BABYLON.Tools.ToRadians)
+      return BABYLON.Matrix.Compose(BABYLON.Vector3.FromArray(a.scaling), BABYLON.Quaternion.FromEulerAngles(x, y, z), BABYLON.Vector3.FromArray(a.position)).multiply(joint)
+    }
+    const reflected = world(sleeve, left).multiply(BABYLON.Matrix.Scaling(-1, 1, 1))
+    world(pair[1], right)
+      .asArray()
+      .forEach((n, i) => expect(n).toBeCloseTo(reflected.m[i], 5))
+    expect(page.opposite).toBeUndefined()
+    page.mirror()
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(request.mock.calls[0][1].body).attachments).toEqual(pair)
+  } finally {
+    engine.dispose()
+  }
+})
+
+it('skips empty and central attachments and never exceeds the slot limit', () => {
+  const page = editor()
+  page.state.attachmentIdx = 0
+  expect(page.opposite).toBeUndefined()
+  page.addAttachmentForBone('rightfoot')
+  expect(page.opposite).toBeUndefined()
+  const full = Array.from({ length: 12 }, () => ({ ...hat, bone: 'rightfoot' }))
+  page.state.costumes = [{ ...suit, attachments: full }]
+  expect(page.opposite).toBe('leftfoot')
+  page.mirror()
+  expect(page.state.costumes[0].attachments).toBe(full)
+  expect(app.showSnackbar).not.toHaveBeenCalled()
+})
+
+it('keeps a mirrored item facing out when resizing with aspect ratio locked', async () => {
+  const { Editor } = await vi.importActual<typeof import('../web/src/costumer/editor')>('../web/src/costumer/editor')
+  const glove = { ...hat, bone: 'lefthand', scaling: [-0.4, 0.5, 0.6] }
+  const update = vi.fn()
+  const panel = new Editor({ costume: { ...suit, attachments: [glove] }, attachmentIdx: 0, updateAttachment: update, deleteAttachment: vi.fn() })
+  panel.setState = (state: any, done?: () => void) => {
+    Object.assign(panel.state, state)
+    done?.()
+  }
+  panel.state = { ...glove, expandScale: false }
+  panel.updateVector('scaling', 0, -0.8)
+  expect(update).toHaveBeenCalledWith({ ...glove, scaling: [-0.8, 1, 1.2] })
+  expect(glove.scaling).toEqual([-0.4, 0.5, 0.6])
+})

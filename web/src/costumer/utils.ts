@@ -1,5 +1,5 @@
 import { studioLight } from '../helpers/scenes'
-import type { Costume } from '../../../common/messages/costumes'
+import type { Costume, Fit } from '../../../common/messages/costumes'
 import { invalidateUrl } from '../helpers/cached-fetch'
 import { app } from '../state'
 import { PanelType } from '../components/panel'
@@ -10,6 +10,19 @@ export function part(bone: string) {
   const side = bone.match(/^(left|right)/)?.[0] || ''
   const name = bone.slice(side.length)
   return (side ? side[0].toUpperCase() + side.slice(1) + ' ' : '') + (parts[name] || (side ? name : name.charAt(0).toUpperCase() + name.slice(1)))
+}
+
+export function mirrorFit(fit: Fit, from: BABYLON.Bone, to: BABYLON.Bone): Fit {
+  // Reflect in the rig's bind pose. The two limbs have slightly different joint angles.
+  const flip = BABYLON.Matrix.Scaling(-1, 1, 1)
+  const across = BABYLON.Matrix.Invert(from.getAbsoluteInverseBindMatrix()).multiply(flip).multiply(to.getAbsoluteInverseBindMatrix())
+  const [x, y, z] = fit.rotation.map(BABYLON.Tools.ToRadians)
+  const rotation = flip.multiply(BABYLON.Matrix.RotationYawPitchRoll(y, x, z)).multiply(across)
+  return {
+    position: BABYLON.Vector3.TransformCoordinates(BABYLON.Vector3.FromArray(fit.position), across).asArray(),
+    rotation: BABYLON.Quaternion.FromRotationMatrix(rotation).toEulerAngles().asArray().map(BABYLON.Tools.ToDegrees),
+    scaling: [-fit.scaling[0], fit.scaling[1], fit.scaling[2]],
+  }
 }
 
 export async function downloadVrm(costume?: Costume | null) {

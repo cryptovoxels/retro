@@ -76,8 +76,12 @@ export class Editor extends Component<Props, State> {
   updateVector(field: 'position' | 'rotation' | 'scaling', axis: number, value: number) {
     const values = [...this.state[field]]
     const n = field === 'scaling' ? limitNumber(value, -15, 15) : value
-    if (field === 'scaling' && !this.state.expandScale) values.fill(n)
-    else values[axis] = n
+    if (field === 'scaling' && !this.state.expandScale) {
+      // Keep the reflected axis and proportions when resizing a mirrored piece.
+      const ratio = values[0] ? n / values[0] : 1
+      for (let i = 1; i < 3; i++) values[i] = values[0] ? limitNumber(values[i] * ratio, -15, 15) : n
+      values[0] = n
+    } else values[axis] = n
     this.setState({ [field]: values }, () => this.props.updateAttachment({ ...this.attachment!, [field]: values }))
   }
 

@@ -12,7 +12,7 @@ import { debounce, isEqual, sortBy } from 'lodash'
 import { Editor } from './editor'
 import { PanelType } from '../../src/components/panel'
 import { route } from 'preact-router'
-import { clearCostumes, downloadVrm, fetchParams, part, pending, saveCostume, setupGizmos, setupScene, wearCostume } from './utils'
+import { clearCostumes, downloadVrm, fetchParams, mirrorFit, part, pending, saveCostume, setupGizmos, setupScene, wearCostume } from './utils'
 import cachedFetch from '../helpers/cached-fetch'
 import { Wearable } from './wearable'
 import Redirect from '../../src/components/redirect'
@@ -163,6 +163,27 @@ export default class Costumer extends Component<Props, State> {
     const idx = attachments.length - 1
     this.setState({ attachmentIdx: idx })
     this.replaceCostume({ ...this.costume, attachments: attachments as CostumeAttachment[] })
+  }
+
+  get opposite() {
+    const a = this.attachment
+    if (!a?.wid || !/^(left|right)/.test(a.bone)) return
+    const bone = a.bone.replace(/^(left|right)/, (side) => (side === 'left' ? 'right' : 'left'))
+    if (!this.costume?.attachments?.some((b) => b.wid === a.wid && b.bone === bone)) return bone
+  }
+
+  mirror = () => {
+    const bone = this.opposite
+    const a = this.attachment
+    const attachments = this.costume?.attachments
+    if (!bone || !a?.wid || !attachments || attachments.length >= costumeLimit) return
+    const bones = this.scene?.getMeshByName('avatar')?.skeleton?.bones
+    const from = bones?.find((b) => b.name === a.bone)
+    const to = bones?.find((b) => b.name === bone)
+    if (!from || !to) return app.showSnackbar('Wait for the avatar to load, then try again.', PanelType.Warning)
+    const idx = attachments.length
+    void this.updateAttachment(idx, { ...a, bone, ...mirrorFit(a, from, to) })
+    this.setState({ attachmentIdx: idx })
   }
 
   onCanvasPointerMove = (ev: MouseEvent) => {
@@ -491,6 +512,7 @@ export default class Costumer extends Component<Props, State> {
     const worn = !this.props.costumeId ? false : this.state.avatarCostumeId == parseInt(this.props.costumeId, 10)
     const editorKey = `editor-${this.state.attachmentIdx}-${this.props.costumeId}`
     const attachments = this.costume?.attachments ?? []
+    const opposite = this.opposite
     const { ctxMenu } = this.state
     const costumes = sortBy(this.state.costumes, (c) => c.name)
 
@@ -649,6 +671,11 @@ export default class Costumer extends Component<Props, State> {
           </div>
           {this.state.attachmentIdx !== null && attachments[this.state.attachmentIdx]
             ? [
+                opposite && (
+                  <button type="button" disabled={attachments.length >= costumeLimit} onClick={this.mirror}>
+                    Mirror to {part(opposite).toLowerCase()}
+                  </button>
+                ),
                 <Editor
                   ref={this.editor}
                   key={editorKey}
