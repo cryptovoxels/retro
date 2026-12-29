@@ -1075,7 +1075,7 @@ JWT required. Collection owner only. Name and description only.
 
 Stamp the on-chain contract address after MetaMask deploy
 
-JWT required. Collection owner only. The server reads the address from the factory's NewCollectionCreated event for this ID on the collection's network (Polygon or Ethereum). Retry the same transaction if saving fails. An existing address cannot be changed.
+JWT required. Collection owner only. The server reads the address from the factory's NewCollectionCreated event for this ID on the collection's network (Polygon or Ethereum). If the primary Polygon provider is unavailable, two backup providers must agree on the receipt. Retry the same transaction if saving fails. An existing address cannot be changed.
 
 **parameters**
 
@@ -1191,7 +1191,7 @@ JWT required. Without collection_id this only uploads an asset. A collection own
 
 Stamp token_id after MetaMask mint
 
-JWT required. Wearable author or collection owner. The server verifies the ERC1155 mint on the collection's network (Polygon or Ethereum) to the signed-in wallet and reads token_id and issues (1 to 1,000,000 editions per wearable) from TransferSingle. A retry with the same transaction and wearable is safe. A token cannot be assigned to another draft.
+JWT required. Wearable author or collection owner. The server verifies the ERC1155 mint on the collection's network (Polygon or Ethereum) to the signed-in wallet and reads token_id and issues (1 to 1,000,000 editions per wearable) from TransferSingle. A retry with the same transaction and wearable is safe. A token cannot be assigned to another draft. If the primary Polygon provider is unavailable, two backup providers must agree on the receipt.
 
 **parameters**
 

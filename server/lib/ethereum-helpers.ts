@@ -93,9 +93,28 @@ export async function getTransactionReceipt(tx: string, chain = 1): Promise<any>
   if (!ethers.isHexString(tx)) {
     return null
   }
-  const alchemy = chain == 1 ? ethAlchemy : polygonAlchemy
+  if (chain !== 137) return ethAlchemy.getTransactionReceipt(tx)
 
-  return await (alchemy as any).getTransactionReceipt(tx)
+  // A throttled provider can keep retrying past the proxy timeout.
+  const receipt = await Promise.race([polygonAlchemy.getTransactionReceipt(tx).catch(() => null), new Promise<null>((resolve) => setTimeout(resolve, 4000, null))])
+  if (receipt) return receipt
+
+  const [a, b] = await Promise.all(['https://polygon-bor-rpc.publicnode.com', 'https://polygon.drpc.org'].map((url) => polygonReceipt(url, tx)))
+  return a && b && JSON.stringify(a) === JSON.stringify(b) ? a : null
+}
+
+async function polygonReceipt(url: string, tx: string) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getTransactionReceipt', params: [tx] }),
+    signal: AbortSignal.timeout(5000),
+  })
+  if (!response.ok) return null
+  const { result: r } = await response.json()
+  if (!r?.blockHash || r.transactionHash !== tx.toLowerCase() || !['0x0', '0x1'].includes(r.status)) return null
+  const logs = r.logs.map(({ address, topics, data }: ethers.Log) => ({ address, topics, data }))
+  return { blockHash: r.blockHash, status: Number(r.status), from: r.from, to: r.to, logs }
 }
 
 /**
