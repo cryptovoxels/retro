@@ -41,19 +41,24 @@ export default class AvatarCanvas extends Component<Props, State> {
     return this.props.costume || this.props.avatar?.costume || this.state.avatar?.costume
   }
 
+  private resize = () => this.engine?.resize()
+  componentWillUnmount() {
+    window.removeEventListener('resize', this.resize)
+    this.engine?.dispose()
+    this.engine = null
+  }
+
   async componentDidMount() {
     this.engine = await createEngine(this.canvas.current, { stencil: true })
+    if (!this.canvas.current) {
+      this.engine.dispose()
+      return
+    }
     this.scene = setupScene(this.canvas.current, this.engine, () => {
       /* do nothing onClick */
     })
 
-    window.addEventListener(
-      'resize',
-      () => {
-        this.engine?.resize()
-      },
-      { passive: true },
-    )
+    window.addEventListener('resize', this.resize, { passive: true })
 
     this.engine.runRenderLoop(() => {
       this.scene?.render()
@@ -76,7 +81,7 @@ export default class AvatarCanvas extends Component<Props, State> {
 
   render() {
     const avatar = this.scene && (
-      <Avatar key={`${this.costume?.id}-${this.state.dance}`} scene={this.scene} costume={this.costume} dance={this.state.dance}>
+      <Avatar preview key={`${this.costume?.id}-${this.state.dance}`} scene={this.scene} costume={this.costume} dance={this.state.dance}>
         {costumeParts(this.costume?.attachments?.slice(0, costumeLimit)).map((attachment, i) => (
           <Wearable key={`${i}-${attachment.wid}`} scene={this.scene} attachment={attachment} selected={false} />
         ))}
@@ -85,12 +90,12 @@ export default class AvatarCanvas extends Component<Props, State> {
 
     return (
       <div>
-        <canvas ref={this.canvas} onWheel={(ev: WheelEvent) => ev.preventDefault()} class="avatar-canvas costumer" />
+        <canvas style={{ width: '100%', height: 'min(55dvh, 110vw, 38rem)', touchAction: 'none' }} ref={this.canvas} onWheel={(ev: WheelEvent) => ev.preventDefault()} class="avatar-canvas costumer" />
 
         {avatar}
 
         <div class="f f-dance">
-          <label>Dance:&nbsp;</label>
+          <label>Movement&nbsp;</label>
           <select onChange={(e) => this.setState({ dance: String(e.currentTarget?.value) })}>
             {animationsList.map((name) => {
               return (

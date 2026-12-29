@@ -687,6 +687,17 @@ export default class Costumer extends Component<Props, State> {
                 <WearableSelector attachment={attachments[this.state.attachmentIdx]} bone={attachments[this.state.attachmentIdx].bone} onPick={(a) => this.updateAttachment(this.state.attachmentIdx!, a)} />,
               ]
             : null}
+          {this.costume && attachments.length > 1 && (
+            <button
+              type="button"
+              onClick={pending(async () => {
+                const id = this.costume?.id
+                if (id && (await this.flush())) route('/shop/sell/' + id)
+              })}
+            >
+              Sell this look
+            </button>
+          )}
           <button type="button" disabled={!this.costume} onClick={pending(() => downloadVrm(this.costume))}>
             Download VRM
           </button>

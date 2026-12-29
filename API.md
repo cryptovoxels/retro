@@ -96,7 +96,7 @@ Generated from `server/openapi.yaml` by `npm run docs:api`. Edit the spec, not t
 
 - [parcels](#parcels), 23 routes
 - [womps](#womps), 6 routes
-- [avatars](#avatars), 15 routes
+- [avatars](#avatars), 17 routes
 - [collectibles](#collectibles), 3 routes
 - [collections](#collections), 9 routes
 - [wearables](#wearables), 9 routes
@@ -658,6 +658,8 @@ Matches `womps.author` exactly, so the wallet has to be cased the way it was sto
 - [`GET /api/avatars/{wallet}/costumes`](#get-apiavatarswalletcostumes) Every costume this citizen has saved
 - [`GET /api/avatars/{wallet}/score.json`](#get-apiavatarswalletscorejson) This citizen's scores
 - [`GET /api/free-avatars.json`](#get-apifree-avatarsjson) VRM avatars anyone can wear
+- [`GET /api/looks`](#get-apilooks) Browse full costume listings on Polygon
+- [`GET /api/looks/{hash}`](#get-apilookshash) Get the saved fit and availability of a costume listing
 - [`GET /api/costumes/{id}`](#get-apicostumesid) One costume by id
 - [`GET /api/avatar/{wallet}/name.json`](#get-apiavatarwalletnamejson) This citizen's display name
 - [`GET /api/avatar/{wallet}/names`](#get-apiavatarwalletnames) Every name this wallet holds
@@ -829,6 +831,51 @@ Wear one by posting its src to /api/avatar/appearance. Thumbs come from the rend
     - `id` integer
     - `name` string
     - `src` string
+
+### GET /api/looks
+
+Browse full costume listings on Polygon
+
+Returns up to 50 current listings, newest first. Open a listing to check its live inventory.
+
+**parameters**
+
+- `wid` (query) string, a uuid
+- `collection` (query) integer
+- `costume` (query) integer
+- `worn` (query) integer: Source or saved costume id
+- `offset` (query) integer
+
+**answers**
+
+- `200` object
+  - `success` boolean
+  - `looks` array of object
+    - `hash` string
+    - `name` string
+    - `label` string
+    - `pieces` integer
+    - `price` string
+
+### GET /api/looks/{hash}
+
+Get the saved fit and availability of a costume listing
+
+**parameters**
+
+- `hash` (path, required) string
+- `wallet` (query) string: Polygon wallet to check for matching pieces
+
+**answers**
+
+- `200` object
+  - `success` boolean
+  - `listing` object
+  - `remaining` integer
+  - `closed` boolean
+  - `owned` integer
+- `400` Unknown listing
+- `503` Could not verify availability
 
 ### GET /api/costumes/{id}
 

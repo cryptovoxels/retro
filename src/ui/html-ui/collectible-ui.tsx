@@ -1,4 +1,7 @@
 import { render } from 'preact'
+import { useEffect, useState } from 'preact/hooks'
+import cachedFetch from '../../../web/src/helpers/cached-fetch'
+import { costumeLimit, type Costume } from '../../../common/messages/costumes'
 import { getWearableGif } from '../../../web/src/helpers/wearable-helpers'
 
 import CollectibleModel from '../../features/collectible-model'
@@ -22,6 +25,114 @@ type State = {
 
 function collectibleUrl(item: any) {
   return `${process.env.ASSET_PATH}/collections/${SUPPORTED_CHAINS_BY_ID[item.chain_id]}/${item.collection_address}/${item.token_id}`
+}
+
+function TryLook({ feature, close }: { feature: CollectibleModel; close: () => void }) {
+  const [rows, set] = useState<{ hash: string; name: string }[]>([])
+  const wid = feature.collectibleWid
+  useEffect(() => {
+    if (!wid) return
+    let active = true
+    cachedFetch('/api/looks?wid=' + encodeURIComponent(wid))
+      .then((r) => r.json())
+      .then((d) => {
+        if (active) set(d.looks || [])
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [wid])
+  return (
+    <>
+      {rows.map((row) => (
+        <button
+          key={row.hash}
+          onClick={() => {
+            close()
+            void previewLook(feature, row.hash)
+          }}
+        >
+          Try full look - {row.name}
+        </button>
+      ))}
+    </>
+  )
+}
+
+export async function previewLook(feature: CollectibleModel, hash: string) {
+  const connector = window.connector
+  const avatar = connector?.persona?.avatar
+  const manager = avatar?.attachmentManager
+  if (!connector || !avatar || !manager) return
+  const url = '/shop/looks/' + hash
+  const panel = document.createElement('dialog')
+  panel.className = 'pointer-lock-close'
+  panel.style.cssText = 'position:fixed;top:auto;bottom:1rem;max-width:95vw'
+  const parent = document.querySelector('.client') || document.body
+  parent.appendChild(panel)
+  const original = manager.costume
+  const attached = manager.attachments.slice()
+  const vrm = avatar.src
+  const first = connector.controls.enterThirdPerson()
+  const parcel = connector.enteredParcel
+  const scene = window.scene
+  const check = scene?.onBeforeRenderObservable.add(() => {
+    if (connector.enteredParcel !== parcel || !panel.isConnected || avatar !== connector.persona?.avatar) done()
+  })
+  function done() {
+    check?.remove()
+    scene?.onDisposeObservable.removeCallback(done)
+    window.removeEventListener('dialogopen', done)
+    panel.onclose = null
+    panel.close()
+    render(null, panel)
+    panel.remove()
+    if (preview && avatar?.attachmentManager?.costume === preview) {
+      avatar.attachmentManager.generateCostume(original ?? undefined, true)
+      for (const temp of attached.slice(original?.attachments?.length ?? 0)) avatar.attachmentManager.wear(temp)
+    }
+    if (vrm) avatar?.clearPreview()
+    if (first) connector?.controls.enterFirstPerson()
+  }
+  let preview: Costume | undefined
+  scene?.onDisposeObservable.addOnce(done)
+  panel.onclose = done
+  window.addEventListener('dialogopen', done)
+  panel.showModal()
+  render(<button onClick={done}>Loading look... Cancel</button>, panel)
+  try {
+    const data = await (await cachedFetch('/api/looks/' + hash)).json()
+    if (!panel.isConnected) return
+    if (vrm) await avatar.wearPreview(null)
+    if (!panel.isConnected) return
+    const costume: Costume = data.listing.costume
+    const item = costume.attachments?.filter((p) => p.wid === feature.collectibleWid) ?? []
+    function change(full: boolean) {
+      const rest = (original?.attachments || []).filter((p) => !item.some((i) => i.bone === p.bone)).slice(0, costumeLimit - item.length)
+      preview = full ? costume : { ...costume, skin: original?.skin || '', attachments: [...rest, ...item] }
+      avatar?.attachmentManager?.generateCostume(preview, true)
+      render(
+        <>
+          <strong>{costume.name}</strong> <button onClick={() => change(!full)}>{full ? 'Just this item' : 'Full look'}</button>{' '}
+          <a href={url} onClick={done}>
+            View set
+          </a>{' '}
+          <button onClick={done}>Done</button>
+        </>,
+        panel,
+      )
+    }
+    change(true)
+  } catch {
+    if (panel.isConnected)
+      render(
+        <>
+          <a href={url}>Open in shop</a> <button onClick={done}>Done</button>
+        </>,
+        panel,
+      )
+  }
 }
 
 export class CollectibleHTMLUi extends HTMLUi<Props, State> {
@@ -178,6 +289,7 @@ export class CollectibleHTMLUi extends HTMLUi<Props, State> {
               >
                 View Collectible
               </button>
+              {this.isTriable && this.enteredParcel && this.feature && <TryLook feature={this.feature} close={() => this.close()} />}
               <button
                 onClick={() => {
                   this.redirectToOpensea()
