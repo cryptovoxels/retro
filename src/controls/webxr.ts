@@ -139,6 +139,18 @@ export default class XROverlay {
     }
 
     const camera = this.webXR.baseExperience.camera
+    const manager = this.helper.sessionManager
+    manager.onXRSessionEnded.add(() => {
+      if (!this.webXR!.renderTarget.xrLayer) return
+      // Otherwise Babylon sizes the canvas from the previous session's layer on re-entry.
+      this.webXR!.renderTarget.xrLayer = null
+      // Babylon keeps the WebGL eye targets. Only the browser can delete their framebuffer.
+      const provider = (manager as any)._baseLayerRTTProvider
+      for (const target of provider?._renderTargetTextures ?? []) {
+        if (target.renderTarget) target.renderTarget._framebuffer = null
+        target.dispose()
+      }
+    })
     this.scene.onPrePointerObservable.add((info) => {
       if ((this.build || this.panel || this.womp) && (info.event as PointerEvent).pointerType === 'xr') info.skipOnPointerObservable = true
     })
@@ -164,14 +176,13 @@ export default class XROverlay {
         this.scene.autoClear = true
         this.scene.autoClearDepthAndStencil = true
         this.entered = true
-        const manager = this.helper.sessionManager
         if (isOculusQuest() && manager.sessionMode === 'immersive-vr') this.frames = new XRFrames(manager)
         this.controls.body.resetMotion()
         this.controls.flying = false
         this.syncBody()
         this.controls.resetFloor()
         try {
-          this.helper.sessionManager.fixedFoveation = 0.5
+          manager.fixedFoveation = 0.5
         } catch {}
         return
       }

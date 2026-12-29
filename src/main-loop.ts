@@ -67,6 +67,10 @@ export default class MainLoop extends TypedEventTarget<Record<LOOP_STATE, void>>
     this.running = true
     this.engine.runRenderLoop(() => {
       try {
+        // Without a pose Babylon leaves the eyes on the canvas or last frame's expired textures.
+        const camera = this.scene?.activeCamera
+        if (camera instanceof BABYLON.WebXRCamera && camera.trackingState === BABYLON.WebXRTrackingState.NOT_TRACKING) return
+
         FPSStats.end()
 
         if (this.renderer && this.scene) {
