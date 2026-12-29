@@ -1,6 +1,7 @@
 import { performance } from 'perf_hooks'
 import { guestMessage, signed } from '../../common/helpers/guest-book'
-import type { GuestBookRecord } from '../../common/messages/feature'
+import type { FeatureRecord, GuestBookRecord } from '../../common/messages/feature'
+import { costumeLimit } from '../../common/messages/costumes'
 import { authFeature } from '../auth-parcel'
 import Parcel, { ParcelAuthRef } from '../parcel'
 import log from '../lib/logger'
@@ -65,6 +66,24 @@ export default class GridShard {
           patch: message.payload.patch,
         })
         break
+      case 'look': {
+        // NOTIFY cannot carry a full display. Load the committed group once per shard with viewers.
+        const { parcelId, ids, sender } = message.payload
+        const readers = this.clientsByParcelId.get(parcelId)
+        if (!readers?.size || (readers.size === 1 && readers.has(sender))) break
+        Parcel.load(parcelId)
+          .then((parcel) => {
+            const features: Record<string, FeatureRecord> = {}
+            for (const id of ids) {
+              const piece = parcel?.getFeatureByUuid(id)
+              if (!piece) return
+              features[id] = piece
+            }
+            this.broadcastGridMessage(parcelId, sender, { type: 'patch', parcelId, patch: { features } })
+          })
+          .catch((err) => log.error('Could not refresh look', err))
+        break
+      }
       case 'guestbook': {
         // NOTIFY has an 8k limit. Only servers with readers need the book.
         const { parcelId, uuid, sender } = message.payload
@@ -102,7 +121,10 @@ export default class GridShard {
         this.handleSubscription(statefulClient, message)
         break
       case 'patch':
-        this.handlePatch(statefulClient, message)
+        this.handlePatch(statefulClient, message).catch((err) => {
+          log.error('Could not save parcel edit', err)
+          this.sendPatchError(statefulClient, message, 'Could not save this edit. Reload the parcel to check it.')
+        })
         break
       case 'patch-state':
         if (message.patch?.__mop !== undefined) return this.mop(statefulClient, message)
@@ -338,6 +360,33 @@ export default class GridShard {
       }
     }
 
+    if (msg.patch.look) {
+      const features = msg.patch.features as Record<string, FeatureRecord>
+      const ids = Object.keys(features || {})
+      const [root, ...parts] = ids
+      if (
+        root !== msg.patch.look ||
+        !parts.length ||
+        parts.length > costumeLimit ||
+        ids.some((id) => !/^[a-f0-9-]{36}$/i.test(id) || features[id]?.uuid !== id) ||
+        features[root].type !== 'group' ||
+        features[root].groupId ||
+        parts.some((id) => features[id].type !== 'collectible-model' || features[id].groupId !== root)
+      )
+        return this.sendPatchError(client, msg, 'Invalid look.')
+      // Keep all placements under the same row lock, even if the editor disconnects.
+      let saved = false
+      await Parcel.edit(msg.parcelId, (target) => {
+        if (ids.some((id) => target.getFeatureByUuid(id))) throw Error('Look already exists')
+        target.cleanNullFeatures()
+        target.content.features.push(...ids.map((id) => features[id]))
+        saved = true
+      })
+      if (!saved) return this.sendPatchError(client, msg, 'Parcel no longer exists.')
+      await this.publishShardMessage({ type: 'look', payload: { parcelId: msg.parcelId, ids, sender: client.id } })
+      client.send({ type: 'look-saved', parcelId: msg.parcelId, uuid: root })
+      return
+    }
     this.publishShardMessage({
       type: 'patchCreate',
       payload: {

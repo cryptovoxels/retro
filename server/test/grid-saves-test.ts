@@ -2,6 +2,7 @@ import { EventEmitter } from 'events'
 import { createServer } from 'http'
 import { afterEach, expect, it, vi } from 'vitest'
 import GridSocket from '../grid/GridSocket'
+import { mapFromPgNotificationArgs, mapToPgNotificationArgs } from '../grid/impl/PgGridClusterMessageBroker'
 import Parcel from '../parcel'
 
 vi.mock('../auth-parcel', () => ({ default: async (parcel: Parcel) => (parcel.id === 7 ? false : 'Owner') }))
@@ -95,4 +96,48 @@ it('keeps edits when a builder disconnects during auth and batches by parcel', a
   expect(edit).toHaveBeenCalledTimes(2)
   expect(saved.get(7499)).toMatchObject({ tileset, brightness: 2 })
   expect(saved.get(42)).toMatchObject({ brightness: 3 })
+})
+
+it('commits the complete look after disconnect and only then notifies viewers', async () => {
+  vi.useFakeTimers()
+  const parcel = new Parcel({ id: 42, sandbox: true, content: { features: [] } })
+  vi.spyOn(Parcel, 'loadRef').mockResolvedValue(parcel)
+  vi.spyOn(Parcel, 'load').mockResolvedValue(parcel)
+  vi.spyOn(Parcel, 'getState').mockResolvedValue({})
+  let commit!: () => void
+  const edit = vi.spyOn(Parcel, 'edit').mockImplementation(async (_, apply) => {
+    apply(parcel)
+    await new Promise<void>((resolve) => (commit = resolve))
+  })
+  const publish = vi.fn((message) => {
+    const [channel, payload] = mapToPgNotificationArgs(message)
+    expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThan(8000)
+    ;(grid as any).worldGridShard.handleShardMessage(mapFromPgNotificationArgs(channel, payload))
+  })
+  const grid = new GridSocket(createServer(), '/grid', async () => null, { publish, subscribe() {} })
+  const writer = Object.assign(new EventEmitter(), { readyState: 1, send: vi.fn() })
+  const viewer = Object.assign(new EventEmitter(), { readyState: 1, send: vi.fn() })
+  for (const ws of [writer, viewer]) (grid as any).wss.emit('connection', ws, {})
+  viewer.emit('message', JSON.stringify({ type: 'subscription', parcelId: 42, subscribed: true }))
+  await vi.advanceTimersByTimeAsync(10)
+  viewer.send.mockClear()
+  const look = '00000000-0000-0000-0000-000000000000'
+  const features: Record<string, any> = { [look]: { type: 'group', uuid: look } }
+  for (let i = 1; i <= 13; i++) {
+    const uuid = look.slice(0, -2) + String(i).padStart(2, '0')
+    features[uuid] = { type: 'collectible-model', uuid, groupId: look, collectible: { description: 'x'.repeat(800) } }
+  }
+  writer.emit('message', JSON.stringify({ type: 'patch', parcelId: 42, patch: { look, features } }))
+  await vi.advanceTimersByTimeAsync(10)
+  expect(edit).toHaveBeenCalledTimes(1)
+  expect(parcel.content.features).toEqual(Object.values(features))
+  expect(writer.send).not.toHaveBeenCalled()
+  expect(publish).not.toHaveBeenCalled()
+  writer.readyState = 3
+  writer.emit('close')
+  commit()
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(edit).toHaveBeenCalledTimes(1)
+  expect(viewer.send).toHaveBeenCalledTimes(1)
+  expect(JSON.parse(viewer.send.mock.calls[0][0]).patch.features).toEqual(features)
 })

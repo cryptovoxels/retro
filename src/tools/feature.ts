@@ -1,6 +1,7 @@
 import { v7 as uuid } from 'uuid'
 import { signal } from '@preact/signals'
 import { CollidableFeatureRecord } from '../../common/messages/feature'
+import { currentVersion } from '../../common/version'
 import { PanelType } from '../../web/src/components/panel'
 import { app } from '../../web/src/state'
 import Avatar from '../avatar'
@@ -461,23 +462,31 @@ export default class FeatureTool implements Tool {
     parcel.featuresList.push(feature)
     const staged = [feature]
     if (display) {
-      // Children need the local parent. Don't send any patches until all the models load.
+      // Children need the local parent. Don't expose the editor until the group commits.
+      let saving = false
       try {
         for (const child of children) staged.push(this.createFeature(this.scene, parcel, uuid(), { ...child, groupId: feature.uuid } as any))
         const loaded = await Promise.allSettled(staged.slice(1).map((piece) => piece.generate()))
         if (loaded.some((r) => r.status === 'rejected') || staged.some((f) => f.disposed || ('loadFailed' in f && f.loadFailed))) throw Error()
         if (selection !== this.selection || !selection.look || !this.grid.isOpen || !parcel.canEdit || !parcel.budget.hasBudgetForFeature(selection.featureTemplate!).pass) throw Error()
+        const records = staged.map((item) => ({ ...item.description, version: currentVersion, uuid: item.uuid }))
+        if (!parcel.localOnly && typeof parcel.id === 'number') {
+          saving = true
+          await this.grid.saveLook(parcel.id, feature.uuid, Object.fromEntries(records.map((record) => [record.uuid, record])))
+        }
+        parcel.features.push(...records)
         parcel.featuresList.push(...staged.slice(1))
-      } catch {
+      } catch (error) {
         const i = parcel.featuresList.indexOf(feature)
         if (i >= 0) parcel.featuresList.splice(i, 1)
         staged.reverse().forEach((f) => f.dispose())
+        if (saving) throw error
         throw Error('Could not place the full look. Check your connection and parcel space, then try again.')
       }
     }
     for (const item of staged) {
       parcel.budget.consume(item)
-      item.sendToServer()
+      if (!display) item.sendToServer()
     }
     if (feature.type === 'lantern') parcel.relight()
 
@@ -485,7 +494,7 @@ export default class FeatureTool implements Tool {
       if (members) feature.addChildren(members)
       if (children && !display) await Promise.all(children.map((child) => this.addFeature({ ...child, groupId: feature.uuid })))
     }
-    if (description.groupId) return feature
+    if (description.groupId || (display && (selection !== this.selection || !selection.look || feature.disposed))) return feature
 
     this.selection.feature = feature
     feature.openEditor()

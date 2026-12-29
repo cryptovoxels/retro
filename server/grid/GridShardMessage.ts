@@ -1,4 +1,4 @@
-export type GridShardMessage = GridShardMessage.PatchCreate | GridShardMessage.PatchStateCreate | GridShardMessage.GuestBook | GridShardMessage.MetaUpdate | GridShardMessage.ScriptUpdate
+export type GridShardMessage = GridShardMessage.PatchCreate | GridShardMessage.PatchStateCreate | GridShardMessage.Look | GridShardMessage.GuestBook | GridShardMessage.MetaUpdate | GridShardMessage.ScriptUpdate
 
 export namespace GridShardMessage {
   export type PatchCreate = {
@@ -21,6 +21,11 @@ export namespace GridShardMessage {
         [x: string]: unknown
       }
     }
+  }
+
+  export type Look = {
+    type: 'look'
+    payload: { parcelId: number; ids: string[]; sender: string }
   }
 
   export type GuestBook = {

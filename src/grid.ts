@@ -318,6 +318,28 @@ export default class Grid extends SocketClient {
     this.refreshEnteredParcel()
   }
 
+  private pendingLook?: { parcelId: number; uuid: string; finish: (error?: string) => void }
+
+  saveLook(parcelId: number, uuid: string, features: ParcelPatch['features']) {
+    if (this.pendingLook) throw Error('Wait for the previous look to finish saving.')
+    const unknown = 'Save unconfirmed. Reload the parcel before placing the look again.'
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => finish(unknown), 15000)
+      const finish = (error?: string) => {
+        clearTimeout(timer)
+        this.pendingLook = undefined
+        if (error) reject(Error(error))
+        else resolve()
+      }
+      this.pendingLook = { parcelId, uuid, finish }
+      try {
+        this.sendMessage({ type: 'patch', parcelId, patch: { features, look: uuid } })
+      } catch {
+        finish(unknown)
+      }
+    })
+  }
+
   public patchParcel(parcelId: number, patch: ParcelPatch) {
     if (!this.isOpen) {
       return this.displayPatchError()
@@ -585,6 +607,9 @@ export default class Grid extends SocketClient {
   protected onMessage(ev: MessageEvent<string>) {
     const message = JSON.parse(ev.data) as GridMessage
     switch (message.type) {
+      case 'look-saved':
+        if (this.pendingLook?.uuid === message.uuid && this.pendingLook.parcelId === message.parcelId) this.pendingLook.finish()
+        break
       case 'patch':
         this.handleParcelPatch(message)
         break
@@ -638,6 +663,7 @@ export default class Grid extends SocketClient {
   }
 
   protected onClose() {
+    this.pendingLook?.finish('Connection lost. Reload the parcel before placing the look again.')
     clearInterval(this.pingInterval)
     return true
   }
@@ -661,6 +687,10 @@ export default class Grid extends SocketClient {
 
   private handleParcelPatchError(message: PatchErrorMessage) {
     console.log('handleParcelPatchError')
+    if (this.pendingLook && this.pendingLook.uuid === message.patch.look && this.pendingLook.parcelId === message.parcelId) {
+      this.pendingLook.finish(message.error || 'Could not save the look.')
+      return
+    }
     this.displayPatchError(message.error)
   }
 
