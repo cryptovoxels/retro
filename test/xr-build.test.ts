@@ -474,12 +474,12 @@ it('writes only on contact, keeps ink running after lift and restores the contro
   pressure = 0
   build.tick()
   pressure = 0.2
-  hand.z = 1.68
+  hand.z = 0.48
   build.tick()
   expect(strokes).toHaveLength(0)
   const plane = scene.getMeshByName('mop-ink')!
   expect(plane.isVisible).toBe(false)
-  hand.z = 1.71
+  hand.z = 0.51
   build.tick()
   expect(plane.position.z).toBeCloseTo(2)
   pressure = 1
@@ -495,7 +495,7 @@ it('writes only on contact, keeps ink running after lift and restores the contro
   pressure = 1
   for (let i = 0; i < 25; i++) build.tick()
   expect(strokes[0][0]).toBe(256)
-  hand.z = 1.66
+  hand.z = 0.26
   strokes.length = 0
   build.tick()
   const drips = strokes.length
@@ -542,9 +542,10 @@ it.each([-1, 1])('extends a wet stroke across the wall in direction %i without m
 })
 
 it.each([
-  ['mop', 0.12, 0.3],
-  ['roller', 0.42, 0.65],
-] as const)('extends the %s toward the wall and retracts on lift', (tool, rest, reach) => {
+  ['mop', 0.12],
+  ['roller', 0.42],
+] as const)('gives the %s extra reach only during a stroke', (tool, rest) => {
+  const reach = 1.5
   startMop()
   build.tray.tab = tool
   const tip = (distance: number) => {
@@ -554,15 +555,58 @@ it.each([
     mesh.computeWorldMatrix(true)
     return mesh.getBoundingInfo().boundingBox.maximumWorld.z
   }
-  expect(tip(1)).toBeCloseTo(rest)
+  expect(tip(2)).toBeCloseTo(rest)
   pressure = 1
   expect(tip(reach + 0.1)).toBeCloseTo((rest + reach) / 2)
   expect((build as any).mop.marked).toBe(false)
   expect(tip(reach)).toBeCloseTo(reach)
   expect((build as any).mop.marked).toBe(true)
   expect(tip(reach - 0.06)).toBeCloseTo(reach - 0.06)
-  expect(tip(1)).toBeCloseTo(rest)
+  pressure = 0.02
+  expect(tip(reach + 0.15)).toBeCloseTo(reach + 0.15)
+  expect((build as any).mop.x).toBeGreaterThanOrEqual(0)
+  const trigger = vi.spyOn((build as any).right.motionController, 'getMainComponent')
+  trigger.mockReturnValueOnce({ pressed: true, value: 0 })
+  expect(tip(reach + 0.15)).toBeCloseTo(reach + 0.15)
+  expect((build as any).mop.x).toBeGreaterThanOrEqual(0)
+  pressure = 0
+  expect(tip(reach + 0.1)).toBeCloseTo((rest + reach) / 2)
   expect((build as any).mop.x).toBe(-1)
+  pressure = 1
+  tip(reach)
+  expect(tip(2)).toBeCloseTo(rest)
+  expect((build as any).mop.x).toBe(-1)
+})
+
+it.each(['mop', 'roller'] as const)('keeps a fast %s pass connected across a brief miss', (tool) => {
+  const { strokes } = startMop()
+  build.tray.tab = tool
+  const pulse = vi.spyOn((build as any).right.motionController, 'pulse')
+  build.tick()
+  pressure = 1
+  build.tick()
+  target.z = 0
+  build.tick()
+  target.z = 2
+  target.y = hand.y = 1.7
+  build.tick()
+  expect(pulse).toHaveBeenCalledTimes(1)
+  if (tool === 'mop') {
+    expect(strokes[1][1]).toBe(512)
+    expect(strokes[1][2]).toBeGreaterThan(0.8)
+    expect(strokes[1][4]).toBeCloseTo(0.8 * 512)
+  }
+  target.z = 0
+  build.tick()
+  target.z = 2
+  target.y = hand.y = 1
+  build.tick()
+  expect(pulse).toHaveBeenCalledTimes(2)
+  target.z = 0
+  for (let i = 0; i < 6; i++) build.tick()
+  target.z = 2
+  build.tick()
+  expect(pulse).toHaveBeenCalledTimes(3)
 })
 
 it('rolls over a wall in coats, then writes on the same draft', () => {
@@ -591,16 +635,16 @@ it('rolls over a wall in coats, then writes on the same draft', () => {
   build.tray.tab = 'mop'
   build.menu(false)
   pressure = 0
-  hand.z = 2 - 0.003 - 0.3
+  hand.z = 2 - 0.003 - 1.5
   build.tick()
   pressure = 1
   build.tick()
   expect(strokes).toHaveLength(1)
   // At 45 degrees the edge of the felt touches before the center.
-  hand.z = 1.78
-  target.x = 0.22
+  target.x = 1.7 / Math.SQRT2 + 0.01
+  hand.z = 2 - target.x
   build.tick()
-  expect(strokes[1][3]).toBeCloseTo(512 + (0.3 * 512) / Math.SQRT2)
+  expect(strokes[1][3]).toBeCloseTo(512 + (1.7 * 512) / Math.SQRT2)
   const count = strokes.length
   hand.z -= 0.01
   target.x += 0.01
