@@ -3,26 +3,24 @@ import { act } from 'preact/test-utils'
 import showCollectible from '../src/ui/html-ui/collectible-ui'
 
 vi.mock('../web/src/state', () => ({ app: {} }))
-vi.mock('../web/src/helpers/wearable-helpers', () => ({ getWearableGif: () => '' }))
-vi.mock('../src/ui/html-ui/nft-view', () => ({ NftMediaBox: () => null }))
-vi.mock('../web/src/helpers/cached-fetch', () => ({
-  default: async (url: string) => ({
-    json: async () =>
-      url.includes('?wid')
-        ? { looks: [{ hash: 'fit', name: 'GONE' }] }
-        : {
-            listing: {
-              costume: {
-                name: 'GONE',
-                attachments: [
-                  { wid: 'hood', bone: 'head' },
-                  { wid: 'jacket', bone: 'spine2' },
-                ],
-              },
+vi.mock('../web/src/helpers/voxel-thumb', () => ({ requestThumb: async (src: string) => 'blob:' + src }))
+const fetchLook = async (url: string) => ({
+  ok: true,
+  json: async () =>
+    new URL(url, location.origin).searchParams.get('wid') === 'hood'
+      ? { looks: [{ hash: 'fit', name: 'GONE' }] }
+      : {
+          listing: {
+            costume: {
+              name: 'GONE',
+              attachments: [
+                { wid: 'hood', bone: 'head' },
+                { wid: 'jacket', bone: 'spine2' },
+              ],
             },
           },
-  }),
-}))
+        },
+})
 
 it('keeps wearable actions clickable and restores the previous fit after trying a full look', async () => {
   const original = { name: 'Mine', attachments: [] }
@@ -41,15 +39,18 @@ it('keeps wearable actions clickable and restores the previous fit after trying 
   document.exitPointerLock = exit
   HTMLDialogElement.prototype.showModal = vi.fn()
   HTMLDialogElement.prototype.close = vi.fn()
+  vi.stubGlobal('fetch', fetchLook)
   vi.stubGlobal('engine', engine)
   vi.stubGlobal('connector', { persona: { avatar: { attachmentManager: manager } }, enteredParcel: {}, controls })
   try {
-    act(() => showCollectible({ description: { tryable: true, collectible: { name: 'Hood', chain_id: 137 } }, collectibleWid: 'hood' } as any, {} as any))
-    await vi.waitFor(() => expect(button('Try full look - GONE')).toBeTruthy())
+    act(() => showCollectible({ description: { tryable: true, collectible: { id: 'hood', name: 'Hood', chain_id: 137 } }, collectibleWid: 'hood' } as any))
+    await vi.waitFor(() => expect(button('Try full look')).toBeTruthy())
+    expect(document.querySelector('img[alt="Hood"]')?.getAttribute('src')).toBe('blob:/api/collectibles/hood/vox')
+    expect(button('Try it on')?.disabled).toBe(false)
     expect(exit).toHaveBeenCalled()
     expect(document.querySelector('.fastview')).toBeNull()
-    expect(document.querySelector('a[href="/shop/looks/fit"]')).toBeTruthy()
-    act(() => button('Try full look - GONE')!.click())
+    expect(button('View set')).toBeTruthy()
+    act(() => button('Try full look')!.click())
     await vi.waitFor(() => expect(button('Just this item')).toBeTruthy())
     expect(engine.setBlur).toHaveBeenLastCalledWith(false)
     expect(manager.costume.attachments).toHaveLength(2)

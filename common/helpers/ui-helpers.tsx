@@ -57,6 +57,7 @@ export function openDialog(className: string, fastview = false) {
     }
   }
 
+  const path = location.pathname
   const teardown = () => {
     if (closed) return
     closed = true
@@ -72,7 +73,7 @@ export function openDialog(className: string, fastview = false) {
     if (!document.querySelector('.pointer-lock-close,.overlay')) {
       ;(window as any).engine?.setBlur?.(false)
     }
-    requestPointerLockIfNoOverlays()
+    if (location.pathname === path) requestPointerLockIfNoOverlays()
   }
 
   const dismiss = () => {
@@ -138,7 +139,7 @@ export function openDialog(className: string, fastview = false) {
       })
     }
   }
-  el.addEventListener('click', onButtonClick, true)
+  if (!el.classList.contains('wearable-view')) el.addEventListener('click', onButtonClick, true)
 
   return { el, close: dismiss }
 }

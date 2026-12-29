@@ -2,25 +2,54 @@ import { render } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import cachedFetch from '../../../web/src/helpers/cached-fetch'
 import { costumeLimit, type Costume } from '../../../common/messages/costumes'
-import { getWearableGif } from '../../../web/src/helpers/wearable-helpers'
-
-import CollectibleModel from '../../features/collectible-model'
+import { requestThumb } from '../../../web/src/helpers/voxel-thumb'
+import { wearableBackground } from '../../../web/src/components/wearable-icon'
+import { route } from 'preact-router'
+import type CollectibleModel from '../../features/collectible-model'
 import { openDialog } from '../../../common/helpers/ui-helpers'
 import { HTMLUi } from './html-ui'
-import { NftMediaBox, mediaAspect } from './nft-view'
 import { SUPPORTED_CHAINS_BY_ID } from '../../../common/helpers/chain-helpers'
 import { avatarName } from '../../../common/messages/avatar-ref'
 
-type Props = {
-  collectible: CollectibleModel
-  onClose: () => void
-  status?: string
-  scene: BABYLON.Scene
-  dialogEl: HTMLElement
+function artwork(id: string) {
+  return requestThumb('/api/collectibles/' + id + '/vox', wearableBackground)
 }
-type State = {
-  collectible: CollectibleModel
-  status?: string
+
+function WearableArt({ id, name }: { id: string; name: string }) {
+  const [src, show] = useState<string>()
+  const [attempt, retry] = useState(0)
+  useEffect(() => {
+    let active = true
+    artwork(id).then(
+      (url) => {
+        if (active) show(url)
+      },
+      () => {
+        if (active) show('')
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [id, attempt])
+  return (
+    <div style={{ display: 'grid', placeItems: 'center', aspectRatio: '1', minWidth: 0 }}>
+      {src ? (
+        <img style={{ display: 'block', width: '100%' }} src={src} alt={name} onError={() => show('')} />
+      ) : src === '' ? (
+        <button
+          onClick={() => {
+            show(undefined)
+            retry(attempt + 1)
+          }}
+        >
+          Retry artwork
+        </button>
+      ) : (
+        <span role="status">Loading artwork...</span>
+      )}
+    </div>
+  )
 }
 
 function collectibleUrl(item: any) {
@@ -29,35 +58,60 @@ function collectibleUrl(item: any) {
 
 function TryLook({ feature, close }: { feature: CollectibleModel; close: () => void }) {
   const [rows, set] = useState<{ hash: string; name: string }[]>([])
+  const [failed, fail] = useState(false)
+  const [attempt, retry] = useState(0)
   const wid = feature.collectibleWid
   useEffect(() => {
     if (!wid) return
     let active = true
-    cachedFetch('/api/looks?wid=' + encodeURIComponent(wid))
+    cachedFetch('/api/looks?wid=' + encodeURIComponent(wid) + '&', { cache: 'reload' })
       .then((r) => r.json())
       .then((d) => {
-        if (active) set(d.looks || [])
+        if (!d.looks) throw Error()
+        if (active) set(d.looks)
       })
-      .catch(() => {})
+      .catch(() => {
+        if (active) fail(true)
+      })
     return () => {
       active = false
     }
-  }, [wid])
+  }, [wid, attempt])
+  if (failed)
+    return (
+      <button
+        onClick={() => {
+          fail(false)
+          retry(attempt + 1)
+        }}
+      >
+        Retry matching looks
+      </button>
+    )
   return (
     <>
       {rows.map((row) => (
-        <div key={row.hash}>
-          <button
-            onClick={() => {
-              close()
-              void previewLook(feature, row.hash)
-            }}
-          >
-            Try full look - {row.name}
-          </button>{' '}
-          <a href={'/shop/looks/' + row.hash} onClick={close}>
-            View set
-          </a>
+        <div key={row.hash} style={{ display: 'grid', gap: '0.5rem' }}>
+          <strong>{row.name}</strong>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <button
+              class="primary"
+              onClick={() => {
+                close()
+                void previewLook(feature, row.hash)
+              }}
+            >
+              Try full look
+            </button>
+            <button
+              onClick={() => {
+                close()
+                route('/shop/looks/' + row.hash)
+              }}
+            >
+              View set
+            </button>
+          </div>
         </div>
       ))}
     </>
@@ -134,175 +188,64 @@ export async function previewLook(feature: CollectibleModel, hash: string) {
     if (panel.isConnected)
       render(
         <>
-          <a href={url}>Open in shop</a> <button onClick={done}>Done</button>
+          <a href={url} onClick={done}>
+            Open in shop
+          </a>{' '}
+          <button onClick={done}>Done</button>
         </>,
         panel,
       )
   }
 }
 
-export class CollectibleHTMLUi extends HTMLUi<Props, State> {
-  static currentElement: HTMLElement
-
-  constructor(props: Props) {
-    super()
-
-    this.state = {
-      collectible: props.collectible,
-    }
-  }
-
-  get asset() {
-    return this.feature?.description.collectible
-  }
-
-  get enteredParcel() {
-    return this.connector.enteredParcel
-  }
-
-  get name() {
-    return this.asset?.name
-  }
-
-  get collection_name() {
-    return this.asset?.collection_name
-  }
-
-  get urlPage() {
-    if (this.asset) return collectibleUrl(this.asset)
-  }
-
-  get collection_address() {
-    return this.asset?.collection_address
-  }
-
-  get isTriable() {
-    return !!this.feature?.description.tryable
-  }
-
-  get openseaUrl() {
-    return this.asset?.chain_id == 1 ? 'https://opensea.io/assets/ethereum/' : 'https://opensea.io/assets/matic/'
-  }
-
-  get connector() {
-    return window.connector
-  }
-
-  get isWearing() {
-    return this.feature && this.feature.currentAvatar === this.connector.persona.avatar
-  }
-
-  get feature() {
-    return this.state.collectible
-  }
-
-  componentDidMount() {}
-
-  redirectToPage() {
-    window.open(`${this.urlPage}`, '_blank')
-  }
-
-  redirectToOpensea() {
-    if (this.asset) {
-      window.open(`${this.openseaUrl + this.asset.collection_address}/${this.asset.token_id}`, '_blank')
-    }
-  }
-
-  getAvatar(wallet: string) {
-    if (!this.connector) {
-      return null
-    }
-    return this.connector.findAvatarByWallet(wallet)
-  }
-
-  onTryCollectible() {
-    this.feature?.tryOnCollectible && this.feature?.tryOnCollectible()
-    this.close()
-  }
-
-  onTakeOffCollectible() {
-    this.feature?.takeOffCollectible && this.feature?.takeOffCollectible()
-    this.close()
-  }
-
-  close() {
-    this.props.onClose()
-  }
-
-  get aspect() {
-    const sx = this.feature?.scale?.x || 1
-    const sy = this.feature?.scale?.y || 1
-    return sx / sy || 1
-  }
-
+class CollectibleHTMLUi extends HTMLUi<{ feature: CollectibleModel; close: () => void }> {
   render() {
+    const { feature, close } = this.props
+    const item = feature.description.collectible
+    if (!item) return <></>
+    const avatar = window.connector?.persona?.avatar
+    const wearing = !!avatar && feature.currentAvatar === avatar
+    const entered = !!window.connector?.enteredParcel
+    const chain = item.chain_id == 137 ? 'Polygon' : 'Ethereum'
     return (
       <>
-        <button class="close" onClick={() => this.close()}>
+        <button class="close" aria-label="Close" onClick={close}>
           &times;
         </button>
-        <h3>{this.name}</h3>
-        <section className="SplitPanel">
-          <div className="Panel">
-            <div className="Center">
-              <NftMediaBox dialogEl={this.props.dialogEl} aspect={this.aspect} onDismiss={() => this.close()}>
-                {(setAr) => (
-                  <>
-                    <img src={getWearableGif(this.asset)} onLoad={mediaAspect(setAr)} />
-                    {this.isTriable && (
-                      <div className="overlay-large-button" onClick={() => (this.isWearing ? this.onTakeOffCollectible() : this.enteredParcel && this.onTryCollectible())}>
-                        <h1>{this.isWearing ? 'Remove' : 'Try it on'}</h1>
-                        <small>
-                          {!!this.isWearing
-                            ? `You're currently testing this wearable. Click to remove it`
-                            : this.enteredParcel
-                              ? `Try this wearable with the author's recommended placement`
-                              : `Enter this parcel to be able to tryOnCollectible this collectible.`}
-                        </small>
-                      </div>
-                    )}
-                  </>
-                )}
-              </NftMediaBox>
-            </div>
-          </div>
-          <div className="Panel">
-            <div className="OverlayHighlightContent">
-              <h4>Collection:</h4>
-              <p>{this.collection_name}</p>
-            </div>
-            <div className="OverlayHighlightContent -scrollable">
-              <h4>Description</h4>
-              <p>{this.asset?.description}</p>
-            </div>
-            <div className="OverlayHighlightContent -link">
-              <h4>Creator</h4>
-              <p>{this.asset?.author ? avatarName(this.asset.author as any) : ''}</p>
-            </div>
-            <div className="OverlayHighlightContent">
-              <h4>Chain</h4>
-              <p>{this.asset?.chain_id == 137 ? 'Matic' : 'Ethereum'}</p>
-            </div>
-            <div className="OverlayHighlightContent">
-              <h4>Token Id</h4>
-              <p>{this.asset?.token_id}</p>
-            </div>
-            <div className="OverlayHighlightContent">
-              <button
-                onClick={() => {
-                  this.redirectToPage()
-                }}
-              >
-                View Collectible
-              </button>
-              {this.isTriable && this.enteredParcel && this.feature && <TryLook feature={this.feature} close={() => this.close()} />}
-              <button
-                onClick={() => {
-                  this.redirectToOpensea()
-                }}
-              >
-                View on OpenSea
-              </button>
+        <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%, 18rem), 1fr))', alignItems: 'center', gap: '1rem', overflow: 'auto', padding: '1rem' }}>
+          <WearableArt id={feature.collectibleWid} name={item.name || 'Wearable'} />
+          <div style={{ display: 'grid', gap: '1rem', minWidth: 0, overflowWrap: 'anywhere' }}>
+            <header style={{ paddingRight: '2rem' }}>
+              <small>
+                {item.collection_name} / {chain} #{item.token_id}
+              </small>
+              <h1>{item.name}</h1>
+            </header>
+            {feature.description.tryable && (
+              <>
+                <button
+                  disabled={!entered && !wearing}
+                  onClick={() => {
+                    if (wearing) feature.takeOffCollectible()
+                    else feature.tryOnCollectible()
+                    close()
+                  }}
+                >
+                  {wearing ? 'Take it off' : entered ? 'Try it on' : 'Enter the parcel to try it on'}
+                </button>
+                {entered && <TryLook feature={feature} close={close} />}
+              </>
+            )}
+            {item.description && <div style={{ maxHeight: '9rem', overflow: 'auto', whiteSpace: 'pre-line' }}>{item.description}</div>}
+            {item.author && <small>By {avatarName(item.author as any)}</small>}
+            <div>
+              <a target="_blank" rel="noopener noreferrer" href={collectibleUrl(item)}>
+                View collectible
+              </a>{' '}
+              /{' '}
+              <a target="_blank" rel="noopener noreferrer" href={'https://opensea.io/assets/' + (item.chain_id == 137 ? 'matic' : 'ethereum') + '/' + item.collection_address + '/' + item.token_id}>
+                OpenSea
+              </a>
             </div>
           </div>
         </section>
@@ -311,34 +254,23 @@ export class CollectibleHTMLUi extends HTMLUi<Props, State> {
   }
 }
 
-export default function showCollectibleHTMLUi(collectible: CollectibleModel, scene: BABYLON.Scene) {
+export default function showCollectibleHTMLUi(collectible: CollectibleModel) {
   const xr = window.connector?.controls?.xr
   const item = collectible.description.collectible
   if (xr?.active && item) {
-    xr.review({
-      title: item.name || 'Collectible',
-      subtitle: [item.collection_name, '#' + item.token_id].filter(Boolean).join(' / '),
-      text: [item.author && avatarName(item.author as any), item.description].filter(Boolean).join('\n'),
-      image: getWearableGif(item),
-      action: { label: 'View link', run: () => window.ui?.openLink(collectibleUrl(item)) },
-    })
+    const review = (image?: string) =>
+      xr.active &&
+      xr.review({
+        title: item.name || 'Collectible',
+        subtitle: [item.collection_name, '#' + item.token_id].filter(Boolean).join(' / '),
+        text: [item.author && avatarName(item.author as any), item.description].filter(Boolean).join('\n'),
+        image,
+        action: { label: 'View link', run: () => window.ui?.openLink(collectibleUrl(item)) },
+      })
+    void artwork(collectible.collectibleWid).then(review, () => review())
     return
   }
-  if (!!CollectibleHTMLUi.currentElement) {
-    render(null, CollectibleHTMLUi.currentElement)
-    CollectibleHTMLUi.currentElement = null!
-    CollectibleHTMLUi.close()
-  }
-
-  // Fastview dismisses on mouse movement before shoppers can reach the try-on buttons.
-  const { el, close } = openDialog('pointer-lock-close nft-view', !collectible.description.tryable)
-  CollectibleHTMLUi.currentElement = el
-
-  const onClose = () => {
-    CollectibleHTMLUi.currentElement = null!
-    close()
-    HTMLUi.close()
-  }
-
-  render(<CollectibleHTMLUi collectible={collectible} onClose={onClose} scene={scene} dialogEl={el} />, el)
+  const { el, close } = openDialog('pointer-lock-close nft-view wearable-view')
+  el.style.width = 'min(96vw, 52rem)'
+  render(<CollectibleHTMLUi feature={collectible} close={close} />, el)
 }

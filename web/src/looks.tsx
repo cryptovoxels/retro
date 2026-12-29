@@ -35,6 +35,7 @@ type Summary = { hash: string; name: string; label: string; pieces: number; pric
 type Detail = { listing: Listing; owned: number; remaining: number; closed: boolean }
 
 export function LookLinks({ query = '', title = 'Shop looks' }: { query?: string; title?: string }) {
+  const [rate] = useRate()
   const [rows, set] = useState<Summary[]>()
   const [offset, page] = useState(0)
   const [error, fail] = useState(false)
@@ -65,6 +66,7 @@ export function LookLinks({ query = '', title = 'Shop looks' }: { query?: string
         rows.map((r) => (
           <p key={r.hash}>
             <a href={'/shop/looks/' + r.hash}>{r.name}</a> - {r.label} / {r.pieces} pieces / {pol(r.price)}
+            {equivalent(r.price, rate)} per set
           </p>
         ))
       )}
@@ -79,9 +81,7 @@ function Pieces({ look }: { look: Look }) {
     <>
       <h1>{look.costume.name}</h1>
       <a href={'/collections/' + look.collection}>{look.label}</a>
-      <p>
-        {look.items.length} pieces / {look.costume.attachments?.length} fitted placements
-      </p>
+      <p>{look.items.length} wearables per set, fitted for you</p>
       <details>
         <summary>Included in each set</summary>
         {look.items.map((item) => (
@@ -120,6 +120,7 @@ export function SellLook({ id }: { id: string }) {
   const valid = /^\d+(\.\d{1,18})?$/.test(amount) && amount.length <= 42 && Number(amount) > 0
   const [quantity, count] = useState(1)
   const [days, duration] = useState(30)
+  const [review, reviewing] = useState(false)
   const [signed, hold] = useState<Listing>()
   const { run, set, busy, message } = useAction()
   const refresh = () =>
@@ -135,21 +136,26 @@ export function SellLook({ id }: { id: string }) {
         throw Error('Could not check your sets. Try again.')
       })
       load(data)
-      count(Math.max(1, data.sets - 1))
+      count(1)
     })
   useEffect(() => {
     void refresh()
   }, [])
   const max = draft?.sets || 0
+  const ready = valid && Number.isSafeInteger(quantity) && quantity > 0 && quantity <= max
+  const units = quantity === 1 ? 'set' : 'sets'
+  const kept = max - quantity
+  const total = ready ? parseEther(amount) * BigInt(quantity) : BigInt(0)
   const publish = () =>
     run('Checking Polygon...', async () => {
-      if (!draft) return
+      if (!draft || !ready) return
       if (!signed && usd) {
         const current = await spot()
         if (!current) throw Error('Could not refresh the USD price. Try again or enter POL.')
         if (current !== rate) {
           update(current)
           price((Number(usd) / current).toFixed(6))
+          reviewing(false)
           throw Error('The POL price changed. Review the new amount before listing.')
         }
       }
@@ -170,79 +176,114 @@ export function SellLook({ id }: { id: string }) {
         {draft && (
           <>
             <Pieces look={draft.look} />
-            <p>{draft.sets} complete sets in your wallet</p>
-            <fieldset style={{ minWidth: 0 }} disabled={busy || !!signed}>
-              <strong>Price per complete set</strong>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                <div class="f">
-                  <label>
-                    POL
-                    <input
-                      style={{ width: '100%', minWidth: 0 }}
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="0.00"
-                      value={amount}
-                      onInput={(e) => {
-                        price(e.currentTarget.value.trim())
-                        setUsd('')
-                      }}
-                    />
-                  </label>
-                </div>
-                <div class="f">
-                  <label>
-                    USD estimate
-                    <input
-                      style={{ width: '100%', minWidth: 0 }}
-                      type="text"
-                      inputMode="decimal"
-                      disabled={!rate}
-                      placeholder="0.00"
-                      value={usd || (valid && rate ? (Number(amount) * rate).toFixed(2) : '')}
-                      onInput={(e) => {
-                        const value = e.currentTarget.value.trim()
-                        setUsd(value)
-                        price(rate && /^\d+(\.\d{0,2})?$/.test(value) ? (Number(value) / rate).toFixed(6) : '')
-                      }}
-                    />
-                  </label>
-                </div>
-              </div>
-              <small>{rate ? '1 POL = $' + rate + ' on Coinbase. Only the POL price is fixed.' : rate === 0 ? 'USD estimate unavailable. Enter POL.' : 'Checking USD price...'}</small>
-              <div class="f">
-                <label>
-                  Sets to sell <input type="number" min="1" max={max} value={quantity} onInput={(e) => count(e.currentTarget.valueAsNumber)} />
-                </label>
-              </div>
-              {Number.isInteger(quantity) && quantity >= 1 && quantity <= max && (
-                <p aria-live="polite">
-                  {max - quantity} {max - quantity === 1 ? 'set' : 'sets'} left in your wallet if {quantity} {quantity === 1 ? 'sells' : 'sell'}.
+            {!review ? (
+              <>
+                <p>
+                  {max} complete {max === 1 ? 'set' : 'sets'} in your wallet
                 </p>
-              )}
-              <div class="f">
-                <label>
-                  Duration{' '}
-                  <select value={days} onChange={(e) => duration(Number(e.currentTarget.value))}>
-                    {[7, 30, 90].map((n) => (
-                      <option value={n}>{n} days</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </fieldset>
-            {quantity > max && <p role="alert">You can list up to {max} sets with these settings.</p>}
-            {valid && Number.isSafeInteger(quantity) && quantity > 0 && quantity <= max && (
-              <p>
-                <strong>If all sell, you receive {pol(parseEther(amount) * BigInt(quantity))}</strong>
-                {rate ? ' (about ' + dollars(Number(amount) * quantity * rate) + ')' : ''}
-              </p>
+                <fieldset style={{ minWidth: 0 }} disabled={busy || !max}>
+                  <strong>Price for one complete set</strong>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                    <div class="f">
+                      <label>
+                        POL (fixed)
+                        <input
+                          style={{ width: '100%', minWidth: 0 }}
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="0.00"
+                          value={amount}
+                          onInput={(e) => {
+                            price(e.currentTarget.value.trim())
+                            setUsd('')
+                          }}
+                        />
+                      </label>
+                    </div>
+                    <div class="f">
+                      <label>
+                        USD (estimate)
+                        <input
+                          style={{ width: '100%', minWidth: 0 }}
+                          type="text"
+                          inputMode="decimal"
+                          disabled={!rate}
+                          placeholder="0.00"
+                          value={usd || (valid && rate ? (Number(amount) * rate).toFixed(2) : '')}
+                          onInput={(e) => {
+                            const value = e.currentTarget.value.trim()
+                            setUsd(value)
+                            price(rate && /^\d+(\.\d{0,2})?$/.test(value) ? (Number(value) / rate).toFixed(6) : '')
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                  <small>{rate ? 'Enter either price. The POL amount stays fixed as USD changes.' : rate === 0 ? 'USD estimate unavailable. Enter POL.' : 'Checking USD price...'}</small>
+                  {!!(amount || usd) && !valid && <p role="alert">{usd ? 'Enter a positive USD price with up to two decimals.' : 'Enter a positive POL price with up to 18 decimals.'}</p>}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                    <div class="f">
+                      <label>
+                        Sets to sell <input type="number" min="1" max={max} value={Number.isFinite(quantity) ? quantity : ''} onInput={(e) => count(e.currentTarget.valueAsNumber)} />
+                      </label>
+                    </div>
+                    <div class="f">
+                      <label>
+                        Duration{' '}
+                        <select value={days} onChange={(e) => duration(Number(e.currentTarget.value))}>
+                          {[7, 30, 90].map((n) => (
+                            <option value={n}>{n} days</option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+                </fieldset>
+                {!max ? (
+                  <p role="alert">You need at least one of each wearable to sell this set.</p>
+                ) : Number.isInteger(quantity) && quantity > 0 && quantity <= max ? (
+                  <p aria-live="polite">
+                    You keep {kept} {kept === 1 ? 'set' : 'sets'} if all sell.
+                  </p>
+                ) : (
+                  <p role="alert">Enter a whole number from 1 to {max}.</p>
+                )}
+                <button class="primary" disabled={busy || !ready} onClick={() => reviewing(true)}>
+                  Review listing
+                </button>
+              </>
+            ) : (
+              <>
+                <h2>Review listing</h2>
+                <p>
+                  {quantity} {units} for {days} days / You keep {kept} {kept === 1 ? 'set' : 'sets'} if all sell.
+                </p>
+                <p>
+                  Each buyer pays <strong>{pol(parseEther(amount))}</strong>
+                  {equivalent(parseEther(amount).toString(), rate)} per set.
+                </p>
+                <p>
+                  <strong>
+                    You receive {pol(total)}
+                    {equivalent(total.toString(), rate)} if all sell.
+                  </strong>{' '}
+                  No Voxels fee.
+                </p>
+                <p>
+                  Your wallet shows the total for all {quantity} {units}. Only the POL price is fixed.
+                </p>
+                <p>If asked, approving Seaport lets it transfer any item in this collection until you revoke access. Polygon charges for approvals and cancellations.</p>
+                <p>Changing your costume won't cancel the sale.</p>
+                <button class="primary" disabled={busy || !ready} onClick={publish}>
+                  {signed ? 'Retry publishing' : 'List ' + quantity + ' ' + units}
+                </button>{' '}
+                {!signed && (
+                  <button disabled={busy} onClick={() => reviewing(false)}>
+                    Edit listing
+                  </button>
+                )}
+              </>
             )}
-            <p>No Voxels fee. Polygon charges for approvals and cancellations.</p>
-            <p>Approval lets Seaport transfer items across this collection. Your wallet signs the total for all sets. Editing or deleting the costume won't cancel the sale.</p>
-            <button class="primary" disabled={busy || !valid || !Number.isInteger(quantity) || quantity < 1 || quantity > max} onClick={publish}>
-              {signed ? 'Retry publishing' : amount && quantity > 0 ? 'List ' + quantity + (quantity === 1 ? ' set' : ' sets') + ' at ' + amount + ' POL each' : 'List for sale'}
-            </button>
             {signed && !busy && (
               <button
                 onClick={() =>
@@ -355,7 +396,7 @@ export function Checkout({ hash }: { hash: string }) {
                   })
                 }
               >
-                Cancel listing on Polygon
+                Cancel listing on Polygon (network fee)
               </button>
             )}{' '}
             <a href={'/costumer/' + l.costume.id}>My costume</a>
