@@ -1,5 +1,31 @@
 import { expect, it, vi } from 'vitest'
 import XRFrames from '../src/controls/xr-frames'
+import MainLoop from '../src/main-loop'
+
+it.each([0, 1])('renders both eyes again after an error in eye %i', (eye) => {
+  const engine = new BABYLON.NullEngine()
+  const scene = new BABYLON.Scene(engine)
+  const head = new BABYLON.WebXRCamera('head', scene, new BABYLON.WebXRSessionManager(scene))
+  ;(head as any)._updateNumberOfRigCameras(2)
+  scene.activeCamera = head
+  const loop = new MainLoop(engine, {} as any)
+  loop.setScene(scene)
+  const start = vi.spyOn(engine, 'runRenderLoop').mockImplementation(() => {})
+  const log = vi.spyOn(loop as any, 'logFrameError').mockImplementation(() => {})
+  loop.start()
+  const frame = start.mock.calls[0][0]
+  const failure = scene.onBeforeCameraRenderObservable.add((camera) => {
+    if (camera === head.rigCameras[eye]) throw new Error('interrupted eye')
+  })
+  frame()
+  scene.onBeforeCameraRenderObservable.remove(failure)
+  const rendered: number[] = []
+  scene.onAfterCameraRenderObservable.add((camera) => rendered.push(head.rigCameras.indexOf(camera)))
+  frame()
+  engine.dispose()
+  expect(log).toHaveBeenCalledOnce()
+  expect(rendered).toEqual([0, 1])
+})
 
 function headset(rate = 90, supported = [72, 90]) {
   const manager = {

@@ -33,7 +33,12 @@ beforeEach(async () => {
   const input = { xrCamera: helper.camera, controllers: [hand], onControllerAddedObservable: new BABYLON.Observable(), onControllerRemovedObservable: new BABYLON.Observable() }
   vi.spyOn(scene, 'createDefaultXRExperienceAsync').mockResolvedValue({ baseExperience: helper, input } as any)
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ beginPath() {}, arc() {}, fill() {}, stroke() {}, closePath() {} } as any)
-  xr = new XROverlay(scene, document.createElement('canvas'), { body: { position: {}, resetMotion() {} }, resetFloor() {} } as any)
+  xr = new XROverlay(scene, document.createElement('canvas'), {
+    body: { position: {}, resetMotion() {} },
+    camera: { rotation: BABYLON.Vector3.Zero(), place() {} },
+    vehicleSteer: {},
+    resetFloor() {},
+  } as any)
   xr.addTeleportMesh(BABYLON.MeshBuilder.CreateGround('floor', { width: 20, height: 20 }, scene))
   await (xr as any).setupXR()
   xr.xrTeleportation!.attach()
@@ -54,6 +59,29 @@ function aim(slope = -0.25) {
   const target = xr.xrTeleportation!.teleportationTargetMesh!
   return target.isVisible && target.isEnabled()
 }
+
+it('switches detail for both eyes together at a distance cutoff', () => {
+  const head = xr.helper.camera
+  const states = xr.helper.onStateChangedObservable
+  const original = scene.customLODSelector
+  const mesh = BABYLON.MeshBuilder.CreateBox('detail', {}, scene)
+  mesh.addLODLevel(16, null)
+  const eye = head.rigCameras[0]
+  function visible(x: number) {
+    eye.position.copyFrom(head.position)
+    eye.position.x += x
+    eye.getViewMatrix(true)
+    return (scene.customLODSelector ? scene.customLODSelector(mesh, eye) : mesh.getLOD(eye)) === mesh
+  }
+  states.notifyObservers(BABYLON.WebXRState.IN_XR)
+  for (const distance of [15.99, 16.01]) {
+    mesh.position.set(distance * 0.6, head.position.y, distance * 0.8)
+    mesh.computeWorldMatrix(true)
+    expect([visible(-0.032), visible(0.032)]).toEqual([distance < 16, distance < 16])
+  }
+  states.notifyObservers(BABYLON.WebXRState.NOT_IN_XR)
+  expect(scene.customLODSelector).toBe(original)
+})
 
 it('clips the beam at a solid wall and cancels release until the path opens', () => {
   addCuboid('wall', { x: 2, y: 2, z: 0.1 }, { x: 0, y: 1, z: 2 })

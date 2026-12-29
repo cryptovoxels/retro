@@ -155,8 +155,11 @@ export default class XROverlay {
 
     const autoClear = this.scene.autoClear
     const clearDepth = this.scene.autoClearDepthAndStencil
+    const lod = this.scene.customLODSelector
     this.webXR.baseExperience.onStateChangedObservable.add((state) => {
       if (state === BABYLON.WebXRState.IN_XR) {
+        // Eye positions can straddle a detail cutoff. Measure from the headset for both.
+        this.scene.customLODSelector = (mesh) => mesh.getLOD(camera)
         // XR eye textures need fresh depth; the flat renderer disables clearing.
         this.scene.autoClear = true
         this.scene.autoClearDepthAndStencil = true
@@ -176,6 +179,7 @@ export default class XROverlay {
       this.clearHighlight()
       this.setHint('')
       if (state === BABYLON.WebXRState.NOT_IN_XR && this.entered) {
+        this.scene.customLODSelector = lod
         this.scene.autoClear = autoClear
         this.scene.autoClearDepthAndStencil = clearDepth
         this.entered = false
