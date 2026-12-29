@@ -94,6 +94,10 @@ export default class NftImage extends Feature2D<NftImageRecord> {
   parcelOwnerIsAssetOwner = false
   loaded = false
 
+  private get xrEdit() {
+    return this.parcel.canEdit && this.scene.activeCamera instanceof BABYLON.WebXRCamera
+  }
+
   get transparencyMode() {
     if (this.description.transparent === true) {
       return TransparencyMode.AlphaBlend
@@ -196,8 +200,8 @@ export default class NftImage extends Feature2D<NftImageRecord> {
       return
     }
 
-    // Only a renderable draft can replace the full artwork.
-    if (imageDraft((this.description as any).draft)) return
+    // A 4x4 draft is only a placeholder while editing in VR.
+    if (imageDraft(this.description.draft) && !this.xrEdit) return
 
     // server attached the image from the nfts table, skip nft.json
     const known = (this.parcel.summary as any).nfts?.[this.uuid] as string | undefined
@@ -223,7 +227,7 @@ export default class NftImage extends Feature2D<NftImageRecord> {
   private async paintTexture(url: string) {
     try {
       const texture = await fetchTexture(this.scene, url, this.abortController.signal, {
-        size: this.parcel.textureSize,
+        size: this.xrEdit ? 1024 : this.parcel.textureSize,
         transparent: !!this.description.transparent,
         stretch: !!this.description.stretch,
         pixelated: this.description.pixelated,

@@ -10,9 +10,30 @@ vi.mock('../../src/ui/html-ui/nft-view', () => ({ default: vi.fn() }))
 vi.mock('../../src/utils/helpers', () => ({}))
 vi.mock('../../src/utils/proxy', () => ({}))
 vi.mock('../../src/features/image', () => ({}))
-vi.mock('../../src/textures/textures', () => ({}))
+vi.mock('../../src/textures/textures', () => ({ fetchTexture: vi.fn() }))
 
 import NftImage from '../../src/features/nft-image'
+import { fetchTexture } from '../../src/textures/textures'
+
+it('upgrades a tiny draft to 1024px artwork when editing in VR', async () => {
+  const nft = new (NftImage as any)()
+  const url = 'https://example.com/art.png'
+  const texture = {} as BABYLON.Texture
+  vi.mocked(fetchTexture).mockResolvedValue(texture)
+  Object.assign(nft, {
+    scene: { activeCamera: Object.create(BABYLON.WebXRCamera.prototype) },
+    description: { draft: 'A'.repeat(64), stretch: true },
+    url: 'https://opensea.io/assets/ethereum/0x123/1',
+    parcel: { canEdit: true, summary: {} },
+    abortController: new AbortController(),
+    generateDraft: vi.fn(),
+    loadURL: async () => url,
+    renderImage: vi.fn(),
+  })
+  await nft.generateNFT()
+  expect(fetchTexture).toHaveBeenCalledWith(nft.scene, url, nft.abortController.signal, expect.objectContaining({ size: 1024, stretch: true }))
+  expect(nft.renderImage).toHaveBeenCalledWith(texture)
+})
 
 it.each([
   ['legacy WebP', 'UklGR' + 'A'.repeat(819), true],

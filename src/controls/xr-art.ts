@@ -65,7 +65,14 @@ export default class XRArt {
       const image = selection.image
       const mat = new BABYLON.StandardMaterial('build-art', scene)
       mat.disableLighting = true
-      mat.emissiveTexture = new BABYLON.Texture(image.src, scene)
+      // The tray already decoded the image. Show it on the first frame.
+      const scale = Math.min(1, 512 / Math.max(image.naturalWidth, image.naturalHeight))
+      const width = Math.max(1, Math.round(image.naturalWidth * scale))
+      const height = Math.max(1, Math.round(image.naturalHeight * scale))
+      const preview = new BABYLON.DynamicTexture('build-art', { width, height }, scene, false)
+      preview.getContext().drawImage(image, 0, 0, width, height)
+      preview.update()
+      mat.emissiveTexture = preview
       mat.backFaceCulling = false
       plane.material = mat
       const s = 1.5 / Math.max(image.naturalWidth, image.naturalHeight)
@@ -131,7 +138,7 @@ export default class XRArt {
       return { feature, saved: JSON.stringify(feature.description), before: { position, rotation, scale } }
     }
     if (!selection || selection.nft.owner.toLowerCase() !== window.user?.wallet?.toLowerCase()) return
-    const added = (await parcel.createFeature({ type: 'nft-image', blendMode: 'Multiply', url: selection.nft.permalink, ...pose })) as NftImage
+    const added = (await parcel.createFeature({ type: 'nft-image', blendMode: 'Multiply', stretch: true, url: selection.nft.permalink, ...pose })) as NftImage
     if (added.disposed) return
     if (!writable()) {
       parcel.destroyFeature(added)
