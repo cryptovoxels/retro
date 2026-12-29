@@ -39,14 +39,14 @@ const rejectedTextures = new Map<string, { until: number; error: Error }>()
 const mobileBytes = new WeakMap<BABYLON.Scene, number>()
 const TEXTURE_BYTES = Math.ceil((256 * 256 * 4 * 4) / 3)
 const MOBILE_BYTES = 64 * 1024 * 1024
+let previews = 0
 
 export async function fetchTexture(scene: BABYLON.Scene, srcURL: string | null, signal: AbortSignal, options: TextureOptions = {}): Promise<BABYLON.Texture> {
   if (options.size && /\.gif(?:$|[?#])/i.test(srcURL || '')) options = { ...options, size: undefined }
   while (true) {
     signal.throwIfAborted()
     try {
-      const attempt = options.retry ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : signal
-      const texture = await textureAttempt(scene, srcURL, attempt, options)
+      const texture = await textureAttempt(scene, srcURL, signal, options)
       if (signal.aborted) {
         texture.dispose()
         signal.throwIfAborted()
@@ -74,8 +74,35 @@ export async function fetchTexture(scene: BABYLON.Scene, srcURL: string | null, 
   }
 }
 
-async function textureAttempt(scene: BABYLON.Scene, srcURL: string | null, signal: AbortSignal, options: TextureOptions): Promise<BABYLON.Texture> {
-  if (!isMobile()) return loadTexture(scene, srcURL, signal, options)
+async function textureAttempt(scene: BABYLON.Scene, srcURL: string | null, parent: AbortSignal, options: TextureOptions): Promise<BABYLON.Texture> {
+  const signal = options.retry ? AbortSignal.any([parent, AbortSignal.timeout(15000)]) : parent
+  if (!isMobile()) {
+    try {
+      return await loadTexture(scene, srcURL, signal, options)
+    } catch (error: any) {
+      parent.throwIfAborted()
+      // The 256px WebP keeps the whole image. It can't replace a square crop or a GIF sheet.
+      if (!options.retry || !options.stretch || options.size || error?.retryAfter || previews >= 4) throw error
+      if (error?.name !== 'TimeoutError' && error?.status !== 502 && error?.status !== 504) throw error
+      const key = srcURL?.match(/^(?:ugc:\/\/|https:\/\/ugc\.voxels\.com\/)(parcel\/\d+\/[\w-]+\.(?:png|jpe?g|webp|avif))(?:$|[?#])/i)?.[1]
+      if (!key) throw error
+      previews++
+      try {
+        const fallback = AbortSignal.any([parent, AbortSignal.timeout(5000)])
+        // A cross-origin redirect sends Origin: null to UGC. Let the compressor create the file, then request it directly.
+        const ready = await fetch(`https://compressed.voxels.com/${key}`, { redirect: 'manual', signal: fallback })
+        if (ready.type !== 'opaqueredirect') throw error
+        const texture = await fetchAndCreateTexture(scene, `https://ugc.voxels.com/${key}.mobile-v1.webp`, undefined, fallback, options)
+        if (options.pixelated) texture.updateSamplingMode(1)
+        return texture
+      } catch {
+        parent.throwIfAborted()
+        throw error
+      } finally {
+        previews--
+      }
+    }
+  }
   const used = mobileBytes.get(scene) || 0
   // The 1024px route always requests GPU block compression (at most one byte per texel).
   const highBytes = Math.ceil((1024 * 1024 * 4) / 3)
