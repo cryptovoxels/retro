@@ -166,7 +166,7 @@ function mergePrims(doc: Document, joinPrimitives: (prims: any[]) => any) {
 
 type VrmLibs = Awaited<ReturnType<typeof loadLibs>>
 
-// The Costumer exports one Woody skin and up to twelve rigid, vertex-coloured pieces.
+// The Costumer exports one Woody skin and rigid, vertex-coloured pieces.
 // Check the actual layout before applying the native outfit budget.
 function costumeMesh(doc: Document) {
   const root = doc.getRoot()

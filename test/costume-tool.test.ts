@@ -58,6 +58,13 @@ function setup() {
   return { original, manager, controls, mesh, avatar }
 }
 
+it('accepts the twentieth attachment in world and stops there', () => {
+  setup()
+  for (let i = 0; i < 20; i++) tool.add('head')
+  expect(tool.draft.attachments).toHaveLength(20)
+  expect(tool.selected.value).toBe(19)
+})
+
 it('edits the existing mesh without rebuilding or mutating the saved outfit', () => {
   const { original, manager, mesh } = setup()
   tool.selected.value = 0

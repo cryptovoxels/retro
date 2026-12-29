@@ -110,7 +110,7 @@ export const Costume = t.type(
 )
 export type Costume = t.TypeOf<typeof Costume>
 
-export const costumeLimit = 12
+export const costumeLimit = 20
 
 export function boneName(name?: string) {
   const bone = name?.toLowerCase() as BoneNames
