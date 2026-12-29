@@ -3,6 +3,7 @@ import type Parcel from '../parcel'
 
 const pixels = 512 // per meter
 const layer = 0.003
+const mopScale = 0.85
 
 function bottle(scene: BABYLON.Scene) {
   // Radius and height in mm, from the recessed base to the felt.
@@ -41,6 +42,7 @@ function bottle(scene: BABYLON.Scene) {
   mesh.setVerticesData(BABYLON.VertexBuffer.PositionKind, verts)
   mesh.isPickable = false
   mesh.rotation.x = Math.PI / 2
+  mesh.scaling.setAll(mopScale)
   const mat = new BABYLON.StandardMaterial('mop', scene)
   const label = new BABYLON.DynamicTexture('mop-label', 512, scene, true)
   const ctx = label.getContext() as CanvasRenderingContext2D
@@ -68,7 +70,7 @@ function bottle(scene: BABYLON.Scene) {
     ctx.font = 'italic 900 86px Arial'
     ctx.fillText('MOP', 132, y + 146, 155)
     ctx.font = 'bold 17px monospace'
-    ctx.fillText('VOXELS / 32 MM', 138, y + 172, 150)
+    ctx.fillText('VOXELS / 27 MM', 138, y + 172, 150)
   }
   ctx.resetTransform()
   // Ink creeps back from the felt over the collar and label.
@@ -111,8 +113,8 @@ function roller(scene: BABYLON.Scene) {
       path: [
         [0, 0.06],
         [0, 0.1],
-        [0.165, 0.133],
-        [0.165, 0.215],
+        [0.215, 0.133],
+        [0.215, 0.215],
         [0, 0.215],
       ].map(([x, y]) => new BABYLON.Vector3(x, y, 0)),
       radius: 0.005,
@@ -120,7 +122,7 @@ function roller(scene: BABYLON.Scene) {
     },
     scene,
   )
-  const sleeve = BABYLON.MeshBuilder.CreateCylinder('sleeve', { height: 0.3, diameter: 0.08 }, scene)
+  const sleeve = BABYLON.MeshBuilder.CreateCylinder('sleeve', { height: 0.4, diameter: 0.09 }, scene)
   sleeve.position.y = 0.215
   sleeve.rotation.z = Math.PI / 2
   for (const [mesh, color] of [
@@ -128,15 +130,19 @@ function roller(scene: BABYLON.Scene) {
     [axle, '#aab0b8'],
     [sleeve, '#e8e4d7'],
   ] as const) {
-    if (mesh !== grip) mesh.parent = grip
+    if (mesh !== grip) mesh.parent = mesh === sleeve ? axle : grip
     mesh.isPickable = false
     const mat = new BABYLON.StandardMaterial(mesh.name, scene)
     mat.diffuseColor = BABYLON.Color3.FromHexString(color)
     mat.emissiveColor = mat.diffuseColor.scale(0.35)
     mesh.material = mat
   }
+  const pole = BABYLON.MeshBuilder.CreateCylinder('pole', { height: 1, diameter: 0.016, tessellation: 12 }, scene)
+  pole.parent = grip
+  pole.isPickable = false
+  pole.material = axle.material
   const stamp = document.createElement('canvas')
-  stamp.width = 154
+  stamp.width = Math.round(0.4 * pixels)
   stamp.height = 8
   const ctx = stamp.getContext('2d')!
   ctx.fillStyle = paint
@@ -144,7 +150,7 @@ function roller(scene: BABYLON.Scene) {
     ctx.globalAlpha = 0.88 + Math.random() * 0.12
     ctx.fillRect(i, 0, 1, stamp.height)
   }
-  return { grip, stamp, axis: BABYLON.Vector3.Zero() }
+  return { grip, pole, axle, stamp, axis: BABYLON.Vector3.Zero() }
 }
 
 export default class XRMop {
@@ -295,23 +301,30 @@ export default class XRMop {
     }
     const flow = mc?.getMainComponent()?.value || 0
     if (flow < 0.03) this.ready = true
-    const length = rolling ? ray.length : 0.14
-    const reach = hit?.hit ? Math.min(length, hit.distance) : length
+    const length = rolling ? 0.65 : 0.3
+    const distance = hit?.hit ? hit.distance : ray.length
+    const gap = Math.max(0, distance - length)
+    const reach = gap ? BABYLON.Scalar.SmoothStep(length, rolling ? 0.42 : 0.12, gap / 0.2) : distance
     this.body.isVisible = !rolling
     if (rolling) {
       if (!this.roller) {
         this.roller = roller(this.parcel.scene)
         this.roller.grip.parent = this.right.pointer
       }
-      this.roller.grip.position.z = reach - 0.255
+      const { grip, pole, axle } = this.roller
+      const extension = Math.max(0, reach - 0.325)
+      grip.position.z = reach - 0.26 - extension
+      pole.scaling.y = extension + 0.01
+      pole.position.y = 0.06 + extension / 2
+      axle.position.y = extension
     } else {
-      this.body.scaling.x = 1 - flow * 0.07
-      this.body.position.z = reach - 0.125
+      this.body.scaling.x = mopScale * (1 - flow * 0.07)
+      this.body.position.z = reach - 0.125 * mopScale
     }
     this.roller?.grip.setEnabled(rolling)
 
     const dt = Math.min(50, this.plane.getEngine().getDeltaTime() || 16) / 1000
-    const writing = hit?.hit && this.ready && flow >= 0.03 && this.write(hit, ray.direction, hit.distance - reach, flow, dt, rolling)
+    const writing = hit?.hit && this.ready && flow >= 0.03 && this.write(hit, ray.direction, gap, flow, dt, rolling)
     if (!writing) {
       this.x = -1
       this.pool = 0
@@ -338,7 +351,7 @@ export default class XRMop {
 
   private line(x: number, y: number, endX: number, endY: number, width: number) {
     const ctx = this.texture.getContext() as CanvasRenderingContext2D
-    ctx.lineWidth = width
+    ctx.lineWidth = width * mopScale
     ctx.beginPath()
     ctx.moveTo(x, y)
     ctx.lineTo(endX, endY)
@@ -361,7 +374,7 @@ export default class XRMop {
     const passes = start ? 0.75 : Math.abs(dy * c - dx * s) / stamp.height + Math.abs(dx * c + dy * s) / stamp.width
     const steps = Math.ceil(distance / 2) || 1
     const ctx = this.texture.getContext() as CanvasRenderingContext2D
-    ctx.globalAlpha = 1 - (1 - 0.82 * flow) ** (passes / steps)
+    ctx.globalAlpha = 1 - (1 - 0.96 * flow) ** (passes / steps)
     for (let i = 1; i <= steps; i++) {
       ctx.setTransform(c, s, -s, c, this.x + (dx * i) / steps, this.y + (dy * i) / steps)
       ctx.drawImage(stamp, -stamp.width / 2, -stamp.height / 2)
@@ -378,8 +391,8 @@ export default class XRMop {
     if (!n || Math.abs(n.y) > 0.01) return false
     const facing = -BABYLON.Vector3.Dot(direction, n)
     if (facing < 0.25) return false
-    // The tilted 16 mm felt rim can touch the paint before the center ray reaches the wall.
-    if (gap > layer && gap * facing > layer + 0.016 * Math.sqrt(Math.max(0, 1 - facing * facing))) return false
+    // The tilted felt rim can touch the paint before the center ray reaches the wall.
+    if (gap > layer && (rolling || gap * facing > layer + 0.016 * mopScale * Math.sqrt(Math.max(0, 1 - facing * facing)))) return false
     if (!this.plane.isVisible) {
       this.normal.copyFrom(n)
       this.plane.rotation.y = Math.atan2(-n.x, -n.z)
@@ -393,7 +406,7 @@ export default class XRMop {
     let x = pixels * (this.plane.scaling.x / 2 + (dz - gap * direction.z) * n.x - (dx - gap * direction.x) * n.z)
     const y = pixels * (1 + center.y - point.y + gap * direction.y)
     if (y < 0 || y > pixels * 2) return false
-    const pad = rolling ? 80 : 24
+    const pad = rolling ? 106 : 24
     if (this.plane.scaling.x === 2 && (x < pad || x > pixels * 2 - pad) && Math.abs(x - pixels) <= pixels * 3) x += this.expand(x < pad)
     if (x < 0 || x > pixels * this.plane.scaling.x) return false
     const start = this.x < 0
@@ -425,7 +438,7 @@ export default class XRMop {
       ctx.globalAlpha = Math.sqrt(wet)
       for (let i = -3; i <= 3; i++) {
         if (wet === 1 && Math.abs(i) < 3) continue
-        const offset = (i * (width + 2)) / (6 * distance)
+        const offset = (i * (width + 2) * mopScale) / (6 * distance)
         const u = (y - this.y) * offset
         const v = (this.x - x) * offset
         this.line(this.x + u, this.y + v, x + u, y + v, 0.4 + Math.random() * 2)
@@ -434,7 +447,7 @@ export default class XRMop {
       const flecks = distance * 0.45
       for (let i = Math.random(); i < flecks; i++) {
         const t = i / flecks
-        const edge = (Math.random() < 0.5 ? -1 : 1) * (width / 2 + Math.random() ** 5 * (1 + flow ** 3 * 7))
+        const edge = (Math.random() < 0.5 ? -1 : 1) * mopScale * (width / 2 + Math.random() ** 5 * (1 + flow ** 3 * 7))
         const u = this.x + (x - this.x) * t + ((y - this.y) * edge) / distance
         const v = this.y + (y - this.y) * t - ((x - this.x) * edge) / distance
         this.line(u, v, u, v + Math.random() * 1.5, 0.5 + Math.random() * 1.6)
