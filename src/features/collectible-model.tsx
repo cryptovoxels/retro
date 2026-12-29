@@ -238,14 +238,7 @@ export default class CollectibleModel extends Feature3D<CollectibleModelRecord> 
 
     if (avatar && avatar.attachmentManager) {
       avatar.attachmentManager.wear(this.createAttachment())
-      avatar.emote('✨')
-      avatar.emote('✨', this.positionInGrid.subtractFromFloats(0, 1, 0))
       this.lastAvatarId = avatar.uuid
-    }
-
-    if (lastAvatar && !avatar) {
-      // sparkles on put back collectible
-      lastAvatar.emote('✨', this.positionInGrid.subtractFromFloats(0, 1, 0))
     }
   }
 

@@ -23,7 +23,15 @@ const fetchLook = async (url: string) => ({
 })
 
 it('keeps wearable actions clickable and restores the previous fit after trying a full look', async () => {
-  const original = { name: 'Mine', attachments: [] }
+  const original = {
+    name: 'Mine',
+    attachments: [
+      { wid: 'cap', bone: 'head' },
+      { wid: 'coat', bone: 'spine2' },
+    ],
+  }
+  const feature = { description: { tryable: true, collectible: { id: 'hood', name: 'Hood', chain_id: 137 } }, collectibleWid: 'hood', tryOnCollectible: vi.fn(), createAttachment: () => ({ wid: 'hat', bone: 'head' }) }
+  const open = (item = feature) => act(() => showCollectible(item as any))
   const manager = {
     costume: original,
     attachments: [],
@@ -32,18 +40,28 @@ it('keeps wearable actions clickable and restores the previous fit after trying 
     },
   }
   const engine = { setBlur: vi.fn() }
-  const controls = { enterThirdPerson: vi.fn(), enterFirstPerson: vi.fn() }
+  const canvas = document.createElement('canvas')
+  const rotation = { x: 0.4, y: 0.3, clone: () => ({ x: rotation.x, y: rotation.y }), set: (x: number, y: number) => Object.assign(rotation, { x, y }), copyFrom: (v: object) => Object.assign(rotation, v) }
+  const controls = {
+    persona: { rotation: { y: 0.3 } },
+    targetCameraDistance: 1.5,
+    cameraDistance: 1.5,
+    camera: { fov: 1.2, rotation, orbitHeight: 0, getScene: () => ({ getEngine: () => ({ getRenderingCanvas: () => canvas }) }), cameraRotation: { set: vi.fn() }, inputs: { attached: {} } },
+    disableMovement: vi.fn(),
+    move: { setAll: vi.fn() },
+  }
   const exit = vi.fn()
   const button = (label: string) => Array.from(document.querySelectorAll('button')).find((el) => el.textContent === label)
   Object.defineProperty(document, 'pointerLockElement', { configurable: true, value: document.body })
   document.exitPointerLock = exit
-  HTMLDialogElement.prototype.showModal = vi.fn()
+  HTMLDialogElement.prototype.show = vi.fn()
   HTMLDialogElement.prototype.close = vi.fn()
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
   vi.stubGlobal('fetch', fetchLook)
   vi.stubGlobal('engine', engine)
   vi.stubGlobal('connector', { persona: { avatar: { attachmentManager: manager } }, enteredParcel: {}, controls })
   try {
-    act(() => showCollectible({ description: { tryable: true, collectible: { id: 'hood', name: 'Hood', chain_id: 137 } }, collectibleWid: 'hood' } as any))
+    open()
     await vi.waitFor(() => expect(button('Try full look')).toBeTruthy())
     expect(document.querySelector('img[alt="Hood"]')?.getAttribute('src')).toBe('blob:/api/collectibles/hood/vox')
     expect(button('Try it on')?.disabled).toBe(false)
@@ -51,19 +69,50 @@ it('keeps wearable actions clickable and restores the previous fit after trying 
     expect(document.querySelector('.fastview')).toBeNull()
     expect(button('View set')).toBeTruthy()
     act(() => button('Try full look')!.click())
-    await vi.waitFor(() => expect(button('Just this item')).toBeTruthy())
+    await vi.waitFor(() => expect(button('Item only')).toBeTruthy())
+    expect(button('Full look')?.getAttribute('aria-pressed')).toBe('true')
+    expect(rotation.y).toBeCloseTo(0.3 + Math.PI)
+    expect(controls.camera.orbitHeight).toBeLessThan(0)
+    expect(controls.targetCameraDistance).toBeGreaterThan(2)
     expect(engine.setBlur).toHaveBeenLastCalledWith(false)
     expect(manager.costume.attachments).toHaveLength(2)
-    act(() => button('Just this item')!.click())
-    expect(manager.costume.attachments).toHaveLength(1)
+    act(() => button('Item only')!.click())
+    expect(manager.costume.attachments.map((a) => a.wid)).toEqual(['coat', 'hood'])
+    expect(button('Item only')?.getAttribute('aria-pressed')).toBe('true')
+    const single = manager.costume
+    act(() => button('Item only')!.click())
+    expect(manager.costume).toBe(single)
     act(() => button('Full look')!.click())
-    expect(manager.costume.attachments).toHaveLength(2)
-    act(() => button('Done')!.click())
+    expect(manager.costume.attachments.map((a) => a.wid)).toEqual(['hood', 'jacket'])
+    act(() => button('Take off')!.click())
     expect(manager.costume).toBe(original)
+    expect(rotation.clone()).toEqual({ x: 0.4, y: 0.3 })
+    expect(controls.camera.orbitHeight).toBe(0)
+    expect(controls.targetCameraDistance).toBe(1.5)
+
+    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+    open()
+    await vi.waitFor(() => expect(button('Try full look')).toBeTruthy())
+    act(() => button('Try it on')!.click())
+    await vi.waitFor(() => expect(button('Item only')?.getAttribute('aria-pressed')).toBe('true'))
+    expect(feature.tryOnCollectible).not.toHaveBeenCalled()
+    expect(manager.costume.attachments.map((a) => a.wid)).toEqual(['coat', 'hood'])
+    act(() => button('Take off')!.click())
+    expect(manager.costume).toBe(original)
+
+    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+    open({ ...feature, collectibleWid: 'hat' })
+    act(() => button('Try it on')!.click())
+    await vi.waitFor(() => expect(button('Take off')).toBeTruthy())
+    expect(button('Full look')).toBeUndefined()
+    expect(manager.costume.attachments.map((a) => a.wid)).toEqual(['coat', 'hat'])
+    act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+    expect(manager.costume).toBe(original)
+    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
   } finally {
     delete (document as any).pointerLockElement
     delete (document as any).exitPointerLock
-    delete (HTMLDialogElement.prototype as any).showModal
+    delete (HTMLDialogElement.prototype as any).show
     delete (HTMLDialogElement.prototype as any).close
     vi.unstubAllGlobals()
   }
