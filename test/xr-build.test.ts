@@ -593,7 +593,7 @@ it.each(['mop', 'roller'] as const)('keeps a fast %s pass connected across a bri
   expect(pulse).toHaveBeenCalledTimes(1)
   if (tool === 'mop') {
     expect(strokes[1][1]).toBe(512)
-    expect(strokes[1][2]).toBeGreaterThan(0.8)
+    expect(strokes[1][2]).toBe(1)
     expect(strokes[1][4]).toBeCloseTo(0.8 * 512)
   }
   target.z = 0
@@ -607,6 +607,20 @@ it.each(['mop', 'roller'] as const)('keeps a fast %s pass connected across a bri
   target.z = 2
   build.tick()
   expect(pulse).toHaveBeenCalledTimes(3)
+})
+
+it.each([0.2, 1])('feeds drips on a fast vertical pass only under a hard squeeze (%s)', (flow) => {
+  const { strokes } = startMop()
+  build.tick()
+  pressure = flow
+  build.tick()
+  target.y = hand.y = 1.95
+  build.tick()
+  expect(strokes[1][2] === 1).toBe(flow === 1)
+  pressure = 0
+  strokes.length = 0
+  build.tick()
+  expect(strokes.length > 0).toBe(flow === 1)
 })
 
 it('rolls over a wall in coats, then writes on the same draft', () => {
@@ -637,7 +651,7 @@ it('rolls over a wall in coats, then writes on the same draft', () => {
   pressure = 0
   hand.z = 2 - 0.003 - 1.5
   build.tick()
-  pressure = 1
+  pressure = 0.2 // Keep drips out of the tip contact check.
   build.tick()
   expect(strokes).toHaveLength(1)
   // At 45 degrees the edge of the felt touches before the center.

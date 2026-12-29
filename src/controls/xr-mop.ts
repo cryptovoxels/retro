@@ -440,7 +440,7 @@ export default class XRMop {
     }
     const distance = Math.hypot(x - this.x, y - this.y)
     const speed = distance / (pixels * dt)
-    const wet = Math.min(1, (Math.sqrt(flow) * 1.7) / (1 + Math.min(speed, 4) * 0.22))
+    const wet = Math.min(1, Math.max(flow / 0.85, (Math.sqrt(flow) * 1.7) / (1 + Math.min(speed, 4) * 0.22)))
     const width = 11 + wet * 9 + Math.min(7, this.pool * 50)
     const ctx = this.texture.getContext() as CanvasRenderingContext2D
     ctx.globalAlpha = wet * wet
@@ -467,8 +467,9 @@ export default class XRMop {
       }
     }
     ctx.globalAlpha = 1
-    // A sideways pass leaves a wet lower edge. A pause feeds a single run.
-    this.pool += flow ** 1.6 * (dt / (1 + speed * 1.5) + (Math.abs(x - this.x) * 0.002) / (1 + speed * 0.5))
+    // A hard squeeze feeds runs by distance even on a fast vertical stroke.
+    const pool = flow ** 1.6 * (dt / (1 + speed * 1.5) + (Math.abs(x - this.x) * 0.002) / (1 + speed * 0.5))
+    this.pool += Math.max(pool, distance * 0.001 * flow ** 4)
     if (this.pool >= this.threshold) {
       const last = this.runs.find((run) => Math.abs(run.x - x) < 7 && Math.abs(run.start - y) < 9)
       if (last) last.speed = Math.max(last.speed, 115 * flow)
