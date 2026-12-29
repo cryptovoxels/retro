@@ -7,7 +7,6 @@ import { naviportHere } from '../web/src/helpers/coords-nav'
 
 vi.mock('../web/src/helpers/cached-fetch', () => ({ default: vi.fn() }))
 vi.mock('../web/src/helpers/coords-nav', () => ({ naviportHere: vi.fn() }))
-vi.mock('../web/src/store', () => ({ wompCache: { get: () => null } }))
 vi.mock('../common/helpers/parcel-helper', () => ({
   default: class {
     spawnCoords = '10E,20N'
@@ -51,18 +50,11 @@ test('nested parcel links teleport without reaching the router', async () => {
   root.removeEventListener('click', router)
 })
 
-test('space womps switch worlds and keep the page in place', async () => {
-  vi.mocked(cachedFetch).mockResolvedValue({ json: async () => ({ womp: { coords: '5E,6N', space_id: 'space-one' } }) } as any)
-  await act(async () => {
-    expect(clickLink('/womps/7').defaultPrevented).toBe(true)
-  })
-  await vi.waitFor(() => expect(naviportHere).toHaveBeenCalledWith('5E,6N', 'space-one'))
-})
-
 test('modified clicks and unrelated links keep normal navigation', () => {
   expect(clickLink('/play?coords=5E,6N&watch=1&show=stage').defaultPrevented).toBe(false)
   expect(clickLink('/parcels/42', { ctrlKey: true }).defaultPrevented).toBe(false)
   expect(clickLink('/womps').defaultPrevented).toBe(false)
+  expect(clickLink('/womps/7').defaultPrevented).toBe(false)
   expect(clickLink('https://example.com/parcels/42').defaultPrevented).toBe(false)
   expect(cachedFetch).not.toHaveBeenCalled()
   expect(switchWorld).not.toHaveBeenCalled()

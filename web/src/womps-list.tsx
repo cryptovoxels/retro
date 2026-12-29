@@ -1,6 +1,6 @@
 import { Component } from 'preact'
 import { isMobile } from '../../common/helpers/detector'
-import { Womp, WompTile } from './tiles/womp-tile'
+import { Womp, WompGrid } from './tiles/womp-tile'
 import cachedFetch from './helpers/cached-fetch'
 import { Spinner } from './spinner'
 import { wompCache } from './store/index'
@@ -19,14 +19,12 @@ interface Props {
   smaller?: boolean
   womps?: Womp[]
   mobilePreview?: number
-  // in-world explorer: cards teleport instead of routing, see-more swaps the panel
   quiet?: boolean
 }
 
 interface State {
   womps?: Array<Womp>
   numberToShow: number
-  activeParcels?: Map<number, number>
   fetch?: string
   loaded?: boolean
   collapsed?: boolean
@@ -88,18 +86,10 @@ export default class WompsList extends Component<Props, State> {
       return this.props.quiet ? null : <Spinner size={24} />
     }
 
-    const allWomps = this.state.womps!.map((womp) => {
-      // if parcel_id is undefined, it's likely a space; which has 0 count by default for now.
-      const nearbyCount = womp.parcel_id ? this.state.activeParcels?.get(womp.parcel_id) : 0
-      return <WompTile key={womp.id} nearbyCount={nearbyCount} openInSameWindow={true} className={`${this.state.collapsed ? '' : '-medium'} `} womp={womp} hoverText={`Click to teleport to ${womp.coords}`} />
-    })
-
-    const womps = allWomps
-
     return (
       <div>
         {this.props.title && <h2>{this.props.title}</h2>}
-        <div class="wrap-grid">{womps}</div>
+        <WompGrid womps={this.state.womps!} className="wrap-grid" rich={!this.state.collapsed} />
       </div>
     )
   }
