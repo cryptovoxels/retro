@@ -266,7 +266,7 @@ export default class XROverlay {
         } else {
           const stick = mc.getComponent('xr-standard-thumbstick')
           stick?.onButtonStateChangedObservable.add((c) => {
-            if (!c.changes.pressed?.current || !this.active || this.panel || this.build) return
+            if (!c.changes.pressed?.current || !this.active || this.panel) return
             if (this.womp) return this.stow()
             this.equip()
           })
@@ -357,6 +357,7 @@ export default class XROverlay {
   }
 
   private equip() {
+    if (this.landing || (this.build && !this.build.paintTool)) return
     const hand = this.webXR?.input.controllers.find((c) => c.inputSource.handedness === 'right')
     if (!this.active || !hand || this.womp || this.posting || this.controls.vehicleFeature) return
     if (!app.signedIn) return this.review({ title: 'Womp stick', text: 'Sign in to take a Womp.' })
@@ -566,7 +567,7 @@ export default class XROverlay {
       } else {
         const blocked = this.panel || this.xrTeleportation?.teleportationTargetMesh?.isVisible
         if (blocked) this.build.cancel()
-        const hint = this.build.tick()
+        const hint = this.build.tick(!!this.womp || !!this.panel)
         const left = !blocked && this.build.tap()
         if (left) void this.tagRun(left)
         if (hint !== this.buildHint) this.buildUntil = now + 2000
@@ -577,7 +578,7 @@ export default class XROverlay {
     if (this.highlighted && now - this.highlightAt > 300) this.clearHighlight()
     if (this.womp) {
       const left = this.webXR.input.controllers.find((c) => c.inputSource.handedness === 'left')
-      this.setHint(this.womp.tick(dt, left))
+      this.setHint(this.womp.tick(dt, left, !this.build))
     } else if (this.posting) {
       this.setHint('Posting Womp...')
     } else if (this.panel) {

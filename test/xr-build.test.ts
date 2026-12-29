@@ -8,10 +8,11 @@ import { watchMop } from '../src/controls/mop-wall'
 import XROverlay from '../src/controls/webxr'
 import { tagSpot } from '../src/monoworker/world'
 import { parcelIndex } from '../common/utils'
+import { app } from '../web/src/state'
 
 vi.mock('../common/helpers/upload-media', () => ({ uploadMedia: vi.fn() }))
 vi.mock('../common/utils', async (load) => ({ ...(await load<object>()), parcelIndex: vi.fn() }))
-vi.mock('../src/mono-pool', () => ({ runGrid: (run: any) => run({ tagSpot }) }))
+vi.mock('../src/mono-pool', () => ({ runGrid: (run: any) => run({ tagSpot }), runCompute: () => Promise.reject() }))
 vi.mock('../src/init/world-scene', () => ({}))
 
 const floor = getBlockId(0, 0)
@@ -411,6 +412,56 @@ it.each(['mop', 'roller'])('equips the %s on click and waits for a fresh trigger
   target.copyFrom(build.tray.mesh.position).addInPlaceFromFloats(-0.13, -0.13, 0)
   build.trigger(true)
   expect(build.tray.mesh.isEnabled()).toBe(true)
+})
+
+it.each(['mop', 'roller'] as const)('swaps the %s for the Womp stick without losing or painting on the tag', (tab) => {
+  const { strokes } = startMop()
+  vi.spyOn(app, 'signedIn', 'get').mockReturnValue(true)
+  const grid = { currentParcel: () => parcel, openWorldReady: true }
+  const xr: any = new XROverlay(scene, document.createElement('canvas'), { grid, persona: { position: hand }, body: { position: BABYLON.Vector3.Zero() } } as any)
+  const { left, right } = build as any
+  right.inputSource = { handedness: 'right' }
+  left.inputSource = { handedness: 'left' }
+  Object.assign(scene.activeCamera!, { _xrSessionManager: {} })
+  xr.webXR = {
+    baseExperience: { state: BABYLON.WebXRState.IN_XR, camera: scene.activeCamera },
+    input: { controllers: [left, right] },
+    pointerSelection: { detach() {}, attach() {} },
+  }
+  xr.build = build
+  xr.entered = true
+  vi.spyOn(build, 'tracked').mockReturnValue(true)
+  build.tray.tab = tab
+  build.menu(true)
+  xr.equip()
+  expect(xr.womp).toBeUndefined()
+  build.menu(false)
+  xr.tick()
+  pressure = 1
+  xr.tick()
+  const ink = scene.getMeshByName('mop-ink')!
+  const tool = scene.getMeshByName(tab)!
+  const count = strokes.length
+  xr.equip()
+  xr.tick()
+  expect(scene.getMeshByName('womp-hop')).toBeNull()
+  expect(scene.getMeshByName('tag-run')!.isEnabled()).toBe(false)
+  expect(tool.isVisible && tool.isEnabled()).toBe(false)
+  expect(ink.isVisible).toBe(true)
+  const preview = scene.getTextureByName('womp') as BABYLON.RenderTargetTexture
+  expect(preview.getCustomRenderList!(0, null, 0)?.includes(ink)).toBe(true)
+  xr.stow()
+  xr.tick()
+  expect(build.paintTool).toBe(tab)
+  expect(tool.isVisible && tool.isEnabled()).toBe(true)
+  expect((build as any).mop.marked).toBe(true)
+  expect(strokes).toHaveLength(count)
+  expect((build as any).mop.x).toBe(-1)
+  pressure = 0
+  xr.tick()
+  pressure = 1
+  xr.tick()
+  expect((build as any).mop.x).toBeGreaterThanOrEqual(0)
 })
 
 it('writes only on contact, keeps ink running after lift and restores the controller', () => {
