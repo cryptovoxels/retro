@@ -3334,6 +3334,34 @@ section.build-tab nav.build-main-tabs {
 /* Tint editor modal + customize voxels */
 
 .CustomizeVoxels {
+  &.build-bar {
+    position: absolute;
+    bottom: 4rem;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(35rem, 100%);
+    z-index: 101;
+    pointer-events: auto;
+
+    .textures {
+      zoom: 0.5;
+      justify-content: center;
+    }
+
+    .tints {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.25rem;
+
+      span button {
+        display: block;
+        width: 1.5rem;
+        height: 1.5rem;
+      }
+    }
+  }
+
   div.textures {
     display: flex;
     flex-wrap: wrap;

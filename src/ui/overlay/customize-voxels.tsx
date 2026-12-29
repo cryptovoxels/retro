@@ -8,12 +8,14 @@ import { PanelType } from '../../../web/src/components/panel'
 import { Spinner } from '../../../web/src/spinner'
 import { app } from '../../../web/src/state'
 import type Parcel from '../../parcel'
+import { SelectionMode } from '../../tools/voxel'
 
 const DEFAULT_TILESET = '/textures/atlas-ao.png?voxelscom'
 const { setTimeout } = window
 
 interface Props {
   parcel: Parcel
+  bar?: boolean
 }
 
 interface State {
@@ -265,6 +267,15 @@ export default class CustomizeVoxels extends Component<Props, State> {
       }
 
       const classes = [index === this.state.texture && 'selected', this.state.dragOverIndex === index && 'dragOver'].filter(Boolean).join(' ')
+      const tile = glass ? <img className="tile" src="/images/glass.png" /> : <div className="tile" style={style} />
+
+      if (this.props.bar) {
+        return (
+          <div class={classes} title="Build" onClick={() => window.ui?.activateVoxelTool(SelectionMode.Add, { texture: index })}>
+            {tile}
+          </div>
+        )
+      }
 
       return (
         <div
@@ -276,10 +287,29 @@ export default class CustomizeVoxels extends Component<Props, State> {
           onDragEnd={() => this.dragEnd()}
           onClick={(e) => this.onSlotClick(index, e)}
         >
-          {glass ? <img className="tile" src="/images/glass.png" /> : <div className="tile" style={style} />}
+          {tile}
         </div>
       )
     })
+
+    if (this.props.bar) {
+      return (
+        <div class="CustomizeVoxels build-bar">
+          <div class="textures">{images}</div>
+          <div class="tints">
+            {this.palette.map((background, index) => (
+              <span class={index === tint ? 'selected' : undefined}>
+                <button title="Tint" style={{ background }} onClick={() => this.selectTint(index)} />
+              </span>
+            ))}
+            <button onClick={() => window.ui?.activateVoxelTool(SelectionMode.Paint, { fixedMode: true })}>Paint</button>
+            <button onClick={() => window.ui?.activateVoxelTool(SelectionMode.Remove, { fixedMode: true })}>Erase</button>
+            <button onClick={() => window.ui?.setPane('voxels')}>Edit</button>
+            <button onClick={() => window.ui?.exitVoxels()}>Exit</button>
+          </div>
+        </div>
+      )
+    }
 
     const tintEditors = this.palette.map((color, idx) => {
       return (

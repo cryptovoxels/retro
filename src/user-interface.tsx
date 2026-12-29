@@ -588,7 +588,7 @@ export default class UserInterface extends Component<UserInterfaceProps, UserInt
     if (this.connector.controls instanceof DesktopControls && !hasPointerLock()) {
       this.connector.controls.requestPointerLock()
     }
-    this.voxelTool.setMode(mode || SelectionMode.Add, options)
+    this.voxelTool.setMode(mode ?? SelectionMode.Add, options)
     this.setTool(this.voxelTool)
     this.hide()
   }
@@ -883,6 +883,8 @@ export default class UserInterface extends Component<UserInterfaceProps, UserInt
           <FirstTimeInstructions floor={this.props.floor} />
 
           {chat && <ChatOverlay enabled={this.state.chatEnabled} floor={this.props.floor} />}
+
+          {this.voxelTool.enabled.value && nearestEditableParcel?.canEdit && currentPane !== 'voxels' && <CustomizeVoxels key={nearestEditableParcel.id} parcel={nearestEditableParcel} bar />}
 
           {nearestEditableParcel?.sandbox && nearestEditableParcel.canEdit && (
             <div class="sandbox-rollback">
