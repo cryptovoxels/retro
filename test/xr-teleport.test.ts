@@ -60,6 +60,27 @@ function aim(slope = -0.25) {
   return target.isVisible && target.isEnabled()
 }
 
+it('sizes the canvas from the new headset layer on VR re-entry', async () => {
+  const engine = scene.getEngine()
+  const manager = xr.helper.sessionManager
+  vi.spyOn(engine, 'getRenderingCanvas').mockReturnValue(xr.canvas)
+  const resize = vi.spyOn(engine, 'setSize')
+  const target = new BABYLON.WebXRManagedOutputCanvas(manager, { canvasElement: xr.canvas })
+  xr.webXR!.renderTarget = target
+  const session = (manager.session = { updateRenderState() {} } as XRSession)
+  ;(manager as any)._xrNavigator = { xr: {} }
+  for (const width of [1800, 1800, 2048]) {
+    vi.spyOn(target as any, '_createXRLayer').mockReturnValue({ framebuffer: {}, framebufferWidth: width, framebufferHeight: 1024 })
+    manager.onXRSessionInit.notifyObservers(session)
+    manager.updateRenderState({ baseLayer: await target.initializeXRLayerAsync(session) })
+    expect(resize).toHaveBeenLastCalledWith(width, 1024)
+    const eye = manager.getRenderTargetTextureForEye('left')!
+    expect(scene.textures).toContain(eye)
+    manager.onXRSessionEnded.notifyObservers(null)
+    expect(scene.textures).not.toContain(eye)
+  }
+})
+
 it('switches detail for both eyes together at a distance cutoff', () => {
   const head = xr.helper.camera
   const states = xr.helper.onStateChangedObservable
