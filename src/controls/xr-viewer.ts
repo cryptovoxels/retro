@@ -44,7 +44,8 @@ export default class XRViewer {
       mat.emissiveTexture = image
       size = image.getSize()
     } else {
-      mat.emissiveTexture = new BABYLON.Texture(image.src, scene, { buffer: image, deleteBuffer: true })
+      // WebGPU needs Babylon's ImageBitmap loader. An HTMLImageElement buffer uploads no pixels.
+      mat.emissiveTexture = new BABYLON.Texture(image.src, scene, scene.getEngine().isWebGPU ? undefined : { buffer: image, deleteBuffer: true })
       size = { width: image.naturalWidth, height: image.naturalHeight }
     }
     this.plane.material = mat
