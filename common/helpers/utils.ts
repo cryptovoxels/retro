@@ -189,10 +189,11 @@ export const decodeCoords = (coords: string | null): coords => {
  * Converts coords x: y: to string coordinates such as 45W,253N,
  * @returns {string} coordinates
  */
-export const encodeCoords = (coords: coords): string => {
+export const encodeCoords = (coords: coords, preciseHeight = false): string => {
   let { x, z } = coords.position.floor()
 
-  let y = Math.round(coords.position.y - CAMERA_HEIGHT)
+  const height = coords.position.y - CAMERA_HEIGHT
+  let y = preciseHeight ? Math.round(height * 100) / 100 : Math.round(height)
 
   const result = []
 

@@ -530,7 +530,7 @@ export default abstract class Controls implements IControls {
 
   // called on spawn and teleport: hold gravity until the parcels here have colliders
   async resetFloor() {
-    this.body.resetMotion()
+    this.body.resetMotion(true)
     if (!this.grid) return
     if (this.grid.currentW > 0) {
       this.floorWait = null
@@ -733,13 +733,12 @@ export default abstract class Controls implements IControls {
   }
 
   getCoords() {
-    const coords = {
-      position: this.persona.position.clone(),
-      rotation: this.camera.rotation.clone(),
-    }
-    if (coords.position.y < MIN_COORD_Y) return ''
-
-    return encodeCoords(coords)
+    const xr = this.scene.activeCamera instanceof BABYLON.WebXRCamera
+    const position = this.persona.position.clone()
+    // A seated headset can be a metre lower than the body used for landing.
+    if (xr) position.y = this.body.position.y
+    if (position.y < MIN_COORD_Y) return ''
+    return encodeCoords({ position, rotation: xr ? cameraRotation(this.scene) : this.camera.rotation }, xr)
   }
 
   /**
