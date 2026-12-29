@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import Toggle from './components/toggle'
 import Head from './components/head'
 import { ParcelDetails } from './components/parcels/parcel-details'
-import { Womp, WompTile } from './tiles/womp-tile'
+import { Womp, WompGrid } from './tiles/womp-tile'
 import cachedFetch from './helpers/cached-fetch'
 import { fetchOptions } from './utils'
 import WorldMap from './map'
@@ -52,11 +52,7 @@ function RecentWomps({ parcelId }: { parcelId: number }) {
   return (
     <div class="for-sale-womps">
       <h4>recent womps</h4>
-      <div class="parcel-womps-grid">
-        {womps.map((w) => (
-          <WompTile key={w.id} womp={w} />
-        ))}
-      </div>
+      <WompGrid womps={womps} className="parcel-womps-grid" />
       {hasMore ? (
         <button type="button" class="womps-show-more" onClick={() => setLimit((n) => n + WOMP_PAGE)}>
           show more

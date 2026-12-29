@@ -8,7 +8,7 @@ import { wompCache } from './store/index'
 import { AvatarLink } from './components/avatar-link'
 import { WompMetadata } from './components/womp-metadata'
 import { avatarName } from '../../common/messages/avatar-ref'
-import { getCoords, naviportHere } from './helpers/coords-nav'
+import { Visit, WompLightbox } from './tiles/womp-tile'
 import { app } from './state'
 
 const TTL = 60
@@ -22,11 +22,10 @@ export interface Props {
 export interface State {
   id: number
   womp?: any
+  open?: boolean
 }
 
 export default class Womp extends Component<Props, State> {
-  private coords = getCoords()
-
   constructor(props: Props) {
     super(props)
 
@@ -58,15 +57,12 @@ export default class Womp extends Component<Props, State> {
     // this page owns the right column - drop explore / tools so they don't cover the metadata
     window.ui?.closeWithPointerLock?.()
     this.syncVisitUrl()
-    this.ensureCoords()
     void this.fetchWomp(this.state.id)
   }
 
-  async componentDidUpdate(prevProps: Props, prevState: State) {
+  async componentDidUpdate(prevProps: Props) {
     this.syncVisitUrl()
-    if (prevState.womp?.coords !== this.state.womp?.coords || prevState.womp?.space_id !== this.state.womp?.space_id) this.ensureCoords()
     if (prevProps && prevProps.id != this.props.id) {
-      this.coords = getCoords()
       const id = parseInt(this.props.id, 10)
       this.fetchWomp(id)
     }
@@ -74,12 +70,6 @@ export default class Womp extends Component<Props, State> {
 
   componentWillUnmount() {
     app.visitUrl.value = undefined
-  }
-
-  ensureCoords() {
-    const c = this.state.womp?.coords
-    if (!c || this.coords) return
-    void naviportHere(c, this.state.womp.space_id)
   }
 
   // the world this womp was shot in, so the header Play button enters it
@@ -149,7 +139,11 @@ export default class Womp extends Component<Props, State> {
         <Head title={title} description={this.state.womp.content || (name ? `Womp by ${name}` : undefined)} url={`/womps/${this.state.womp.id}`} imageURL={img} />
         <h1>{title}</h1>
 
-        <img src={img} class="womp" />
+        <button class="womp-preview" aria-label="View full screen" onClick={() => this.setState({ open: true })}>
+          <img src={img} class="womp" alt={this.state.womp.content || title} />
+        </button>
+        {this.state.open && <WompLightbox womps={[this.state.womp]} start={0} onClose={() => this.setState({ open: false })} />}
+        <Visit womp={this.state.womp} />
 
         {this.renderAside(img)}
       </section>

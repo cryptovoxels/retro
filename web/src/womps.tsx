@@ -15,7 +15,7 @@ export default class WompsPage extends Component<Props> {
 
         <header>
           <h1>Womps</h1>
-          <p>Select a photo to visit.</p>
+          <p>Select a photo to see it full screen.</p>
         </header>
 
         <WompsList hint={'No womps found'} numberToShow={42} collapsed={false} fetch="/womps.json" ttl={600} />
