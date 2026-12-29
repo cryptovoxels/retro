@@ -5,6 +5,7 @@ import { stringEllipsisInCanvas } from '../web/src/utils'
 import { AvatarAttachmentManager } from './attachment-manager'
 import { AudioEngine } from './audio/audio-engine'
 import { Footsteps } from './audio/footsteps'
+import Stick from './controls/utils/stick'
 import { Animations, AvatarAnimations, loadAnimation } from './avatar-animations'
 import type Connector from './connector'
 import { AVATAR_VIEW_DISTANCE } from './constants'
@@ -64,6 +65,8 @@ export default class Avatar extends Entity {
   private _congaFollowsUuid: string | null = null
   /** Remote drive visual: temporary megavox mesh under this avatar while they drive. */
   private _vehicle: import('../common/messages').AvatarVehiclePayload | null = null
+  stick?: number[]
+  private womp?: Stick
   private _vehicleMesh: BABYLON.AbstractMesh | null = null
   private _vehicleLoadKey: string | null = null
   private _vehicleLoadGen = 0
@@ -665,6 +668,8 @@ export default class Avatar extends Entity {
 
     this.clearVehicleMesh()
 
+    this.womp?.root.dispose(false, true)
+    this.womp = undefined
     super.dispose()
   }
 
@@ -720,6 +725,13 @@ export default class Avatar extends Entity {
 
     // ghost car follows the interpolated avatar every tick, not just on network updates
     this.syncVehicleMeshPose()
+    if (this.stick && this.isLoaded()) {
+      this.womp ??= new Stick(this.scene)
+      this.womp.place(this.stick, this.absolutePosition)
+    } else if (this.womp) {
+      this.womp.root.dispose(false, true)
+      this.womp = undefined
+    }
     this.updateRemoteLocomotionAudio(previous)
   }
 

@@ -10,7 +10,7 @@ import { wompFlash } from '../graphic/womp-flash'
 import { MinimapSettings } from '../minimap'
 import type Parcel from '../parcel'
 import type NftImage from '../features/nft-image'
-import { pendingWomp, sidebarClosed, uiAsideTick, uiPane, type WompMetadata } from '../store'
+import { pendingWomp, sidebarClosed, uiAsideTick, uiPane, type PendingWomp, type WompMetadata } from '../store'
 import { resolveUgc } from '../utils/helpers'
 import { cameraPosition } from '../utils/camera'
 import { readNftUrl } from '../utils/proxy'
@@ -30,7 +30,7 @@ const headers = {
   'Content-Type': 'application/json',
 }
 
-enum WompType {
+export enum WompType {
   Public = 'public',
   Broadcast = 'broadcast',
   ProfileOnly = 'profile',
@@ -43,12 +43,12 @@ interface State {
   uploading: boolean
 }
 
-const WompSize = { width: 1024, height: 1024 } as const
+export const WompSize = { width: 1024, height: 1024 } as const
 const ART_DISTANCE_M = 5
 
 let wompSound: BABYLON.Sound | null = null
 
-function playWompSound() {
+export function playShutter() {
   const audio = window._audio
   if (!audio) return
   if (!wompSound) {
@@ -99,7 +99,7 @@ function avatarRef(a: any): AvatarRef {
   return 'anon'
 }
 
-function collectMetadata(scene: BABYLON.Scene): WompMetadata {
+export function collectMetadata(scene: BABYLON.Scene): WompMetadata {
   const camera = scene.activeCamera
   if (!camera) return { avatars: [], art: [] }
 
@@ -150,6 +150,36 @@ function collectMetadata(scene: BABYLON.Scene): WompMetadata {
   }
 
   return { avatars, art }
+}
+
+export async function postWomp(womp: PendingWomp, kind: WompType, content = '') {
+  try {
+    const blob = await (await fetch(womp.image)).blob()
+    const imageFile = new File([blob], `womp_${Date.now()}.jpg`, { type: 'image/jpeg' })
+    const uploadResult = await uploadMedia(imageFile, 'womps')
+
+    if (!uploadResult.success) return { success: false, message: 'Could not upload womp' }
+    const image_url = resolveUgc(uploadResult.location)
+    const body = JSON.stringify({
+      kind,
+      content,
+      coords: womp.coords,
+      parcel_id: womp.parcel.id,
+      space_id: typeof womp.parcel.id === 'string' ? womp.parcel.id : undefined,
+      image_url,
+      metadata: womp.metadata,
+    })
+
+    const response = await fetch('/api/womps/create', {
+      credentials: 'include',
+      headers,
+      method: 'post',
+      body,
+    })
+    return { ...(await response.json()), image_url }
+  } catch {
+    return { success: false, message: 'Could not post womp' }
+  }
 }
 
 export default class TakeWomp extends Component<Props, State> {
@@ -209,7 +239,7 @@ export default class TakeWomp extends Component<Props, State> {
       return
     }
 
-    playWompSound()
+    playShutter()
     track('create_womp')
 
     minimapSettings.hide = true
@@ -256,50 +286,16 @@ export default class TakeWomp extends Component<Props, State> {
   async post() {
     this.setState({ uploading: true })
 
-    const blob = await (await fetch(this.props.image)).blob()
-    const imageFile = new File([blob], `womp_${Date.now()}.jpg`, { type: 'image/jpeg' })
-    const uploadResult = await uploadMedia(imageFile, 'womps')
-
-    if (!uploadResult.success) {
+    const r = await postWomp(this.props, this.state.kind, this.state.content)
+    if (!r.success) {
+      app.showSnackbar(r.message || 'Unable to submit womp, please try again', PanelType.Danger)
       this.setState({ uploading: false })
-      app.showSnackbar('Could not upload womp', PanelType.Danger)
+      if (r.closeUi) this.close()
       return
     }
-
-    const body = JSON.stringify({
-      kind: this.state.kind,
-      content: this.state.content,
-      coords: this.props.coords,
-      parcel_id: this.props.parcel.id,
-      space_id: typeof this.props.parcel.id === 'string' ? this.props.parcel.id : undefined,
-      image_url: resolveUgc(uploadResult.location),
-      metadata: this.props.metadata,
-    })
-
-    fetch('/api/womps/create', {
-      credentials: 'include',
-      headers,
-      method: 'post',
-      body,
-    })
-      .then((r) => r.json())
-      .then(async (r) => {
-        if (!r.success) {
-          app.showSnackbar(r.message || 'Unable to submit womp, please try again', PanelType.Danger)
-          this.setState({ uploading: false })
-          if (r.closeUi) {
-            this.close()
-          }
-          return
-        }
-        if (r.success) {
-          if (this.state.kind === WompType.BugReport) {
-            await this.postReport(resolveUgc(uploadResult.location)!)
-          }
-        }
-        this.setState({ uploading: false })
-        this.close()
-      })
+    if (this.state.kind === WompType.BugReport) await this.postReport(r.image_url)
+    this.setState({ uploading: false })
+    this.close()
   }
 
   async postReport(image_url: string) {

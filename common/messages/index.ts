@@ -354,6 +354,7 @@ export type UpdateAvatarMessage = {
   /** Person in front of this avatar in the conga chain; leader omits. Used to sync whole line (e.g. fly) to head. */
   congaFollowsUuid?: string | null
   vehicle?: AvatarVehiclePayload | null
+  stick?: number[]
   texasDraft?: boolean
 }
 
@@ -374,7 +375,7 @@ extensionCodec.register({
       input.congaFollowsUuid ? encodeUUID(input.congaFollowsUuid) : null,
       vehicle,
       input.grounded,
-      ...(input.texasDraft ? [true] : []),
+      ...(input.stick ? [!!input.texasDraft, Float32Array.from(input.stick)] : input.texasDraft ? [true] : []),
     ])
   },
   decode: (data): UpdateAvatarMessage => {
@@ -388,6 +389,10 @@ extensionCodec.register({
       grounded: res[7],
       ...(res[8] === true && { texasDraft: true }),
       inConga: !!res[4],
+    }
+    if (res[9] instanceof Uint8Array && res[9].length === 24) {
+      const stick = Array.from(new Float32Array(Uint8Array.from(res[9]).buffer))
+      if (stick.every((n) => Math.abs(n) <= 3)) m.stick = stick
     }
     if (res.length > 5 && res[5] != null) {
       m.congaFollowsUuid = decodeUUID(res[5])

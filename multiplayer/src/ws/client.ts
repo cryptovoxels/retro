@@ -43,6 +43,7 @@ export class Client {
   inConga = false
   congaFollowsUuid: string | null = null
   vehicle: messages.AvatarVehiclePayload | null = null
+  stick?: number[]
 
   lastSeenParcel: number | null = null
   private _lastChatMsg: string | null = null
@@ -101,6 +102,7 @@ export class Client {
       inConga: this.inConga,
       congaFollowsUuid: this.congaFollowsUuid,
       vehicle: this.vehicle,
+      stick: this.stick,
     }
   }
 
@@ -246,6 +248,7 @@ export class Client {
     this.inConga = !!msg.inConga
     this.congaFollowsUuid = msg.congaFollowsUuid ?? null
     this.vehicle = msg.vehicle ?? null
+    this.stick = msg.stick
   }
 
   private async handleLogin(message: messages.LoginMessage): Promise<void> {

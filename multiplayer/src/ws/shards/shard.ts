@@ -149,18 +149,8 @@ export class Shard {
           description: { name, wallet, costumeId: s.costumeId ?? undefined },
         })
 
-        if (!s.position) continue
-
-        msg.avatars.push({
-          type: messages.MessageType.updateAvatar,
-          animation: s.animation,
-          grounded: s.grounded,
-          orientation: s.orientation!,
-          position: s.position,
-          uuid: s.clientUUID,
-          inConga: s.inConga,
-          congaFollowsUuid: s.congaFollowsUuid,
-        })
+        const avatar = s.updateAvatarMessage()
+        if (avatar) msg.avatars.push(avatar)
       }
     } catch (error) {
       if (client.disposed || error instanceof AbortError) return
