@@ -1,3 +1,5 @@
+import type Avatar from '../../avatar'
+import Arm from './arm'
 import type { VoxData } from '../../../common/vox-import/vox-reader'
 import { applyBuffers, VOX_SCALE } from '../../../common/vox-import/utils'
 import { runCompute } from '../../mono-pool'
@@ -9,10 +11,22 @@ export default class Stick {
   root: BABYLON.TransformNode
   head: BABYLON.TransformNode
   private pole: BABYLON.TransformNode
+  private skeleton?: BABYLON.Skeleton
+  private right?: Arm
+  private left?: Arm
   private tip = BABYLON.Vector3.Zero()
 
   constructor(scene: BABYLON.Scene) {
     this.root = new BABYLON.TransformNode('womp-stick', scene)
+    const reset = () => {
+      this.right?.restore()
+      this.left?.restore()
+    }
+    const observer = scene.onAfterRenderObservable.add(reset)
+    this.root.onDisposeObservable.addOnce(() => {
+      reset()
+      scene.onAfterRenderObservable.remove(observer)
+    })
     const mat = new BABYLON.StandardMaterial('womp-stick', scene)
     mat.specularColor.set(0, 0, 0)
     mat.freeze()
@@ -51,10 +65,21 @@ export default class Stick {
   place(p: number[], origin: BABYLON.Vector3) {
     this.root.position.set(p[0], p[1], p[2]).addInPlace(origin)
     this.tip.set(p[3], p[4], p[5]).addInPlace(origin)
-    this.root.lookAt(this.tip)
+    this.root.lookAt(this.tip, 0, 0, p[6] ?? 0)
     const length = BABYLON.Vector3.Distance(this.root.position, this.tip)
     this.pole.scaling.z = length
     this.pole.position.z = length / 2
     this.head.position.set(0, 0.324, length)
+  }
+
+  poseArms(avatar: Avatar, p: number[], origin: BABYLON.Vector3) {
+    if (!avatar.skeleton) return
+    if (this.skeleton !== avatar.skeleton) {
+      this.skeleton = avatar.skeleton
+      this.right = Arm.find(this.skeleton, avatar.humanoid, 'right')
+      this.left = Arm.find(this.skeleton, avatar.humanoid, 'left')
+    }
+    this.right?.reach(p, 0, origin, avatar.orientation.y)
+    if (p.length === 10) this.left?.reach(p, 7, origin, avatar.orientation.y)
   }
 }

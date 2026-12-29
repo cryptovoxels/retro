@@ -523,7 +523,8 @@ export default class XROverlay {
     // aim observable only fires while aiming - drop a stale glow once the arc is gone
     if (this.highlighted && now - this.highlightAt > 300) this.clearHighlight()
     if (this.womp) {
-      this.setHint(this.womp.tick(camera, dt))
+      const left = this.webXR.input.controllers.find((c) => c.inputSource.handedness === 'left')
+      this.setHint(this.womp.tick(dt, left))
     } else if (this.posting) {
       this.setHint('Posting Womp...')
     } else if (this.panel) {
