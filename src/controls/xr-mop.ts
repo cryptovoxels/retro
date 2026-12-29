@@ -159,6 +159,7 @@ export default class XRMop {
   private buff = false
   private controller?: BABYLON.AbstractMesh
   private ready = false
+  private missed = 0
   private normal = BABYLON.Vector3.Zero()
   private runs: { x: number; y: number; start: number; speed: number; width: number }[] = []
   private pool = 0
@@ -196,6 +197,13 @@ export default class XRMop {
 
   get marked() {
     return this.plane.isVisible && this.bottom > this.top
+  }
+
+  get flow() {
+    const trigger = this.right.motionController?.getMainComponent()
+    const value = trigger?.value || 0
+    if (value >= (this.x < 0 ? 0.03 : 0.01)) return value
+    return trigger?.pressed ? 1 : 0
   }
 
   // Crop empty space without moving any ink on the wall.
@@ -299,9 +307,13 @@ export default class XRMop {
       this.controller = mc.rootMesh
       this.controller.setEnabled(false)
     }
-    const flow = mc?.getMainComponent()?.value || 0
-    if (flow < 0.03) this.ready = true
-    const length = rolling ? 0.65 : 0.3
+    const flow = this.flow
+    if (!flow) this.ready = true
+    const dt = Math.min(50, this.plane.getEngine().getDeltaTime() || 16) / 1000
+    // Hold the tip through a brief ray miss, never through glass or a release.
+    if (flow && this.x >= 0 && hit && !hit.hit && (this.missed += dt) < 0.05) return
+    // Let the hand drift back during a stroke without lifting the tip.
+    const length = flow && this.x >= 0 ? 1.7 : 1.5
     const distance = hit?.hit ? hit.distance : ray.length
     const gap = Math.max(0, distance - length)
     const reach = gap ? BABYLON.Scalar.SmoothStep(length, rolling ? 0.42 : 0.12, gap / 0.2) : distance
@@ -323,8 +335,8 @@ export default class XRMop {
     }
     this.roller?.grip.setEnabled(rolling)
 
-    const dt = Math.min(50, this.plane.getEngine().getDeltaTime() || 16) / 1000
-    const writing = hit?.hit && this.ready && flow >= 0.03 && this.write(hit, ray.direction, gap, flow, dt, rolling)
+    const writing = hit?.hit && this.ready && flow && this.write(hit, ray.direction, gap, flow, dt, rolling)
+    this.missed = 0
     if (!writing) {
       this.x = -1
       this.pool = 0
@@ -409,8 +421,9 @@ export default class XRMop {
     const pad = rolling ? 106 : 24
     if (this.plane.scaling.x === 2 && (x < pad || x > pixels * 2 - pad) && Math.abs(x - pixels) <= pixels * 3) x += this.expand(x < pad)
     if (x < 0 || x > pixels * this.plane.scaling.x) return false
-    const start = this.x < 0
+    const start = this.x < 0 || (this.missed > 0 && Math.hypot(x - this.x, y - this.y) > pixels * 0.25)
     if (start) {
+      this.pool = 0
       this.x = x
       this.y = y
       try {
@@ -427,7 +440,7 @@ export default class XRMop {
     }
     const distance = Math.hypot(x - this.x, y - this.y)
     const speed = distance / (pixels * dt)
-    const wet = Math.min(1, (Math.sqrt(flow) * 1.7) / (1 + speed * 0.22))
+    const wet = Math.min(1, (Math.sqrt(flow) * 1.7) / (1 + Math.min(speed, 4) * 0.22))
     const width = 11 + wet * 9 + Math.min(7, this.pool * 50)
     const ctx = this.texture.getContext() as CanvasRenderingContext2D
     ctx.globalAlpha = wet * wet

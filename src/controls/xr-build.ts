@@ -141,7 +141,7 @@ export default class XRBuild {
     if (distance > 0.12 ** 2) this.armed = true
     if (!this.armed || distance > 0.065 ** 2) return
     this.armed = false
-    if ((this.right.motionController?.getMainComponent()?.value || 0) >= 0.03) return
+    if (this.mop?.flow) return
     this.feedback('build.select')
     return this.left
   }
@@ -308,7 +308,7 @@ export default class XRBuild {
     this.beam.isVisible = menu || !this.tray.painting
     if (!this.beam.isVisible) {
       const roller = this.tray.tab === 'roller'
-      this.ray.length = 0.85
+      this.ray.length = 2
       if (this.jumping) return ''
       if (this.saving) return 'saving tag...'
       this.sticker ??= wristSticker(this.left, 'tag-run')
