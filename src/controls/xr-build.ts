@@ -5,6 +5,7 @@ import BuildTray from './build-tray'
 import XRArt, { type ArtEdit, pickArt } from './xr-art'
 import XRMop from './xr-mop'
 import type Feature from '../features/feature'
+import { blockUV } from '../utils'
 
 type Cell = [number, number, number]
 type Stroke = { cells: Cell[]; block: number }
@@ -14,7 +15,6 @@ export default class XRBuild {
   private ray = new BABYLON.Ray(BABYLON.Vector3.Zero(), BABYLON.Vector3.Forward())
   private beam: BABYLON.Mesh
   private ghost: BABYLON.Mesh
-  private uv: BABYLON.FloatArray
   private copies: BABYLON.InstancedMesh[] = []
   private history: (Stroke | ArtEdit)[] = []
   private art?: XRArt
@@ -55,7 +55,6 @@ export default class XRBuild {
     this.ghost = BABYLON.MeshBuilder.CreateBox('build-ghost', { size: VoxelSize - 0.018 }, scene)
     this.ghost.material = mat
     this.ghost.isPickable = false
-    this.uv = this.ghost.getVerticesData(BABYLON.VertexBuffer.UVKind)!
     this.material()
     this.cancel()
   }
@@ -65,13 +64,7 @@ export default class XRBuild {
     mat.emissiveColor.copyFrom(BABYLON.Color3.FromHexString(this.tray.color))
     mat.alpha = this.tray.tile === 1 ? 0.38 : mesh === this.ghost ? 0.73 : 1
     mat.diffuseTexture = (this.parcel.voxelMesh?.material as BABYLON.StandardMaterial)?.diffuseTexture || null
-    const tile = (this.tray.tile + 1) % 16
-    const uv = this.uv.slice()
-    for (let i = 0; i < uv.length; i += 2) {
-      uv[i] = ((tile % 4) + 0.25 + uv[i] / 2) / 4
-      uv[i + 1] = (Math.floor(tile / 4) + 0.25 + uv[i + 1] / 2) / 4
-    }
-    mesh.setVerticesData(BABYLON.VertexBuffer.UVKind, uv)
+    blockUV(mesh, this.tray.tile)
   }
 
   // Keep new faces visible and targetable until the lighting worker replaces the parcel mesh.

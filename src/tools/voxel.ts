@@ -8,6 +8,7 @@ import { AudioEngine } from '../audio/audio-engine'
 import type { Tool } from '../user-interface'
 import { signal } from '@preact/signals'
 import { createGlassMaterial } from '../materials/glass'
+import { blockUV } from '../utils'
 import { hasPointerLock } from '../../common/helpers/ui-helpers'
 import { track } from '../../web/src/helpers/umami'
 
@@ -94,14 +95,14 @@ export default class Selector implements Tool {
     this.box.parent = this.parent
     this.box.isPickable = false
 
-    this.atlasTexture = new BABYLON.Texture('/textures/atlas-ao.png', scene)
+    blockUV(this.box, 0)
+    this.atlasTexture = new BABYLON.Texture('/textures/atlas-ao.png', scene, false, false)
     this.glassTexture = new BABYLON.Texture('/images/glass.png', scene)
 
     const material = new BABYLON.StandardMaterial('tools/voxel/selector', scene)
     material.diffuseTexture = this.atlasTexture
     material.alpha = 0.85
     material.transparencyMode = BABYLON.Material.MATERIAL_ALPHABLEND
-    material.backFaceCulling = false
 
     this.voxelMaterial = material
     this.glassMaterial = createGlassMaterial(scene as any, { name: 'ghost-block' })
@@ -127,6 +128,7 @@ export default class Selector implements Tool {
   }
 
   set texture(value: number) {
+    if (value !== this.texture && value !== 1) blockUV(this.box, value)
     this.selection.textureIndex = value
     this.setTextureOffset(value)
     this.onCurrentTextureTintUpdate.notifyObservers({ texture: this.texture, tint: this.tint })
@@ -161,13 +163,6 @@ export default class Selector implements Tool {
     const tint = this.selection.tint ?? 0
     const low = tex + 1 + tint * 32
     return tex === 1 ? low : (1 << 15) | low
-  }
-
-  private async updateMaterialForParcel(parcel: Parcel): Promise<void> {
-    const texture = parcel.tilesetTexture || this.atlasTexture
-    this.voxelMaterial.diffuseTexture = texture
-    this.atlasTexture = texture
-    this.updatePaletteColor()
   }
 
   private updatePaletteColor(): void {
@@ -411,16 +406,15 @@ export default class Selector implements Tool {
       this.selection.parcel = voxelPickInfo.parcel
     }
 
-    // Update material when parcel changes
-    if (this.selection.parcel && this.selection.parcel !== this.lastParcel) {
-      this.lastParcel = this.selection.parcel
-      this.updateMaterialForParcel(this.selection.parcel).catch((err) => {
-        console.error('Failed to update material for parcel:', err)
-      })
-    }
-
     if (!this.selection.start || !this.selection.parcel) {
       return
+    }
+
+    const atlas = this.selection.parcel.tilesetTexture || this.atlasTexture
+    if (this.selection.parcel !== this.lastParcel || this.voxelMaterial.diffuseTexture !== atlas) {
+      this.lastParcel = this.selection.parcel
+      this.voxelMaterial.diffuseTexture = atlas
+      this.updatePaletteColor()
     }
 
     // Remove mode shows the target block fainter so you can see it's going to be deleted.

@@ -6,6 +6,24 @@ const frozenTransforms = new WeakSet<BABYLON.TransformNode>()
 const cubeMaterials = new WeakMap<BABYLON.Scene, BABYLON.StandardMaterial>()
 const staticFeatures = new Set(['image', 'nft-image', 'cube', 'sign', 'vox-model', 'megavox'])
 
+const tiles: Float32Array[] = []
+
+export function blockUV(mesh: BABYLON.Mesh, index: number) {
+  const tile = (index + 1) % 16
+  if (!tiles[tile]) {
+    // Match the padded atlas and face orientation in lightmap.ts. Babylon orders box faces +Z, -Z, +X, -X, +Y, -Y.
+    const left = ((tile % 4) + 0.25) / 4
+    const top = (Math.floor(tile / 4) + 0.25) / 4
+    const right = left + 0.125
+    const bottom = top + 0.125
+    const front = [left, top, right, top, right, bottom, left, bottom]
+    const back = [right, bottom, left, bottom, left, top, right, top]
+    const side = [right, bottom, right, top, left, top, left, bottom]
+    tiles[tile] = new Float32Array([...front, ...back, ...side, ...side, ...front, ...back])
+  }
+  mesh.setVerticesData(BABYLON.VertexBuffer.UVKind, tiles[tile])
+}
+
 export function featureLOD(feature: Feature) {
   if (!feature.mesh || feature.type === 'group') return
   for (const mesh of [feature.mesh, ...feature.mesh.getChildMeshes()]) {
