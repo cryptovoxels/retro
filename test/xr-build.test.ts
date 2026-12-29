@@ -353,12 +353,13 @@ it('writes only on contact, keeps ink running after lift and restores the contro
   pressure = 0
   build.tick()
   pressure = 0.2
-  hand.z = 1.75
+  hand.z = 1.85
   build.tick()
   expect(strokes).toHaveLength(0)
+  const plane = scene.getMeshByName('mop-ink')!
+  expect(plane.isVisible).toBe(false)
   hand.z = 1.88
   build.tick()
-  const plane = scene.getMeshByName('mop-ink')!
   expect(plane.position.z).toBeCloseTo(2)
   pressure = 1
   build.tick()
@@ -445,11 +446,21 @@ it('rolls over a wall in coats, then writes on the same draft', () => {
   build.tray.tab = 'mop'
   build.menu(false)
   pressure = 0
-  hand.z = 1.88
+  hand.z = 2 - 0.003 - 0.14
   build.tick()
   pressure = 1
   build.tick()
-  expect(strokes.length).toBeGreaterThan(0)
+  expect(strokes).toHaveLength(1)
+  // At 45 degrees the edge of the felt touches before the center.
+  hand.z = 1.89
+  target.x = 0.11
+  build.tick()
+  expect(strokes[1][3]).toBeCloseTo(512 + (0.14 * 512) / Math.SQRT2)
+  const count = strokes.length
+  hand.z -= 0.01
+  target.x += 0.01
+  build.tick()
+  expect(strokes).toHaveLength(count)
   expect(mop.image().pose[5]).toBe(height)
   expect(mop.buff).toBe(true)
   build.undo()
