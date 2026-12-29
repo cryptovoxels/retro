@@ -7,7 +7,7 @@ import { getBufferFromVoxels, getFieldShape } from '../../common/voxels/helpers'
 
 export type Lot = Pick<CachedParcelsMessage['parcels'][number], 'id' | 'hash' | 'x1' | 'x2' | 'y1' | 'y2' | 'z1' | 'z2'>
 const index = new RBush3D(10)
-const lots = new Map<number, Lot>()
+const lots = new Map<number, Lot & { visible?: boolean }>()
 let ready: Promise<void> | undefined
 
 export function loadIndex(refresh = false): Promise<void> {
@@ -54,7 +54,22 @@ export async function tagSpot(wallet: string | null, current: number, visited: S
   const fresh = spots.filter((p) => !visited.has(p.id))
   const choices = fresh.length ? fresh : spots
   const p = choices[Math.floor(Math.random() * choices.length)]
-  return { id: p.id, x: (p.x1 + p.x2) / 2, y: p.y1, z: (p.z1 + p.z2) / 2, reset: !fresh.length }
+  return destination(p, !fresh.length)
+}
+
+function destination(p: Lot, reset: boolean) {
+  return { id: p.id, x: (p.x1 + p.x2) / 2, y: p.y1, z: (p.z1 + p.z2) / 2, reset }
+}
+
+export async function wompSpot(active: Record<number, number>, current: number | undefined, visited: Set<number>) {
+  await loadIndex()
+  const spots = Object.keys(active)
+    .map(Number)
+    .filter((id) => id !== current && active[id] > 0 && lots.get(id)?.visible)
+    .sort((a, b) => active[b] - active[a])
+  if (!spots.length) return
+  const next = spots.find((id) => !visited.has(id))
+  return destination(lots.get(next ?? spots[0])!, next === undefined)
 }
 
 // The caller owns residency. This worker only fetches and decodes the requested batch.

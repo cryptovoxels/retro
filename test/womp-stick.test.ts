@@ -4,6 +4,10 @@ import { postWomp, WompType } from '../src/ui/take-womp'
 import { decode, encode, MessageType, type UpdateAvatarMessage, type WorldStateMessage } from '../common/messages'
 import WompStick from '../src/controls/womp-stick'
 import Stick from '../src/controls/utils/stick'
+import * as mp from '../common/helpers/utils'
+import * as world from '../common/utils'
+import * as pool from '../src/mono-pool'
+import { loadIndex, wompSpot } from '../src/monoworker/world'
 
 vi.mock('../common/helpers/upload-media', () => ({ uploadMedia: vi.fn() }))
 vi.mock('../src/ui/take-womp', async (original) => ({
@@ -130,6 +134,57 @@ it('frames a selfie, mirrors the prop on another player and captures only once a
     expect(avatar.hide.mock.calls.length).toBe(avatar.show.mock.calls.length)
     stick.dispose()
     expect(scene.getTextureByName('womp')).toBeNull()
+  } finally {
+    engine.dispose()
+  }
+})
+
+it('hops between busy public parcels with the stick out and leaves the sticker out of the photo', async () => {
+  const engine = new BABYLON.NullEngine()
+  try {
+    const scene = new BABYLON.Scene(engine)
+    scene.activeCamera = new BABYLON.FreeCamera('head', BABYLON.Vector3.Zero(), scene)
+    const pointer = new BABYLON.TransformNode('right', scene)
+    const left = { pointer: new BABYLON.TransformNode('left', scene) }
+    const hand = { pointer, getWorldPointerRayToRef: (ray: BABYLON.Ray) => ray.direction.set(0, 0, 1) }
+    const now = vi.spyOn(performance, 'now').mockReturnValue(100)
+    const parcels = [1, 2, 3, 4].map((id) => ({ id, visible: id !== 4, x1: id * 10, x2: id * 10 + 4, z1: 0, z2: 6, y1: 3, y2: 12 }))
+    vi.spyOn(world, 'parcelIndex').mockResolvedValue({ parcels } as any)
+    await loadIndex(true)
+    vi.spyOn(pool, 'runGrid').mockImplementation((run) => run({ wompSpot } as any))
+    const counts = vi.spyOn(mp, 'fetchFromMPServer').mockResolvedValue({ activeParcels: { 1: 9, 2: 1, 3: 4, 4: 20, 99: 50 } })
+    const grid = { openWorldReady: true, currentParcel: () => current }
+    let current = parcels[0]
+    const persona = { position: BABYLON.Vector3.Zero(), teleport: vi.fn() }
+    const finish = vi.fn()
+    const stick = new WompStick(hand as any, { grid, persona } as any, finish)
+    const visited = new Set<number>()
+    const tick = () => stick.tick(1 / 72, left as any)
+    tick()
+    const sticker = scene.getMeshByName('womp-hop')!
+    expect(sticker.parent).toBe(left.pointer)
+    const preview = scene.getTextureByName('womp') as BABYLON.RenderTargetTexture
+    sticker.infiniteDistance = true
+    expect(preview.getCustomRenderList!(0, null, 0)).not.toContain(sticker)
+    await Promise.all([stick.hop(visited), stick.hop(visited)])
+    expect(counts).toHaveBeenCalledOnce()
+    expect(persona.teleport.mock.calls[0][0].position.asArray()).toEqual([32, 5.5, 3])
+    current = parcels[2]
+    now.mockReturnValue(3100)
+    await stick.hop(visited)
+    expect(persona.teleport.mock.calls[1][0].position.x).toBe(22)
+    expect(stick.selfie).toBe(true)
+    expect(finish).not.toHaveBeenCalled()
+    now.mockReturnValue(6100)
+    counts.mockResolvedValueOnce({ activeParcels: { 3: 1 } })
+    await stick.hop(visited)
+    expect(tick()).toContain('No other busy spots')
+    now.mockReturnValue(9100)
+    const pending = stick.hop(visited)
+    stick.dispose()
+    await pending
+    expect(sticker.isDisposed()).toBe(true)
+    expect(persona.teleport).toHaveBeenCalledTimes(2)
   } finally {
     engine.dispose()
   }

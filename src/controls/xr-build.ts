@@ -5,7 +5,7 @@ import BuildTray from './build-tray'
 import XRArt, { type ArtEdit, pickArt } from './xr-art'
 import XRMop from './xr-mop'
 import type Feature from '../features/feature'
-import { blockUV } from '../utils'
+import { blockUV, wristSticker } from '../utils'
 import { runGrid } from '../mono-pool'
 
 type Cell = [number, number, number]
@@ -126,22 +126,6 @@ export default class XRBuild {
 
   get holding() {
     return !!this.art?.held || this.jumping
-  }
-
-  private wristSticker() {
-    const scene = this.ghost.getScene()
-    const sticker = BABYLON.MeshBuilder.CreatePlane('tag-run', { width: 0.088, height: 0.055 }, scene)
-    sticker.parent = this.left.grip || this.left.pointer
-    sticker.position.set(0.025, 0.055, -0.1)
-    sticker.billboardMode = BABYLON.Mesh.BILLBOARDMODE_ALL
-    sticker.isPickable = false
-    const mat = new BABYLON.StandardMaterial('tag-run', scene)
-    mat.diffuseTexture = new BABYLON.Texture('/images/tag-run.png', scene)
-    mat.diffuseTexture.hasAlpha = true
-    mat.emissiveColor = BABYLON.Color3.White()
-    mat.disableLighting = true
-    sticker.material = mat
-    return sticker
   }
 
   async tagRun(visited: Set<number>) {
@@ -296,7 +280,7 @@ export default class XRBuild {
       this.ray.length = roller ? 0.32 : 0.14
       if (this.saving) return 'saving tag...'
       if (this.jumping) return this.hint
-      this.sticker ??= this.wristSticker()
+      this.sticker ??= wristSticker(this.left, 'tag-run')
       if (!this.sticker.isEnabled()) this.sticker.setEnabled(true)
       this.mop ??= new XRMop(this.parcel, this.right)
       const hit = this.surfaceHit()

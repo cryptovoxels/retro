@@ -2,6 +2,22 @@ import { FEATURE_LOD_DISTANCE } from './graphic/draw-distance'
 import type Feature from './features/feature'
 import { isDesktop } from '../common/helpers/detector'
 
+export function wristSticker(left: BABYLON.WebXRInputSource, name: string) {
+  const scene = left.pointer.getScene()
+  const sticker = BABYLON.MeshBuilder.CreatePlane(name, { width: 0.088, height: 0.055 }, scene)
+  sticker.parent = left.grip || left.pointer
+  sticker.position.set(0.025, 0.055, -0.1)
+  sticker.billboardMode = BABYLON.Mesh.BILLBOARDMODE_ALL
+  sticker.isPickable = false
+  const mat = new BABYLON.StandardMaterial(name, scene)
+  mat.diffuseTexture = new BABYLON.Texture('/images/' + name + '.png', scene)
+  mat.diffuseTexture.hasAlpha = true
+  mat.emissiveColor = BABYLON.Color3.White()
+  mat.disableLighting = true
+  sticker.material = mat
+  return sticker
+}
+
 const frozenTransforms = new WeakSet<BABYLON.TransformNode>()
 const cubeMaterials = new WeakMap<BABYLON.Scene, BABYLON.StandardMaterial>()
 const staticFeatures = new Set(['image', 'nft-image', 'cube', 'sign', 'vox-model', 'megavox'])

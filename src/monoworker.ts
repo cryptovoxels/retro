@@ -5,7 +5,7 @@ import { groundMesh } from './monoworker/ground-mesh'
 import { islandLayout, islandSurface } from './monoworker/island'
 import { bakeLightmap } from './monoworker/lightmap'
 import { loadVox } from './monoworker/vox'
-import { loadIndex, nearbyLots, tagSpot, fetchLots, updateHash } from './monoworker/world'
+import { loadIndex, nearbyLots, tagSpot, wompSpot, fetchLots, updateHash } from './monoworker/world'
 import { voxelCollider } from './monoworker/physics'
 
 installAbort()
@@ -23,6 +23,7 @@ const api = {
   loadIndex,
   nearbyLots,
   tagSpot,
+  wompSpot,
   fetchLots,
   updateHash,
 }
