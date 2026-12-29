@@ -93,8 +93,13 @@ export default class WompStick extends Stick {
     BABYLON.Quaternion.FromEulerVectorToRef(this.root.rotation, rotation)
     if (this.selfie) rotation.multiplyInPlace(this.flip)
     const avatar = this.controls.persona.avatar
+    const yaw = avatar?.orientation.y
     this.root.setEnabled(false)
     try {
+      if (this.selfie && avatar) {
+        this.camera.position.subtractToRef(avatar.position, this.target)
+        avatar.orientation.y = Math.atan2(this.target.x, this.target.z)
+      }
       avatar?.show()
       if (avatar?.skeleton) {
         this.poseArms(avatar, this.pose, this.controls.persona.position)
@@ -102,6 +107,7 @@ export default class WompStick extends Stick {
       }
       this.preview.render()
     } finally {
+      if (avatar && yaw !== undefined) avatar.orientation.y = yaw
       avatar?.hide()
       this.root.setEnabled(true)
     }

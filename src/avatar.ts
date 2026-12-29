@@ -955,7 +955,7 @@ export default class Avatar extends Entity {
     })
     this._avatarMesh.flipFaces()
     this._avatarMesh.metadata = { isAvatarPart: true }
-    this._avatarMesh.setParent(this.node)
+    this._avatarMesh.parent = this.node
 
     this.armatureMesh = this._avatarMesh.getChildMeshes()[0] as BABYLON.Mesh
     this.armatureMesh.isPickable = false
