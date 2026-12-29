@@ -47,10 +47,11 @@ export function meshCandidates(scene: BABYLON.Scene) {
     const all = original.call(scene)
     if (scene.activeCamera instanceof BABYLON.WebXRCamera || scene.activeCamera?.rigParent instanceof BABYLON.WebXRCamera) {
       const now = performance.now()
-      if (now >= refresh) {
+      // Both eyes need the same list, even if the timer expires between them.
+      if (now >= refresh && !scene.activeCamera.isRightCamera) {
         refresh = now + 250
         nearby.reset()
-        const position = scene.activeCamera.globalPosition
+        const position = scene.activeCamera.rigParent?.position ?? scene.activeCamera.globalPosition
         for (let i = 0; i < all.length; i++) {
           const mesh = all.data[i]
           // Keep terrain, moving features and instance sources. Rebuild detail candidates at 4 Hz.
