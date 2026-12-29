@@ -1,7 +1,11 @@
 import Controls from './controls'
 import XRBuild from './xr-build'
 import XRFrames from './xr-frames'
+import WompStick from './womp-stick'
 import XRPanel, { XRCard } from './xr-panel'
+import { postWomp, WompType } from '../ui/take-womp'
+import type { PendingWomp } from '../store'
+import { app } from '../../web/src/state'
 import { defaultColors } from '../../common/content/blocks'
 import Snackbar from '../../web/src/components/snackbar'
 import { PanelType } from '../../web/src/components/panel'
@@ -38,6 +42,8 @@ export default class XROverlay {
   private pickTime = -1
   private rays: BABYLON.Ray[] = []
   frames?: XRFrames
+  womp?: WompStick
+  private posting = false
   private flyUp = false
   private flyDown = false
   /** floors may not be meshed when we enter XR - retry the height snap until the ray hits */
@@ -122,7 +128,7 @@ export default class XROverlay {
 
     const camera = this.webXR.baseExperience.camera
     this.scene.onPrePointerObservable.add((info) => {
-      if ((this.build || this.panel) && (info.event as PointerEvent).pointerType === 'xr') info.skipOnPointerObservable = true
+      if ((this.build || this.panel || this.womp) && (info.event as PointerEvent).pointerType === 'xr') info.skipOnPointerObservable = true
     })
 
     this.helper.onInitialXRPoseSetObservable.add(() => {
@@ -206,11 +212,12 @@ export default class XROverlay {
         if (mc.handedness === 'left') {
           mc.getComponentOfType('squeeze')?.onButtonStateChangedObservable.add((c) => {
             if (!c.changes.pressed || this.helper.state !== BABYLON.WebXRState.IN_XR) return
-            if (!this.panel?.viewer) this.buildMenu(controller, c.pressed)
+            if (!this.womp && !this.panel?.viewer) this.buildMenu(controller, c.pressed)
           })
           const stick = mc.getComponent('xr-standard-thumbstick')
           stick?.onButtonStateChangedObservable.add((c) => {
             if (!c.changes.pressed?.current || !this.active) return
+            if (this.womp) return this.stow()
             if (this.panel) return this.closePanel()
             this.guide(!!this.build)
           })
@@ -221,6 +228,7 @@ export default class XROverlay {
           // X enters / exits a nearby ride
           mc.getComponent('x-button')?.onButtonStateChangedObservable.add((c) => {
             if (!c.changes.pressed?.current || this.helper.state !== BABYLON.WebXRState.IN_XR) return
+            if (this.womp) return this.stow()
             if (this.panel) return this.closePanel()
             if (!this.build) return this.controls.tryEnterVehicle()
             if (this.build.tracked(this.helper.sessionManager) && this.controls.grid?.currentParcel(true) === this.build.parcel) this.build.undo()
@@ -235,11 +243,25 @@ export default class XROverlay {
             } catch {}
           })
         } else {
-          mc.getComponent('xr-standard-thumbstick')?.onAxisValueChangedObservable.add(({ x, y }) => {
+          const stick = mc.getComponent('xr-standard-thumbstick')
+          stick?.onButtonStateChangedObservable.add((c) => {
+            if (!c.changes.pressed?.current || !this.active || this.panel || this.build) return
+            if (this.womp) return this.stow()
+            this.equip()
+          })
+          stick?.onAxisValueChangedObservable.add(({ x, y }) => {
+            if (this.womp) {
+              this.womp.extend = Math.abs(y) > STICK_DEADZONE ? -y : 0
+              return
+            }
             const pressure = (Math.min(1, Math.abs(x)) - STICK_DEADZONE) / (1 - STICK_DEADZONE)
             this.turnRate = Math.abs(y) > 0.7 || pressure <= 0 ? 0 : Math.sign(x) * pressure * TURN_SPEED
           })
           mc.getMainComponent()?.onButtonStateChangedObservable.add((c) => {
+            if (this.womp) {
+              if (c.changes.pressed?.current) this.womp.shutter()
+              return
+            }
             if (this.panel) {
               if (c.changes.pressed?.current) {
                 this.panel.aim(controller)
@@ -254,8 +276,14 @@ export default class XROverlay {
           mc.getComponentOfType('squeeze')?.onButtonStateChangedObservable.add((c) => {
             if (!this.panel && c.changes.pressed?.current) this.build?.grip()
           })
-          mc.getComponent('a-button')?.onButtonStateChangedObservable.add((c) => (this.flyUp = c.pressed))
-          mc.getComponent('b-button')?.onButtonStateChangedObservable.add((c) => (this.flyDown = c.pressed))
+          mc.getComponent('a-button')?.onButtonStateChangedObservable.add((c) => {
+            if (!this.womp) this.flyUp = c.pressed
+            else if (c.changes.pressed?.current) this.womp.selfie = !this.womp.selfie
+          })
+          mc.getComponent('b-button')?.onButtonStateChangedObservable.add((c) => {
+            if (!this.womp) this.flyDown = c.pressed
+            else if (c.changes.pressed?.current) this.womp.shutter(3000)
+          })
         }
       }
       if (controller.motionController) bind(controller.motionController)
@@ -271,7 +299,7 @@ export default class XROverlay {
   }
 
   canPick(mesh: BABYLON.AbstractMesh) {
-    if (this.panel || this.build) return false
+    if (this.panel || this.build || this.womp) return false
     if (!this.webXR || !mesh.isWorldMatrixFrozen || mesh.hasThinInstances) return true
     const hands = this.webXR.input.controllers
     if (!hands.length) return true
@@ -301,14 +329,65 @@ export default class XROverlay {
       subtitle: rate ? 'Click left stick to close    ' + rate : 'Click the left stick to show or hide controls',
       text: build
         ? 'Stand on a parcel you can edit.\nHold left grip for tools or to exit build.\nRight trigger to choose. Release left grip.\n\nBlocks     trigger to draw, grip to copy\nMy NFTs    pick a piece, aim at a wall\nMove art   hold trigger on an image or NFT\n           spread both grips to resize\nRelease trigger to place. X cancels or undoes.'
-        : 'Left stick       walk or steer\nRight stick      turn gently or quickly\nPush it forward  aim, then release to teleport\nA / B            fly up / down\nY                switch walking speed\nTrigger          inspect art and links\nX                get in or out of a ride\n\nTeleport onto a ride to drive it.',
+        : 'Left stick       walk or steer\nRight stick      turn gently or quickly\nPush it forward  aim, then release to teleport\nClick it         take out the Womp stick\nA / B            fly up / down\nY                switch walking speed\nTrigger          inspect art and links\nX                get in or out of a ride\nTeleport onto a ride to drive it.',
+      alternate: !build && !this.build ? { label: 'Womp stick', run: () => this.equip() } : undefined,
       action: { label: build ? 'movement' : 'building', run: () => this.guide(!build) },
+    })
+  }
+
+  private equip() {
+    const hand = this.webXR?.input.controllers.find((c) => c.inputSource.handedness === 'right')
+    if (!this.active || !hand || this.womp || this.posting || this.controls.vehicleFeature) return
+    if (!app.signedIn) return this.review({ title: 'Womp stick', text: 'Sign in to take a Womp.' })
+    this.turnRate = 0
+    this.flyUp = this.flyDown = false
+    const stick = new WompStick(hand, this.controls, (photo) => {
+      if (this.womp !== stick) return
+      this.stow()
+      if (photo) this.reviewPhoto(photo)
+      else this.review({ title: 'Could not take photo', text: 'Try again near a parcel.' })
+    })
+    this.womp = stick
+    this.xrTeleportation?.detach()
+    this.webXR!.pointerSelection.detach()
+  }
+
+  private stow() {
+    if (!this.womp) return
+    this.womp.dispose()
+    this.womp = undefined
+    this.setHint('')
+    if (!this.active) return
+    this.webXR!.pointerSelection.attach()
+    this.xrTeleportation?.attach()
+  }
+
+  private reviewPhoto(photo: PendingWomp, error?: string) {
+    const space = typeof photo.parcel.id === 'string'
+    this.review({
+      title: 'Womp',
+      image: photo.image,
+      subtitle: space ? 'On your profile' : 'Public broadcast',
+      text: error || (space ? 'Happy with this shot?' : 'Posting notifies everyone in world.'),
+      alternate: { label: 'Retake', run: () => this.equip() },
+      action: {
+        label: 'Post Womp',
+        run: async () => {
+          this.posting = true
+          const result = await postWomp(photo, space ? WompType.ProfileOnly : WompType.Broadcast)
+          this.posting = false
+          if (!this.active) return
+          if (!result.success) return this.reviewPhoto(photo, result.message)
+          this.buildHint = 'Womp posted'
+          this.buildUntil = Date.now() + 2500
+        },
+      },
     })
   }
 
   review(card: XRCard) {
     if (!this.active) return false
-    if (this.panel) return true
+    if (this.panel || this.womp || this.posting) return true
     this.build?.cancel()
     this.setHint('')
     this.panel = new XRPanel(this.helper.camera, card, () => this.closePanel())
@@ -371,6 +450,7 @@ export default class XROverlay {
   }
 
   private resetInput() {
+    this.stow()
     this.stopBuild()
     this.controls.body.resetMotion()
     this.stick.x = this.stick.y = 0
@@ -434,7 +514,11 @@ export default class XROverlay {
     }
     // aim observable only fires while aiming - drop a stale glow once the arc is gone
     if (this.highlighted && now - this.highlightAt > 300) this.clearHighlight()
-    if (this.panel) {
+    if (this.womp) {
+      this.setHint(this.womp.tick(camera, dt))
+    } else if (this.posting) {
+      this.setHint('Posting Womp...')
+    } else if (this.panel) {
       if (this.panel.distant(camera)) this.closePanel()
       else {
         this.panel.viewer?.tick(this.webXR.input.controllers, this.helper.sessionManager)
@@ -576,7 +660,7 @@ export default class XROverlay {
       this.hintMesh.renderingGroupId = 3
       this.hintMesh.isPickable = false
     }
-    this.hintMesh.position.set(0, this.build ? -0.55 : -0.32, this.scene.useRightHandedSystem ? -1.6 : 1.6)
+    this.hintMesh.position.set(0, this.build || this.womp ? -0.55 : -0.32, this.scene.useRightHandedSystem ? -1.6 : 1.6)
     const ctx = this.hintTexture!.getContext() as CanvasRenderingContext2D
     ctx.clearRect(0, 0, 1024, 192)
     ctx.shadowBlur = 8

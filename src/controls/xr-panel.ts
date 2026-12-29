@@ -11,6 +11,7 @@ export type XRCard = {
   image?: string
   nft?: boolean
   fallback?: BABYLON.BaseTexture | null
+  alternate?: { label: string; run: () => void }
   action?: { label: string; run: () => void }
 }
 
@@ -47,7 +48,7 @@ export default class XRPanel {
   }
 
   private get count() {
-    return this.focus ? 3 : 1 + Number(this.pages > 1) + Number(!!this.card.action)
+    return this.focus ? 3 : 1 + Number(this.pages > 1) + Number(!!this.card.alternate) + Number(!!this.card.action)
   }
 
   constructor(
@@ -83,7 +84,7 @@ export default class XRPanel {
       const url = card.image
       const remote = /^https?:\/\//i.test(url) && !url.startsWith(location.origin + '/')
       const size = this.viewer ? 1536 : 768
-      const preview = imageUrlViaProxy(url, size, size)
+      const preview = url.startsWith('data:') ? url : imageUrlViaProxy(url, size, size)
       this.image.crossOrigin = 'anonymous'
       this.image.decoding = 'async'
       this.image.onload = async () => {
@@ -127,6 +128,7 @@ export default class XRPanel {
     if (this.hover === 1 && this.pages > 1) return this.next()
     if (this.focus && this.hover === 2) return this.viewer!.reset()
     this.close()
+    if (this.hover === 1 + Number(this.pages > 1) && this.card.alternate) return this.card.alternate.run()
     if (this.hover) this.card.action?.run()
   }
 
@@ -181,11 +183,12 @@ export default class XRPanel {
       ctx.fillStyle = mint
       ctx.fillText(this.viewer?.ready ? 'Grip to move   /   Hold both grips + spread to zoom' : this.status, 640, 611, 1200)
     } else this.lines.slice(start, start + 9).forEach((line, i) => ctx.fillText(line, x, 212 + i * 48, width))
-    const labels = ['X  close']
+    const labels = [this.card.alternate && image ? 'X  discard' : 'X  close']
     if (this.focus) labels.push('Y  details', 'Reset')
     else {
       if (this.viewer) labels.push(this.page === this.pages - 1 ? 'Y  art' : 'Y  next ' + this.page + '/' + (this.pages - 1))
       else if (this.pages > 1) labels.push('Y  next ' + (this.page + 1) + '/' + this.pages)
+      if (this.card.alternate) labels.push(this.card.alternate.label)
       if (action) labels.push(action.label)
     }
     ctx.textAlign = 'center'

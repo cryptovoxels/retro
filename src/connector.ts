@@ -197,6 +197,7 @@ export default class Connector extends TypedEventTarget<{ avatar_joined: string 
       congaFollowsUuid: this.controls.congaTarget?.uuid ?? null,
       texasDraft: this.grid.preview?.name.toLowerCase() === 'texas',
       vehicle: this.controls.getVehicleAvatarPayload?.() ?? null,
+      stick: this.controls.xr?.womp?.pose,
     })
   }
 
@@ -572,6 +573,7 @@ export default class Connector extends TypedEventTarget<{ avatar_joined: string 
     avatar.inConga = !!message.inConga
     avatar.congaFollowsUuid = message.congaFollowsUuid ?? null
     avatar.vehicle = message.vehicle ?? null
+    avatar.stick = message.stick
     avatar.recordSeen()
   }
 
