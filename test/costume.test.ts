@@ -244,13 +244,24 @@ it('mirrors the fit through the bind pose and saves a separate, selectable copy'
   }
 })
 
+it('allows 20 attachments in Costumer and shows the same 20 on a remote avatar', () => {
+  const page = editor()
+  for (let i = 0; i < 20; i++) page.addAttachmentForBone('head')
+  expect(page.state.costumes![0].attachments).toHaveLength(20)
+  const manager = new AvatarAttachmentManager(null!, { setSkin: vi.fn() } as any, 10)
+  vi.spyOn(manager, 'loadAttachments').mockResolvedValue()
+  const attachments = Array.from({ length: 21 }, (_, i) => ({ ...hat, wid: String(i) }))
+  manager.generateCostume({ ...suit, attachments })
+  expect(manager.attachments.map((a) => a.wid)).toEqual(attachments.slice(0, 20).map((a) => a.wid))
+})
+
 it('skips empty and central attachments and never exceeds the slot limit', () => {
   const page = editor()
   page.state.attachmentIdx = 0
   expect(page.opposite).toBeUndefined()
   page.addAttachmentForBone('rightfoot')
   expect(page.opposite).toBeUndefined()
-  const full = Array.from({ length: 12 }, () => ({ ...hat, bone: 'rightfoot' }))
+  const full = Array.from({ length: 20 }, () => ({ ...hat, bone: 'rightfoot' }))
   page.state.costumes = [{ ...suit, attachments: full }]
   expect(page.opposite).toBe('leftfoot')
   page.mirror()
