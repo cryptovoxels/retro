@@ -41,6 +41,7 @@ export default class Avatar extends Entity {
   private static rootAvatarLoadState = LoadState.None
   private static vrmCache = new Map<string, Promise<{ container: BABYLON.AssetContainer; humanoid: Record<string, string> } | null>>()
   skeleton: BABYLON.Skeleton | null = null
+  humanoid?: Record<string, string>
   private readonly _description: AvatarRecord
   private readonly _uuid: string
   private armatureMesh: BABYLON.Mesh | null = null
@@ -728,6 +729,7 @@ export default class Avatar extends Entity {
     if (this.stick && this.isLoaded()) {
       this.womp ??= new Stick(this.scene)
       this.womp.place(this.stick, this.absolutePosition)
+      this.womp.poseArms(this, this.stick, this.absolutePosition)
     } else if (this.womp) {
       this.womp.root.dispose(false, true)
       this.womp = undefined
@@ -1050,6 +1052,7 @@ export default class Avatar extends Entity {
     this.armatureMesh?.addLODLevel(AVATAR_VIEW_DISTANCE, null)
     this.collider?.addLODLevel(AVATAR_VIEW_DISTANCE, null)
 
+    this.humanoid = humanoid
     this.skeleton = skeleton || null
     if (this.armatureMesh && this.skeleton) this.armatureMesh.skeleton = this.skeleton
 

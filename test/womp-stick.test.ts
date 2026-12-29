@@ -42,7 +42,7 @@ it('relays only the stick pose through avatar updates, including drafts and stow
     orientation: [0, 0, 0, 1],
   }
   for (const texasDraft of [true, false]) {
-    for (const stick of [[0.5, -0.25, 0, 0.5, 0.25, 2], undefined]) {
+    for (const stick of [[0.5, -0.25, 0, 0.5, 0.25, 2], [0.5, -0.25, 0, 0.5, 0.25, 2, 0.25, -0.5, 0.5, 0], undefined]) {
       const result = decode(encode({ type: MessageType.worldState, avatars: [{ ...avatar, texasDraft, stick }] }))
       expect(result.type).toBe('success')
       if (result.type !== 'success') return
@@ -59,10 +59,10 @@ it('frames a selfie, mirrors the prop on another player and captures only once a
   const pos = new BABYLON.Vector3(17, 2, -23)
   const head = new BABYLON.FreeCamera('head', pos, scene)
   const hand = {
-    pointer: head,
+    pointer: new BABYLON.TransformNode('pointer', scene),
     getWorldPointerRayToRef(ray: BABYLON.Ray) {
       ray.origin.set(17.25, 1.5, -22.75)
-      ray.direction.set(0, 0, 1)
+      this.pointer.getDirectionToRef(BABYLON.Axis.Z, ray.direction)
     },
   }
   const avatar = { show: vi.fn(), hide: vi.fn() }
@@ -71,7 +71,7 @@ it('frames a selfie, mirrors the prop on another player and captures only once a
   const now = vi.spyOn(performance, 'now').mockReturnValue(100)
   const stick = new WompStick(hand as any, controls as any, finish)
   const remote = new Stick(scene)
-  const tick = () => stick.tick(head as any, 1 / 72)
+  const tick = () => stick.tick(1 / 72)
   const preview = scene.getTextureByName('womp') as BABYLON.RenderTargetTexture
   const read = vi.spyOn(preview, 'readPixels').mockResolvedValue(new Uint8Array(4))
   vi.spyOn(BABYLON.Tools, 'DumpDataAsync').mockResolvedValue('data:image/jpeg;base64,AA==')
@@ -83,14 +83,30 @@ it('frames a selfie, mirrors the prop on another player and captures only once a
     remote.head.computeWorldMatrix(true)
     expect(remote.head.absolutePosition.equalsWithEpsilon(stick.head.absolutePosition)).toBe(true)
     expect(remote.root.getChildMeshes().some((m) => m.name === 'womp-preview')).toBe(false)
+    hand.pointer.rotation.set(-0.3, 0.45, 0.25)
+    hand.pointer.computeWorldMatrix(true)
+    const left = new BABYLON.TransformNode('left', scene)
+    left.position.set(16.5, 2.25, -23)
+    now.mockReturnValue(200)
+    stick.tick(1 / 72, { pointer: left } as any)
+    expect(stick.pose.slice(7)).toEqual([-0.5, 0.25, 0])
+    const camera = preview.activeCamera!
+    const forward = hand.pointer.getDirection(BABYLON.Axis.Z)
+    expect(BABYLON.Vector3.Dot(camera.getForwardRay().direction, forward)).toBeCloseTo(-1)
+    expect(BABYLON.Vector3.Dot(camera.getDirection(BABYLON.Axis.Y), hand.pointer.getDirection(BABYLON.Axis.Y))).toBeCloseTo(1)
+    remote.place(stick.pose, pos)
+    remote.head.computeWorldMatrix(true)
+    expect(remote.head.absolutePosition.equalsWithEpsilon(stick.head.absolutePosition)).toBe(true)
+    now.mockReturnValue(300)
     stick.selfie = false
     stick.shutter(3000)
     stick.shutter()
-    now.mockReturnValue(3099)
+    now.mockReturnValue(3299)
     tick()
-    expect(preview.activeCamera!.getForwardRay().direction.z).toBeGreaterThan(0)
+    expect(BABYLON.Vector3.Dot(camera.getForwardRay().direction, forward)).toBeCloseTo(1)
+    expect(stick.pose).toHaveLength(7)
     expect(read).not.toHaveBeenCalled()
-    now.mockReturnValue(3100)
+    now.mockReturnValue(3300)
     tick()
     tick()
     await vi.waitFor(() => expect(finish).toHaveBeenCalledOnce())
@@ -100,6 +116,53 @@ it('frames a selfie, mirrors the prop on another player and captures only once a
     expect(avatar.hide.mock.calls.length).toBe(avatar.show.mock.calls.length)
     stick.dispose()
     expect(scene.getTextureByName('womp')).toBeNull()
+  } finally {
+    engine.dispose()
+  }
+})
+
+it('poses both arms on a rotated avatar, limits reach and releases back to animation', () => {
+  const engine = new BABYLON.NullEngine()
+  try {
+    const scene = new BABYLON.Scene(engine)
+    const root = new BABYLON.TransformNode('body', scene)
+    root.position.set(4, 1.6, 10)
+    root.rotation.y = Math.PI / 2
+    root.scaling.x = -1
+    const skeleton = new BABYLON.Skeleton('avatar', 'avatar', scene)
+    const joint = (name: string, parent: BABYLON.TransformNode, x: number, y: number) => {
+      const node = new BABYLON.TransformNode(name, scene)
+      node.parent = parent
+      node.position.set(x, y, 0)
+      node.rotationQuaternion = BABYLON.Quaternion.Identity()
+      new BABYLON.Bone(name, skeleton).linkTransformNode(node)
+      return node
+    }
+    const arm = (side: string, x: number) => {
+      const upper = joint(side + 'arm', root, x, -0.2)
+      const lower = joint(side + 'forearm', upper, 0, -0.3)
+      return joint(side + 'hand', lower, 0, -0.3)
+    }
+    const right = arm('right', -0.2)
+    const left = arm('left', 0.2)
+    const avatar = { skeleton, orientation: root.rotation } as any
+    const stick = new Stick(scene)
+    const pose = [0.35, 0, -0.2, 1.5, 0, -0.2, 0.2, 0.1, 0.3, 0.2]
+    const hand = (node: BABYLON.TransformNode) => {
+      node.computeWorldMatrix(true)
+      return node.absolutePosition.subtract(root.position)
+    }
+    const rest = hand(right)
+    stick.poseArms(avatar, pose, root.position)
+    expect(hand(right).equalsWithEpsilon(BABYLON.Vector3.FromArray(pose), 0.0001)).toBe(true)
+    expect(hand(left).equalsWithEpsilon(BABYLON.Vector3.FromArray(pose, 7), 0.0001)).toBe(true)
+    scene.onAfterRenderObservable.notifyObservers(scene)
+    expect(hand(right).equalsWithEpsilon(rest)).toBe(true)
+    pose[1] = 1.7
+    stick.poseArms(avatar, pose, root.position)
+    expect(BABYLON.Vector3.Distance(hand(right), new BABYLON.Vector3(0, -0.2, -0.2))).toBeCloseTo(0.6)
+    stick.root.dispose(false, true)
+    expect(hand(right).equalsWithEpsilon(rest)).toBe(true)
   } finally {
     engine.dispose()
   }

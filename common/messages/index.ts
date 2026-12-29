@@ -365,6 +365,7 @@ extensionCodec.register({
     if (input.type != MessageType.updateAvatar) {
       return null
     }
+    const stick = input.stick && Float32Array.from(input.stick)
     const vehicle = input.vehicle ? [input.vehicle.featureUuid, input.vehicle.homeParcelId, input.vehicle.voxUrl || '', Float32Array.from(input.vehicle.scale), input.vehicle.yaw, Float32Array.from(input.vehicle.seat || [0, 1.2, 0])] : null
     return encodeAlias([
       encodeUUID(input.uuid),
@@ -375,7 +376,9 @@ extensionCodec.register({
       input.congaFollowsUuid ? encodeUUID(input.congaFollowsUuid) : null,
       vehicle,
       input.grounded,
-      ...(input.stick ? [!!input.texasDraft, Float32Array.from(input.stick)] : input.texasDraft ? [true] : []),
+      // Keep the two endpoints in their original slot for older clients.
+      ...(stick ? [!!input.texasDraft, stick.subarray(0, 6)] : input.texasDraft ? [true] : []),
+      ...(stick?.length > 6 ? [stick.subarray(6)] : []),
     ])
   },
   decode: (data): UpdateAvatarMessage => {
@@ -392,7 +395,13 @@ extensionCodec.register({
     }
     if (res[9] instanceof Uint8Array && res[9].length === 24) {
       const stick = Array.from(new Float32Array(Uint8Array.from(res[9]).buffer))
-      if (stick.every((n) => Math.abs(n) <= 3)) m.stick = stick
+      if (stick.every((n) => Math.abs(n) <= 3)) {
+        m.stick = stick
+        if (res[10] instanceof Uint8Array && (res[10].length === 4 || res[10].length === 16)) {
+          const pose = new Float32Array(Uint8Array.from(res[10]).buffer)
+          if (pose.every((n) => Math.abs(n) <= 3.15)) stick.push(...pose)
+        }
+      }
     }
     if (res.length > 5 && res[5] != null) {
       m.congaFollowsUuid = decodeUUID(res[5])
