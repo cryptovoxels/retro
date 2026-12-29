@@ -30,7 +30,13 @@ it('shows all and only held items across slots, even if Free finishes loading la
   try {
     act(() => show('head'))
     await vi.waitFor(() => expect(names()).toEqual(['Watch', 'Boot']))
+    const input = root.querySelector('input')!
+    input.value = 'boot'
+    act(() => {
+      input.dispatchEvent(new Event('input'))
+    })
     await act(async () => show('spine'))
+    expect(names()).toEqual(['Boot'])
     const [owned, available] = root.querySelectorAll('button')
     act(() => available.click())
     act(() => owned.click())

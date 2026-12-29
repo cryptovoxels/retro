@@ -152,10 +152,76 @@ select {
 // --- web + components + in-world ---
 
 .costumer-page {
-  // ...
+  display: grid;
+  gap: 1rem;
 
-  aside {
-    width: 22vw !important;
+  > * {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  @media (min-width: 66em) and (pointer: fine) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+
+    > nav {
+      grid-column: 1 / -1;
+    }
+    > article {
+      position: sticky;
+      top: 0;
+    }
+  }
+
+  .costume-list > div,
+  .wearable-selector .f {
+    display: flex;
+    flex-flow: row wrap;
+    gap: 0.5rem;
+  }
+
+  .wearable-selector input {
+    min-width: 0;
+    flex: 1;
+  }
+
+  &.nav-collapsed .costume-list > ul {
+    display: none;
+  }
+
+  .costume-list > ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
+    list-style: none;
+    margin: 0.5rem 0;
+    padding: 0;
+    max-height: 25dvh;
+    overflow-y: auto;
+
+    a {
+      display: flex;
+      gap: 0.5rem;
+      padding: 0.5rem;
+      overflow-wrap: anywhere;
+    }
+
+    .active a {
+      font-weight: bold;
+    }
+    small {
+      flex: none;
+    }
+  }
+
+  canvas.costumer {
+    display: block;
+    width: 100%;
+    height: 54dvh;
+    touch-action: none;
+
+    @media (max-width: 66em), (pointer: coarse) {
+      height: 34dvh;
+    }
   }
 
   figure {
@@ -255,12 +321,15 @@ select {
   }
 
   .wearables {
+    margin: 1rem 0;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(4rem, 1fr));
-    gap: 1rem;
+    grid-template-columns: repeat(auto-fill, minmax(5rem, 1fr));
+    gap: 0.5rem;
     padding: 0;
 
-    div.attachment {
+    button.attachment {
+      min-width: 0;
+      padding: 0;
       display: flex;
       flex-direction: column;
       gap: 0.25rem;
@@ -279,9 +348,7 @@ select {
       }
 
       cite {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        white-space: normal;
       }
     }
   }
@@ -289,7 +356,7 @@ select {
   // wearable grid
 
   .wearable-selector {
-    max-width: 30vw;
+    margin-top: 1rem;
 
     ul {
       margin: 0;
@@ -307,12 +374,14 @@ select {
         display: block;
       }
 
+      li {
+        cursor: pointer;
+        width: 5rem;
+      }
+
       span {
         display: block;
-        text-overflow: ellipsis;
-        overflow: hidden;
-        white-space: nowrap;
-        width: 4rem;
+        overflow-wrap: anywhere;
       }
     }
   }
@@ -5033,7 +5102,7 @@ div.css-icon {
 }
 
 @media @wide {
-  main > .page:has(.wearable-creator) {
+  main > .page:has(.wearable-creator, .costumer-page) {
     grid-column: 2 / -1;
     justify-self: end;
     width: min(62rem, 100%);
@@ -5041,7 +5110,7 @@ div.css-icon {
 }
 
 @media @narrow {
-  main:not(.mobile):has(> .page:not([hidden]) .wearable-creator) {
+  main:not(.mobile):has(> .page:not([hidden]) :is(.wearable-creator, .costumer-page)) {
     grid-template-rows: 0 auto minmax(0, 1fr);
     > .client,
     > .canvasdom {
@@ -5054,6 +5123,16 @@ div.css-icon {
 }
 
 .wearable-creator {
+  > .review {
+    overflow-wrap: anywhere;
+    > div {
+      flex: 1 1 16rem;
+    }
+    .fitting canvas {
+      height: clamp(14rem, 35vh, 21rem);
+    }
+  }
+
   > div {
     display: flex;
     flex-wrap: wrap;
@@ -5990,7 +6069,7 @@ main.mobile {
     }
 
     body.chat-route &,
-    &:has(> .page:not([hidden]) .wearable-creator),
+    &:has(> .page:not([hidden]) :is(.wearable-creator, .costumer-page)),
     &:has(.worldmap, > header.expanded) {
       grid-template-rows: auto 0 minmax(0, 1fr);
 

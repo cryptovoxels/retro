@@ -3,6 +3,14 @@ import { invalidateUrl } from '../helpers/cached-fetch'
 import { app } from '../state'
 import { PanelType } from '../components/panel'
 
+const parts: Record<string, string> = { spine: 'Waist', spine1: 'Torso', spine2: 'Chest', headtop_end: 'Top of head', upleg: 'thigh', leg: 'shin', toebase: 'toes', toe_end: 'toe tip' }
+
+export function part(bone: string) {
+  const side = bone.match(/^(left|right)/)?.[0] || ''
+  const name = bone.slice(side.length)
+  return (side ? side[0].toUpperCase() + side.slice(1) + ' ' : '') + (parts[name] || (side ? name : name.charAt(0).toUpperCase() + name.slice(1)))
+}
+
 export async function downloadVrm(costume?: Costume | null) {
   if (!costume) return
   try {

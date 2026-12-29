@@ -32,14 +32,16 @@ export function pendingTx(url: string) {
   }
 }
 
-async function confirm(url: string, send: () => Promise<ethers.ContractTransactionResponse>) {
+async function confirm(url: string, chainid: number, progress: ((status: string) => void) | undefined, send: () => Promise<ethers.ContractTransactionResponse>) {
   let hash = pendingTx(url)
   if (!hash) {
     // Check storage before asking the wallet. A reload must not send another transaction.
     localStorage.setItem(url, '')
+    progress?.('Waiting for your wallet...')
     const tx = await send()
     hash = tx.hash
     localStorage.setItem(url, hash)
+    progress?.(`Waiting for ${collectionChains[chainid].name} confirmation...`)
     try {
       await tx.wait()
     } catch (e: any) {
@@ -53,22 +55,23 @@ async function confirm(url: string, send: () => Promise<ethers.ContractTransacti
     }
   }
 
+  progress?.('Syncing with Voxels...')
   const r = await fetch(url, fetchOptions(undefined, JSON.stringify({ tx: hash }))).then((x) => x.json())
   if (r.success || r.reverted) localStorage.removeItem(url)
   if (!r.success) throw new Error(r.message || 'Could not sync transaction')
   return r
 }
 
-export function deployCollection({ id, name, chainid }: { id: number; name: string; chainid: number }) {
-  return confirm(`/api/collections/${id}/deployed`, async () => {
+export function deployCollection({ id, name, chainid }: { id: number; name: string; chainid: number }, progress?: (status: string) => void) {
+  return confirm(`/api/collections/${id}/deployed`, chainid, progress, async () => {
     const signer = await walletSigner(chainid)
     const factory = new ethers.Contract(collectionChains[chainid].factory, FACTORY_ABI.abi, signer)
     return factory.launchCollection(id, name)
   })
 }
 
-export function mintWearable({ address, chainid }: { address: string; chainid: number }, id: string, quantity: number) {
-  return confirm(`/api/wearables/${id}/minted`, async () => {
+export function mintWearable({ address, chainid }: { address: string; chainid: number }, id: string, quantity: number, progress?: (status: string) => void) {
+  return confirm(`/api/wearables/${id}/minted`, chainid, progress, async () => {
     if (!validEditions(quantity)) throw new Error(`Enter a whole number from 1 to ${maxEditions.toLocaleString()}`)
     const signer = await walletSigner(chainid)
     const contract = new ethers.Contract(address, COLLECTIBLE_ABI.abi, signer)

@@ -12,7 +12,7 @@ import { debounce, isEqual, sortBy } from 'lodash'
 import { Editor } from './editor'
 import { PanelType } from '../../src/components/panel'
 import { route } from 'preact-router'
-import { clearCostumes, downloadVrm, fetchParams, pending, saveCostume, setupGizmos, setupScene, wearCostume } from './utils'
+import { clearCostumes, downloadVrm, fetchParams, part, pending, saveCostume, setupGizmos, setupScene, wearCostume } from './utils'
 import cachedFetch from '../helpers/cached-fetch'
 import { Wearable } from './wearable'
 import Redirect from '../../src/components/redirect'
@@ -37,7 +37,6 @@ interface State {
   avatarCostumeId?: number
   ctxMenu: { id: number; x: number; y: number } | null
   navOpen: boolean
-  bonePicker: boolean
   unowned: string[]
 }
 
@@ -56,7 +55,6 @@ export default class Costumer extends Component<Props, State> {
     loading: true,
     ctxMenu: null,
     navOpen: true,
-    bonePicker: false,
     unowned: [],
   }
 
@@ -364,27 +362,13 @@ export default class Costumer extends Component<Props, State> {
 
   closeCtxMenu = () => this.setState({ ctxMenu: null })
 
-  ctxRename = async () => {
-    const { ctxMenu, costumes } = this.state
-    if (!ctxMenu) return
+  rename = async (id: number) => {
     this.closeCtxMenu()
-    const c = costumes?.find((x) => x.id === ctxMenu.id)
+    const c = this.state.costumes?.find((x) => x.id === id)
     if (!c) return
     const name = prompt('Rename costume', c.name ?? '')
-    if (!name) return
+    if (!name || name === c.name) return
     this.editCostume({ ...c, name })
-    await this.flush()
-  }
-
-  setName = async (name: string) => {
-    if (!this.costume) {
-      app.showSnackbar("Can't set name on when no costume is selected", PanelType.Warning, 5000)
-      return
-    }
-    const costume = { ...this.costume }
-    costume.name = name
-
-    this.editCostume(costume)
     await this.flush()
   }
 
@@ -518,7 +502,10 @@ export default class Costumer extends Component<Props, State> {
               New
             </button>
             <button type="button" disabled={!this.costume || worn || this.state.unowned.length > 0} onClick={pending(this.setActive)}>
-              Wear
+              {worn ? 'Wearing' : 'Wear'}
+            </button>
+            <button type="button" aria-expanded={this.state.navOpen} onClick={() => this.setState({ navOpen: !this.state.navOpen })}>
+              {this.state.navOpen ? 'Hide list' : 'Show list'}
             </button>
           </div>
           <ul>
@@ -532,7 +519,7 @@ export default class Costumer extends Component<Props, State> {
                   }}
                 >
                   {c.name || `costume#${c.id}`}
-                  {this.state.avatarCostumeId === c.id ? ' *' : ''}
+                  {this.state.avatarCostumeId === c.id && <small>wearing</small>}
                 </a>
               </li>
             ))}
@@ -550,7 +537,7 @@ export default class Costumer extends Component<Props, State> {
                 }}
                 onClick={(e) => e.stopPropagation()}
               >
-                <li onClick={this.ctxRename}>Rename</li>
+                <li onClick={() => this.rename(ctxMenu.id)}>Rename</li>
                 <li
                   onClick={() => {
                     this.closeCtxMenu()
@@ -589,11 +576,14 @@ export default class Costumer extends Component<Props, State> {
         </nav>
 
         <article>
-          <button class="hamburger" type="button" onClick={() => this.setState({ navOpen: !this.state.navOpen })}>
-            ☰
-          </button>
-
-          <h1>{this.costume?.name}</h1>
+          <h1>
+            {this.costume?.name}{' '}
+            {this.costume && (
+              <button type="button" onClick={() => this.rename(this.costume!.id)}>
+                Rename
+              </button>
+            )}
+          </h1>
 
           <figure>
             <div id="gizmos" class={this.state.attachmentIdx !== null ? 'active' : 'inactive'}>
@@ -615,25 +605,23 @@ export default class Costumer extends Component<Props, State> {
 
         <aside>
           <div class="add-wearable">
-            <button type="button" disabled={attachments.length >= costumeLimit} onClick={() => this.setState({ bonePicker: !this.state.bonePicker })}>
-              + add wearable
-            </button>{' '}
+            <select
+              aria-label="Add wearable to"
+              disabled={!this.costume || attachments.length >= costumeLimit}
+              onChange={(e) => {
+                const bone = e.currentTarget.value
+                e.currentTarget.value = ''
+                if (bone) this.addAttachmentForBone(bone)
+              }}
+            >
+              <option value="">+ Add wearable to...</option>
+              {BoneNames.filter((b) => !b.includes('index')).map((b) => (
+                <option key={b} value={b}>
+                  {part(b)}
+                </option>
+              ))}
+            </select>{' '}
             <a href="/wearables/new">Create wearable</a>
-            {this.state.bonePicker && (
-              <ul class="bone-list">
-                {BoneNames.filter((b) => !b.includes('index')).map((b) => (
-                  <li
-                    key={b}
-                    onClick={() => {
-                      this.setState({ bonePicker: false })
-                      void this.addAttachmentForBone(b)
-                    }}
-                  >
-                    {b}
-                  </li>
-                ))}
-              </ul>
-            )}
           </div>
 
           {this.state.unowned.length > 0 && (
@@ -645,17 +633,14 @@ export default class Costumer extends Component<Props, State> {
             </p>
           )}
 
-          <button type="button" disabled={!this.costume} onClick={pending(() => downloadVrm(this.costume))}>
-            Download VRM
-          </button>
           <div class="wearables">
             {attachments.map((a, idx) => {
               const selected = idx == this.state.attachmentIdx
               return (
-                <div key={`${a.wid}-${idx}`} class={selected ? 'attachment selected' : 'attachment'} onClick={() => this.setState({ attachmentIdx: idx })}>
+                <button type="button" key={`${a.wid}-${idx}`} class="attachment" aria-pressed={selected} onClick={() => this.setState({ attachmentIdx: idx })}>
                   {a.wid ? <WearableIcon id={a.wid} title={a.wearable?.name ?? a.wid} /> : null}
-                  <cite class="bone">{a.bone}</cite>
-                </div>
+                  <cite class="bone">{part(a.bone)}</cite>
+                </button>
               )
             })}
           </div>
@@ -672,6 +657,9 @@ export default class Costumer extends Component<Props, State> {
                 <WearableSelector attachment={attachments[this.state.attachmentIdx]} bone={attachments[this.state.attachmentIdx].bone} onPick={(a) => this.updateAttachment(this.state.attachmentIdx!, a)} />,
               ]
             : null}
+          <button type="button" disabled={!this.costume} onClick={pending(() => downloadVrm(this.costume))}>
+            Download VRM
+          </button>
         </aside>
       </section>
     )
