@@ -1,39 +1,51 @@
-import { defaultColors } from '../../../common/content/blocks'
+import type { VoxData } from '../../../common/vox-import/vox-reader'
+import { applyBuffers, VOX_SCALE } from '../../../common/vox-import/utils'
+import { runCompute } from '../../mono-pool'
+
+const parts = new Map<string, Promise<VoxData>>()
 
 // The two ends are relative to the player. Only the owner's camera has a live screen.
 export default class Stick {
   root: BABYLON.TransformNode
-  head: BABYLON.Mesh
-  private pole: BABYLON.Mesh
+  head: BABYLON.TransformNode
+  private pole: BABYLON.TransformNode
   private tip = BABYLON.Vector3.Zero()
 
   constructor(scene: BABYLON.Scene) {
     this.root = new BABYLON.TransformNode('womp-stick', scene)
     const mat = new BABYLON.StandardMaterial('womp-stick', scene)
+    mat.specularColor.set(0, 0, 0)
     mat.freeze()
-    const box = (width: number, height: number, depth: number, color: number) => {
-      const faceColors = Array(6).fill(BABYLON.Color4.FromHexString(defaultColors[color] + 'ff'))
-      const mesh = BABYLON.MeshBuilder.CreateBox('womp-stick', { width, height, depth, faceColors }, scene)
-      mesh.parent = this.root
+    const part = (name: string, width: number, height: number, depth: number, scale: number, base: number) => {
+      const mount = new BABYLON.TransformNode('womp-' + name, scene)
+      mount.parent = this.root
+      const mesh = BABYLON.MeshBuilder.CreateBox(mount.name, { width, height, depth, faceColors: Array(6).fill(new BABYLON.Color4(0.16, 0.16, 0.26, 1)) }, scene)
+      mesh.parent = mount
       mesh.material = mat
       mesh.isPickable = false
-      return mesh
+      if (!parts.has(name)) {
+        const url = `${process.env.ASSET_PATH}/models/womp-${name}.vox`
+        parts.set(
+          name,
+          runCompute((w) => w.loadVox({ url, flipX: false, megavox: true, timeoutMs: 5000 })),
+        )
+      }
+      // Keep the simple shape while loading, or if the asset is unavailable.
+      parts
+        .get(name)!
+        .then(({ positions, colors, indices }) => {
+          if (mesh.isDisposed()) return
+          mesh.geometry?.releaseForMesh(mesh, true)
+          applyBuffers(mesh, scene.getEngine(), positions, colors, indices)
+          mesh.scaling.set(scale, scale, name === 'pole' ? 0.5 : scale)
+          mesh.position.y = -base * scale * VOX_SCALE
+        })
+        .catch(() => parts.delete(name))
+      return mount
     }
-    this.pole = box(0.025, 0.025, 1, 1)
-    box(0.05, 0.05, 0.22, 5).position.z = 0.04
-    this.head = box(0.4, 0.4, 0.07, 2)
-    const shutter = box(0.075, 0.025, 0.045, 3)
-    shutter.parent = this.head
-    shutter.position.set(0.12, 0.21, 0)
-    const stripe = box(0.41, 0.03, 0.075, 5)
-    stripe.parent = this.head
-    stripe.position.y = -0.194
-    const lens = box(0.16, 0.16, 0.04, 5)
-    lens.parent = this.head
-    lens.position.z = 0.05
-    const glass = box(0.11, 0.11, 0.02, 2)
-    glass.parent = this.head
-    glass.position.z = 0.08
+    this.pole = part('pole', 0.025, 0.025, 1, 0.25, 5)
+    part('grip', 0.06, 0.06, 0.24, 0.25, 18)
+    this.head = part('phone', 0.38, 0.575, 0.036, 0.45, 39)
   }
 
   place(p: number[], origin: BABYLON.Vector3) {
@@ -43,6 +55,6 @@ export default class Stick {
     const length = BABYLON.Vector3.Distance(this.root.position, this.tip)
     this.pole.scaling.z = length
     this.pole.position.z = length / 2
-    this.head.position.set(0, 0.18, length)
+    this.head.position.set(0, 0.324, length)
   }
 }

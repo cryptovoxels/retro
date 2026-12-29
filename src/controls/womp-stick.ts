@@ -43,9 +43,9 @@ export default class WompStick extends Stick {
       }
       return visible
     }
-    const screen = BABYLON.MeshBuilder.CreatePlane('womp-preview', { size: 0.365 }, scene)
+    const screen = BABYLON.MeshBuilder.CreatePlane('womp-preview', { size: 0.324 }, scene)
     screen.parent = this.head
-    screen.position.z = -0.036
+    screen.position.z = -0.019
     screen.isPickable = false
     const mat = new BABYLON.StandardMaterial('womp-preview', scene)
     mat.emissiveTexture = this.preview
