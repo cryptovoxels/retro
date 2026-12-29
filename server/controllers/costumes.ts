@@ -2,11 +2,13 @@ import { Express } from 'express'
 import { PassportStatic } from 'passport'
 import { boneName, Costume } from '../../common/messages/costumes'
 import cache from '../cache'
+import LooksController from './looks'
 import { createRequestHandlerForQuery } from '../lib/query-helpers'
 import { Db } from '../pg'
 import { VoxelsUser } from '../user'
 
 export default function CostumesController(db: Db, passport: PassportStatic, app: Express) {
+  LooksController(db, passport, app)
   // Costumes
   app.get(
     '/api/avatars/:wallet/costumes',

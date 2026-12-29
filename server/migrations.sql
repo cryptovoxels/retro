@@ -480,3 +480,13 @@ SELECT apply_migration('island-english-names', $$
   UPDATE islands SET other_name = 'Chongqing' WHERE name = U&'\91CD\5E86';
   UPDATE islands SET other_name = 'Osaka' WHERE name = U&'\5927\962A\5E02';
 $$);
+
+SELECT apply_migration('costume-listings', $$
+  CREATE TABLE costume_listings (
+    hash text PRIMARY KEY, costume_id integer NOT NULL, seller text NOT NULL,
+    listing jsonb NOT NULL, expires timestamptz NOT NULL, closed boolean NOT NULL DEFAULT false
+  );
+  CREATE UNIQUE INDEX costume_live ON costume_listings (costume_id) WHERE NOT closed;
+  ALTER TABLE costumes ADD COLUMN look_hash text;
+  CREATE UNIQUE INDEX costume_saved ON costumes (lower(wallet), look_hash) WHERE look_hash IS NOT NULL;
+$$);

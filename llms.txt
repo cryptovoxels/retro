@@ -6,7 +6,7 @@ Visit https://www.voxels.com/play to walk around. Browse without an account at h
 
 ## Voxels public read API
 
-89 routes on https://www.voxels.com, covering parcels, womps, avatars, collectibles, collections, wearables, islands, spaces, events, search, ghosts, chat, account. Most are unauthenticated GET. Handlers answer {"success": true, "<field>": ...}, where the field is plural for a list and singular for one record, and {"success": false} when the lookup misses.
+91 routes on https://www.voxels.com, covering parcels, womps, avatars, collectibles, collections, wearables, islands, spaces, events, search, ghosts, chat, account. Most are unauthenticated GET. Handlers answer {"success": true, "<field>": ...}, where the field is plural for a list and singular for one record, and {"success": false} when the lookup misses.
 
 ## docs
 
@@ -109,7 +109,7 @@ Full reference: [Markdown](https://www.voxels.com/API.md),
 
 - [parcels](https://www.voxels.com/api/parcels.json): 23 routes. Land. Bounds, owners, sales, and the build with its voxels and features.
 - [womps](https://www.voxels.com/api/womps.json): 6 routes. Photographs taken in world, with their captions, coordinates and pictures.
-- [avatars](https://www.voxels.com/api/avatars/search): 15 routes. Citizens: names, wallets, home parcel and the costume they are wearing.
+- [avatars](https://www.voxels.com/api/avatars/search): 17 routes. Citizens: names, wallets, home parcel and the costume they are wearing.
 - [collectibles](https://www.voxels.com/api/collectibles.json): 3 routes. Minted wearables, including the MagicaVoxel model behind one.
 - [collections](https://www.voxels.com/api/collections): 9 routes. Wearable collections and the wearables inside them.
 - [wearables](https://www.voxels.com/api/assets/upload): 9 routes. Wearables by id or by contract, and their models.

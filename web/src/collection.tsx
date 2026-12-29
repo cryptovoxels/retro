@@ -1,3 +1,4 @@
+import { LookLinks } from './looks'
 import { Component } from 'preact'
 import UploadButton from './components/upload-button'
 import { app } from './state'
@@ -150,6 +151,7 @@ export default class CollectionPage extends Component<Props, State> {
       <section>
         <article>
           <h1>{c.name}</h1>
+          {c.chainid === 137 && <LookLinks query={'collection=' + c.id} title="Looks for sale" />}
           {c.description && <p>{c.description}</p>}
           {deployed ? (
             <p>

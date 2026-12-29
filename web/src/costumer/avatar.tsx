@@ -8,6 +8,7 @@ interface Props {
   scene: BABYLON.Scene
   dance?: string
   headshot?: boolean
+  preview?: boolean
   onReady?: (mesh: BABYLON.Mesh) => void
   onError?: () => void
 }
@@ -90,7 +91,7 @@ export default class Avatar extends Component<Props, State> {
           hips.getTransformNode()?.rotate(BABYLON.Axis.Y, Math.PI)
 
           bones.forEach((b) => {
-            if (this.props.onReady) return
+            if (this.props.onReady || this.props.preview) return
             const m = BABYLON.MeshBuilder.CreateDisc(`bonesphere:${b.name}`, { radius: 0.07, tessellation: 28 }, scene)
             this.boneMeshes.push(m)
             m.id = 'bonesphere'

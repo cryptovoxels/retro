@@ -1,3 +1,4 @@
+import { LookLinks } from '../../looks'
 import * as ethers from 'ethers'
 import { useEffect, useState } from 'preact/hooks'
 import { format } from 'timeago.js'
@@ -80,6 +81,7 @@ export default function Profile(props: Props) {
             )}
           </hgroup>
         )}
+        {avatar?.costume_id && <LookLinks query={'worn=' + avatar.costume_id} title="Shop this look" />}
         {avatar?.description && <p>{avatar.description}</p>}
 
         <dl class="profile-properties">

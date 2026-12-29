@@ -200,6 +200,7 @@ export default function ForSale(_props: { path?: string }) {
             <header class="for-sale-head">
               <div>
                 <h2>Shop</h2>
+                <a href="/shop/looks">Shop looks</a>
                 <p>
                   {loading ? 'loading listings...' : `${allItems.length} listings`}
                   {data && data.floor ? ` - floor ${fmt(data.floor)}` : ''}

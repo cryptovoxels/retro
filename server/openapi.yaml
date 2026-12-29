@@ -1375,6 +1375,62 @@ paths:
                           type: string
                           example: ugc://avatars/woody.vrm
 
+  /api/looks:
+    get:
+      operationId: listLooks
+      tags: [avatars]
+      summary: Browse full costume listings on Polygon
+      description: Returns up to 50 current listings, newest first. Open a listing to check its live inventory.
+      parameters:
+        - { name: wid, in: query, schema: { type: string, format: uuid } }
+        - { name: collection, in: query, schema: { type: integer } }
+        - { name: costume, in: query, schema: { type: integer } }
+        - { name: worn, in: query, schema: { type: integer }, description: Source or saved costume id }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0 } }
+      responses:
+        '200':
+          description: Look summaries with order hash, name, collection label, piece count and unit price in wei
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  looks:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        hash: { type: string }
+                        name: { type: string }
+                        label: { type: string }
+                        pieces: { type: integer }
+                        price: { type: string }
+  /api/looks/{hash}:
+    get:
+      operationId: getLook
+      tags: [avatars]
+      summary: Get the saved fit and availability of a costume listing
+      parameters:
+        - { name: hash, in: path, required: true, schema: { type: string } }
+        - { name: wallet, in: query, schema: { type: string }, description: Polygon wallet to check for matching pieces }
+      responses:
+        '200':
+          description: Fixed listing terms, fitted costume, live stock and optional ownership count
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  listing: { type: object }
+                  remaining: { type: integer }
+                  closed: { type: boolean }
+                  owned: { type: integer }
+        '400':
+          description: Unknown listing
+        '503':
+          description: Could not verify availability
   /api/costumes/{id}:
     get:
       operationId: getCostume
