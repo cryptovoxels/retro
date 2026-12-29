@@ -60,10 +60,10 @@ export default class BuildTray {
       if (row === 0) index = 26 + Math.min(tabs.length - 1, Math.floor(uv.x * tabs.length))
       else if (row >= 4) {
         if (this.tab === 'my NFTs') index = col < 2 ? prev : col < 4 ? prev + 1 : col < 6 ? 24 : 25
-        else index = col < 4 ? 24 : 25
+        else index = col >= 4 ? 25 : this.painting ? -1 : 24
       } else if (this.tab === 'blocks') index = (row - 1) * 8 + col
       else if (this.tab === 'my NFTs') index = this.status ? -1 : (uv.y > 0.5 ? 0 : 4) + (col >> 1)
-      else if (this.painting && row === 3) index = this.tag ? prev + 2 : -1
+      else if (this.painting) index = row === 3 && this.tag ? prev + 2 : -1
       else index = 24
     }
     if (this.hover !== index || this.dirty) {
@@ -175,7 +175,7 @@ export default class BuildTray {
       else if (this.page === 0 || this.page + 1 === pages) ctx.fillText(`${this.page + 1} / ${pages}`, this.page ? 384 : 128, 590, 220)
     }
     const ready = this.active && (!gallery || !!this.selected)
-    button(ready ? 'release grip' : gallery ? 'pick art' : 'build', 24, gallery ? 512 : 0, 512, gallery ? 256 : 512, ready)
+    if (!this.painting) button(ready ? 'release grip' : gallery ? 'pick art' : 'build', 24, gallery ? 512 : 0, 512, gallery ? 256 : 512, ready)
     button('exit build', 25, gallery ? 768 : 512, 512, gallery ? 256 : 512)
     if (this.tab !== 'blocks') {
       ctx.fillStyle = white

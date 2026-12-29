@@ -360,6 +360,32 @@ function startMop() {
   return { strokes, feature }
 }
 
+it.each(['mop', 'roller'])('equips the %s on click and waits for a fresh trigger press to paint', (tool) => {
+  startMop()
+  build.tray.tab = 'blocks'
+  build.menu(true)
+  hand.set(0.2, 1.1, 0.25)
+  target.copyFrom(build.tray.mesh.position).addInPlaceFromFloats(tool === 'mop' ? 0.104 : 0.208, 0.13, 0)
+  pressure = 1
+  build.trigger(true)
+  expect(build.tray.tab).toBe(tool)
+  expect(build.tray.mesh.isEnabled()).toBe(false)
+  hand.set(0, 1.5, 1.88)
+  target.set(0, 1.5, 2)
+  build.tick()
+  expect((build as any).mop.marked).toBe(false)
+  pressure = 0
+  build.tick()
+  pressure = 1
+  build.tick()
+  expect((build as any).mop.marked).toBe(true)
+  build.menu(true)
+  hand.set(0.2, 1.1, 0.25)
+  target.copyFrom(build.tray.mesh.position).addInPlaceFromFloats(-0.13, -0.13, 0)
+  build.trigger(true)
+  expect(build.tray.mesh.isEnabled()).toBe(true)
+})
+
 it('writes only on contact, keeps ink running after lift and restores the controller', () => {
   const { strokes } = startMop()
   pressure = 1
