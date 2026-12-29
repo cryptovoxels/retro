@@ -197,7 +197,7 @@ function Creator({ wallet, collection }: { wallet: string; collection: number })
                 {ready && thumb && <VoxelImage key={thumb.src} {...thumb} />}
                 <span>
                   <strong>Drop a .vox file</strong>
-                  {file && <small>{file.name}</small>}
+                  {file ? <small>{file.name}</small> : <small>One model, up to 10 MB. Width + height + depth must total 96 or less.</small>}
                 </span>
                 <input
                   type="file"

@@ -1,4 +1,5 @@
-import type { Costume } from '../../../common/messages/costumes'
+import { studioLight } from '../helpers/scenes'
+import type { Costume, Fit } from '../../../common/messages/costumes'
 import { invalidateUrl } from '../helpers/cached-fetch'
 import { app } from '../state'
 import { PanelType } from '../components/panel'
@@ -9,6 +10,19 @@ export function part(bone: string) {
   const side = bone.match(/^(left|right)/)?.[0] || ''
   const name = bone.slice(side.length)
   return (side ? side[0].toUpperCase() + side.slice(1) + ' ' : '') + (parts[name] || (side ? name : name.charAt(0).toUpperCase() + name.slice(1)))
+}
+
+export function mirrorFit(fit: Fit, from: BABYLON.Bone, to: BABYLON.Bone): Fit {
+  // Reflect in the rig's bind pose. The two limbs have slightly different joint angles.
+  const flip = BABYLON.Matrix.Scaling(-1, 1, 1)
+  const across = BABYLON.Matrix.Invert(from.getAbsoluteInverseBindMatrix()).multiply(flip).multiply(to.getAbsoluteInverseBindMatrix())
+  const [x, y, z] = fit.rotation.map(BABYLON.Tools.ToRadians)
+  const rotation = flip.multiply(BABYLON.Matrix.RotationYawPitchRoll(y, x, z)).multiply(across)
+  return {
+    position: BABYLON.Vector3.TransformCoordinates(BABYLON.Vector3.FromArray(fit.position), across).asArray(),
+    rotation: BABYLON.Quaternion.FromRotationMatrix(rotation).toEulerAngles().asArray().map(BABYLON.Tools.ToDegrees),
+    scaling: [-fit.scaling[0], fit.scaling[1], fit.scaling[2]],
+  }
 }
 
 export async function downloadVrm(costume?: Costume | null) {
@@ -133,58 +147,6 @@ export function setupGizmos(scene: BABYLON.Scene, onDragEnd: () => void) {
   return gizmoManager
 }
 
-export function createRingLight(scene: BABYLON.Scene, camera: BABYLON.Camera) {
-  const ring = new BABYLON.TransformNode('ring', scene)
-  ring.setParent(camera)
-  ring.position.z = -5
-
-  const red = new BABYLON.PointLight('redLight', new BABYLON.Vector3(0, 10, 0), scene)
-  red.diffuse = blackbody(2700)
-  red.specular = blackbody(3500)
-  red.parent = ring
-
-  const green = new BABYLON.PointLight('greenLight', new BABYLON.Vector3(8.66, -5, 0), scene)
-  green.diffuse = blackbody(2500)
-  green.specular.set(0, 0, 0)
-  green.intensity = 0.2
-  green.parent = ring
-
-  const blue = new BABYLON.PointLight('blueLight', new BABYLON.Vector3(-8.66, -5, 0), scene)
-  blue.diffuse = blackbody(3000)
-  blue.specular.set(0, 0, 0)
-  blue.intensity = 0.2
-  blue.parent = ring
-
-  // Animate the ring
-  const anim = new BABYLON.Animation('lightRing', 'rotation.z', 30, BABYLON.Animation.ANIMATIONTYPE_FLOAT, BABYLON.Animation.ANIMATIONLOOPMODE_CYCLE)
-
-  const keys = [
-    { frame: 0, value: 0 },
-    { frame: 300, value: 2 * Math.PI },
-  ]
-
-  anim.setKeys(keys)
-  ring.animations = [anim]
-
-  scene.beginAnimation(ring, 0, 300, true)
-}
-
-export const blackbody = (kelvin: number) => {
-  const t = kelvin / 100
-  let r = 255
-  let g = 255
-  let b = 255
-  if (t > 66) {
-    r = 329.698727446 * (t - 60) ** -0.1332047592
-    g = 288.1221695283 * (t - 60) ** -0.0755148492
-  } else {
-    g = 99.4708025861 * Math.log(t) - 161.1195681661
-    b = t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307
-  }
-  const byte = (n: number) => Math.max(0, Math.min(255, Math.round(n)))
-  return BABYLON.Color3.FromInts(byte(r), byte(g), byte(b))
-}
-
 export function setupScene(canvas: HTMLCanvasElement, engine: BABYLON.Engine, onClick: 'studio' | ((mesh: BABYLON.AbstractMesh | undefined) => void)): BABYLON.Scene {
   const scene = new BABYLON.Scene(engine)
   scene.clearColor = new BABYLON.Color4(0, 0.6, 0.8, 1)
@@ -228,8 +190,9 @@ export function setupScene(canvas: HTMLCanvasElement, engine: BABYLON.Engine, on
     )
   }
 
-  // Camera
-  const camera = new BABYLON.ArcRotateCamera('Camera', -1.2, 1, 2.8, new BABYLON.Vector3(0, 1, 0), scene)
+  // The idle animation faces the opposite direction from the editor rig.
+  const front = onClick === 'studio' ? 1 : -1
+  const camera = new BABYLON.ArcRotateCamera('Camera', (front * Math.PI) / 2, 1.45, 2.8, new BABYLON.Vector3(0, 1, 0), scene)
   camera.attachControl(canvas, true)
   camera.lowerRadiusLimit = 0.5
   camera.upperRadiusLimit = 8
@@ -239,13 +202,8 @@ export function setupScene(canvas: HTMLCanvasElement, engine: BABYLON.Engine, on
   camera.inertialRadiusOffset = 0
   camera.minZ = 0.003
 
-  if (onClick !== 'studio') {
-    createRingLight(scene, camera)
-  } else {
-    // Neutral light keeps the uploaded palette visible while fitting.
-    const light = new BABYLON.HemisphericLight('studio', new BABYLON.Vector3(0.4, 1, -0.5), scene)
-    light.groundColor = light.diffuse.scale(0.45)
-    light.specular.setAll(0)
+  studioLight(scene, front)
+  if (onClick === 'studio') {
     const bg = BABYLON.Color3.FromHexString(getComputedStyle(canvas).getPropertyValue('--hover').trim())
     scene.clearColor = BABYLON.Color4.FromColor3(bg)
   }

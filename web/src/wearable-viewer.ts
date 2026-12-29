@@ -1,110 +1,82 @@
 import { createEngine } from '../../common/helpers/utils'
-import { isSafari } from '../../common/helpers/detector'
-import { createWearableScene } from './helpers/scenes'
+import { studioLight } from './helpers/scenes'
 import voxImport from '../../common/vox-import/sync-vox-import'
-
-import { loadWearableVox } from './helpers/wearable-helpers'
-import { matchRight } from 'fp-ts/lib/ReadonlyNonEmptyArray'
 
 export class WearableViewer {
   private readonly canvas: HTMLCanvasElement
   private engine?: BABYLON.Engine
   private scene?: BABYLON.Scene
 
+  private camera?: BABYLON.ArcRotateCamera
+  private ready?: Promise<void>
+  private request = 0
   private mesh?: BABYLON.Mesh
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
   }
 
-  resizeHandler = () => this.scene?.getEngine().resize()
+  private resize = new ResizeObserver(() => {
+    this.engine?.resize()
+    this.frame()
+  })
 
-  dispose() {
-    window.removeEventListener('resize', this.resizeHandler.bind(this))
-    this.scene?.dispose()
-    this.scene?.getEngine().dispose()
+  private frame() {
+    if (!this.camera || !this.mesh || !this.canvas.clientWidth) return
+    const camera = this.camera
+    const half = this.mesh.getBoundingInfo().boundingBox.extendSizeWorld
+    const aspect = this.canvas.clientHeight / this.canvas.clientWidth
+    const radius = half.z + (1.2 * Math.max(half.y, half.x * aspect)) / Math.tan(camera.fov / 2)
+    camera.lowerRadiusLimit = radius / 3
+    camera.upperRadiusLimit = radius * 3
+    camera.radius = radius
   }
 
-  async createScene() {
+  dispose() {
+    this.request = -1
+    this.resize.disconnect()
+    this.scene?.dispose()
+    this.engine?.dispose()
+  }
+
+  private async createScene() {
     this.engine = await createEngine(this.canvas, { audioEngine: true })
+    if (this.request < 0) return this.engine.dispose()
     this.scene = new BABYLON.Scene(this.engine)
     this.scene.clearColor.set(0.6, 0.6, 0.6, 1)
-    window.addEventListener('resize', () => this.engine?.resize(), { passive: true })
-
-    const camera = new BABYLON.ArcRotateCamera('wearable-camera', -Math.PI / 2, Math.PI / 3, 3, new BABYLON.Vector3(0, 0, 0), this.scene!)
-    camera.useAutoRotationBehavior = true
+    this.resize.observe(this.canvas)
+    const camera = new BABYLON.ArcRotateCamera('wearable-camera', Math.PI / 2, Math.PI / 2, 3, BABYLON.Vector3.Zero(), this.scene)
+    this.camera = camera
     camera.attachControl(this.canvas, true)
-    camera.upperBetaLimit = Math.PI * 0.4
-    camera.lowerRadiusLimit = 2
-    camera.upperRadiusLimit = 10
+    camera.panningSensibility = 0
     camera.minZ = 0.01
-
-    // Add fog
-    this.scene!.fogEnabled = true
-    this.scene!.fogMode = BABYLON.Scene.FOGMODE_EXP2
-    this.scene!.fogColor = new BABYLON.Color3(0.6, 0.6, 0.6)
-    this.scene!.fogStart = 22
-    this.scene!.fogEnd = 50
-
-    const ground = BABYLON.MeshBuilder.CreateGround('ground', { width: 32, height: 32 }, this.scene!)
-    const m = new BABYLON.StandardMaterial('ground', this.scene!)
-    m.diffuseColor = new BABYLON.Color3(0.7, 0.7, 0.7)
-    m.specularColor.set(0.3, 0.3, 0.3)
-    m.specularPower = 1000
-
-    const t = new BABYLON.Texture('/textures/grid.png', this.scene!)
-    t.uScale = 64
-    t.vScale = 64
-    m.diffuseTexture = t
-    ground.material = m
-
-    const light = new BABYLON.HemisphericLight('light1', new BABYLON.Vector3(0, 1, 0), this.scene!)
-    light.intensity = 0.5
-
-    const sun = new BABYLON.SpotLight('sun', new BABYLON.Vector3(-1, -1, 1), new BABYLON.Vector3(0, -1, 0), Math.PI / 2, 30, this.scene!)
-    sun.intensity = 1.0
-    // sun.direction = new BABYLON.Vector3(0, -1, 0)
-    sun.position = new BABYLON.Vector3(1, 5, 1)
-    sun.setDirectionToTarget(new BABYLON.Vector3(0, 0, 0))
-    // sun.radius = 10
-    // sun.angle = Math.PI / 2
-    // sun.exponent = 30
-
-    this.scene!.ambientColor = new BABYLON.Color3(1, 1, 1) // full white ambient
-
-    const avatar = await BABYLON.SceneLoader.ImportMeshAsync(null, '/models/', 'avatar.glb', this.scene!)
-    const avatarMesh = avatar.meshes[0] as BABYLON.Mesh
-    avatarMesh.position.set(-1, 0, 1)
-    avatarMesh.scaling.set(1, 1, 1)
-    avatarMesh.rotation.set(0, 0, 0)
-    avatarMesh.visibility = 0.5
-    // avatarMesh.attachToBone(mesh, avatarMesh)
+    studioLight(this.scene)
 
     this.engine.runRenderLoop(() => this.scene?.render())
   }
+
   async loadURL(url: string) {
-    if (!this.canvas) {
-      alert('No canvas')
-      return
-    }
-
-    if (!this.scene) {
-      await this.createScene()
-    }
-
-    this.mesh?.dispose()
-
+    if (this.request < 0) return
+    const request = ++this.request
+    await (this.ready ??= this.createScene())
+    if (request !== this.request) return
     const mesh = await voxImport(url, this.scene!)
-    mesh.scaling.set(1, 1, 1)
-    mesh.rotation.set(0, Math.PI / 4, 0)
+    if (request !== this.request) return mesh.dispose()
+    this.mesh?.dispose(false, true)
+    // Looking down -Z reverses the raw VOX X axis relative to the fitted avatar.
+    mesh.scaling.x = -1
+    mesh.computeWorldMatrix(true)
+    const camera = this.camera!
+    camera.setTarget(mesh.getBoundingInfo().boundingBox.centerWorld, false, true)
+    camera.alpha = Math.PI / 2
+    camera.beta = Math.PI / 2
+    camera.inertialAlphaOffset = camera.inertialBetaOffset = camera.inertialRadiusOffset = 0
 
     const mat = new BABYLON.StandardMaterial('wearable', this.scene!)
-    mat.diffuseColor = new BABYLON.Color3(1, 1, 1)
-    mat.emissiveColor = new BABYLON.Color3(0.2, 0.2, 0.2)
-    mat.specularColor.set(0.3, 0.3, 0.3)
-    mat.specularPower = 1000
+    mat.specularColor.setAll(0)
     mesh.material = mat
 
     this.mesh = mesh
+    this.frame()
   }
 }

@@ -18,7 +18,7 @@ export const createWearableScene = async (canvasOrContext: HTMLCanvasElement | O
   }
   camera.attachControl(canvasOrContext, true)
 
-  createRingLight(scene, camera)
+  studioLight(scene)
 
   scene.setActiveCameraByName('wearable-camera')
 
@@ -101,56 +101,10 @@ export function setupGizmos(scene: BABYLON.Scene, onDragEnd: () => void) {
   return gizmoManager
 }
 
-export function createRingLight(scene: BABYLON.Scene, camera: BABYLON.Camera) {
-  const ring = new BABYLON.TransformNode('ring', scene)
-  ring.setParent(camera)
-  ring.position.z = -5
-
-  const red = new BABYLON.PointLight('redLight', new BABYLON.Vector3(0, 10, 0), scene)
-  red.diffuse = blackbody(2700)
-  red.specular = blackbody(3500)
-  red.parent = ring
-
-  const green = new BABYLON.PointLight('greenLight', new BABYLON.Vector3(8.66, -5, 0), scene)
-  green.diffuse = blackbody(2500)
-  green.specular.set(0, 0, 0)
-  green.intensity = 0.2
-  green.parent = ring
-
-  const blue = new BABYLON.PointLight('blueLight', new BABYLON.Vector3(-8.66, -5, 0), scene)
-  blue.diffuse = blackbody(3000)
-  blue.specular.set(0, 0, 0)
-  blue.intensity = 0.2
-  blue.parent = ring
-
-  // Animate the ring
-  const anim = new BABYLON.Animation('lightRing', 'rotation.z', 30, BABYLON.Animation.ANIMATIONTYPE_FLOAT, BABYLON.Animation.ANIMATIONLOOPMODE_CYCLE)
-
-  const keys = [
-    { frame: 0, value: 0 },
-    { frame: 300, value: 2 * Math.PI },
-  ]
-
-  anim.setKeys(keys)
-  ring.animations = [anim]
-
-  scene.beginAnimation(ring, 0, 300, true)
-}
-
-export const blackbody = (kelvin: number) => {
-  const t = kelvin / 100
-  let r = 255
-  let g = 255
-  let b = 255
-  if (t > 66) {
-    r = 329.698727446 * (t - 60) ** -0.1332047592
-    g = 288.1221695283 * (t - 60) ** -0.0755148492
-  } else {
-    g = 99.4708025861 * Math.log(t) - 161.1195681661
-    b = t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307
-  }
-  const byte = (n: number) => Math.max(0, Math.min(255, Math.round(n)))
-  return BABYLON.Color3.FromInts(byte(r), byte(g), byte(b))
+export function studioLight(scene: BABYLON.Scene, front = 1) {
+  const light = new BABYLON.HemisphericLight('studio', new BABYLON.Vector3(0.4, 1, front * 0.65), scene)
+  light.groundColor = light.diffuse.scale(0.55)
+  light.specular.setAll(0)
 }
 
 export function setupScene(canvas: HTMLCanvasElement, engine: BABYLON.Engine, onClick?: (mesh: BABYLON.AbstractMesh | undefined) => void): BABYLON.Scene {
@@ -207,7 +161,7 @@ export function setupScene(canvas: HTMLCanvasElement, engine: BABYLON.Engine, on
   camera.inertialRadiusOffset = 0
   camera.minZ = 0.003
 
-  createRingLight(scene, camera)
+  studioLight(scene, -1)
 
   const hl = new BABYLON.HighlightLayer('selected', scene, { isStroke: true })
   hl.innerGlow = false
