@@ -5,8 +5,14 @@ import { bakeLightmap } from '../src/monoworker/lightmap'
 import { getBlockId } from '../common/content/blocks'
 import { uploadMedia } from '../common/helpers/upload-media'
 import { watchMop } from '../src/controls/mop-wall'
+import XROverlay from '../src/controls/webxr'
+import { tagSpot } from '../src/monoworker/world'
+import { parcelIndex } from '../common/utils'
 
 vi.mock('../common/helpers/upload-media', () => ({ uploadMedia: vi.fn() }))
+vi.mock('../common/utils', async (load) => ({ ...(await load<object>()), parcelIndex: vi.fn() }))
+vi.mock('../src/mono-pool', () => ({ runGrid: (run: any) => run({ tagSpot }) }))
+vi.mock('../src/init/world-scene', () => ({}))
 
 const floor = getBlockId(0, 0)
 const brick = getBlockId(4, 0)
@@ -56,7 +62,7 @@ beforeEach(() => {
   pressure = 0
   controller = new BABYLON.Mesh('controller', scene)
   const motionController = { rootMesh: controller, getMainComponent: () => ({ value: pressure }), getComponentOfType: () => ({ pressed: !!spread }), pulse: async () => true }
-  const left = { motionController, pointer: { absolutePosition: BABYLON.Vector3.Zero() } }
+  const left = { motionController, pointer: new BABYLON.TransformNode('left', scene) }
   const right = {
     motionController,
     pointer: Object.defineProperty(new BABYLON.TransformNode('pointer', scene), 'absolutePosition', { get: () => new BABYLON.Vector3(spread, 0, 0) }),
@@ -203,6 +209,108 @@ function artwork(type = 'image') {
   return feature
 }
 
+function spots() {
+  const box = { x1: 10, x2: 14, z1: 20, z2: 28, y1: 3 }
+  vi.mocked(parcelIndex).mockResolvedValue({
+    success: true,
+    parcels: [
+      { ...box, id: 1, sandbox: true },
+      { ...box, id: 2, sandbox: true },
+      { ...box, id: 3, owner: '0xABC' },
+      { ...box, id: 4, parcel_users: [{ role: 'contributor', owner: '0xabc' }] },
+      { ...box, id: 5, parcel_users: [{ role: 'excluded', owner: '0xabc' }] },
+      { ...box, id: 6, owner: 'someone else' },
+    ],
+  } as any)
+}
+
+it('cycles through editable spots before repeating and only offers guests other sandboxes', async () => {
+  spots()
+  expect(await tagSpot(null, 1, new Set())).toMatchObject({ id: 2 })
+  expect(await tagSpot('0xabc', 1, new Set([2, 3]))).toMatchObject({ id: 4 })
+  expect(await tagSpot('0xabc', 1, new Set([2, 4]))).toMatchObject({ id: 3 })
+  expect(await tagSpot(null, 1, new Set([2]))).toMatchObject({ id: 2, reset: true })
+})
+
+it('stays put without saving or clearing ink when there is nowhere else to paint', async () => {
+  vi.mocked(parcelIndex).mockResolvedValue({ success: true, parcels: [] })
+  vi.mocked(uploadMedia).mockClear()
+  startMop()
+  build.tick()
+  pressure = 1
+  build.tick()
+  pressure = 0
+  expect(await build.tagRun(new Set())).toBeUndefined()
+  expect(build.tick()).toBe('no other spots to paint')
+  expect(vi.mocked(uploadMedia)).not.toHaveBeenCalled()
+  expect((build as any).mop.marked).toBe(true)
+})
+
+it.each(['mop', 'roller'] as const)('Tag Run waits for the destination before re-equipping the %s', async (tab) => {
+  spots()
+  startMop()
+  build.tray.tab = tab
+  build.tick()
+  const sticker = scene.getMeshByName('tag-run')!
+  expect(sticker.parent?.name).toBe('left')
+  expect((sticker.material as BABYLON.StandardMaterial).diffuseTexture?.hasAlpha).toBe(true)
+  build.menu(true)
+  expect(sticker.isEnabled()).toBe(false)
+  expect(await build.tagRun(new Set())).toBeUndefined()
+  build.menu(false)
+  build.tick()
+  expect(sticker.isEnabled()).toBe(true)
+  const left = (build as any).left
+  const right = (build as any).right
+  right.inputSource = { handedness: 'right' }
+  const grid = { currentParcel: vi.fn(() => parcel), isOpen: true, openWorldReady: true }
+  const xr: any = new XROverlay(scene, document.createElement('canvas'), { grid } as any)
+  xr.build = build
+  xr.entered = true
+  xr.webXR = { baseExperience: { state: BABYLON.WebXRState.IN_XR }, input: { controllers: [right] } }
+  vi.spyOn(build, 'tracked').mockReturnValue(true)
+  const teleport = vi.fn()
+  vi.stubGlobal('persona', { teleport })
+  vi.stubGlobal('user', { wallet: null })
+  await Promise.all([xr.tagRun(left), xr.tagRun(left)])
+  expect(teleport).toHaveBeenCalledTimes(1)
+  expect(teleport.mock.calls[0][0].position.asArray()).toEqual([12, 5.5, 24])
+  expect(sticker.isDisposed()).toBe(true)
+  xr.resumePaint(Date.now())
+  expect(xr.build).toBeUndefined()
+  const next = { ...parcel, id: 2, canEdit: false }
+  grid.currentParcel.mockReturnValue(next)
+  xr.resumePaint(Date.now())
+  expect(xr.build).toBeUndefined()
+  next.canEdit = true
+  xr.resumePaint(Date.now())
+  build = xr.build
+  expect(build.parcel).toBe(next)
+  expect(build.tray.tab).toBe(tab)
+  expect(build.tray.active).toBe(true)
+  expect(build.tray.mesh.isEnabled()).toBe(false)
+  build.tick()
+  expect(scene.getMeshByName('tag-run')?.isEnabled()).toBe(true)
+})
+
+it('keeps the tag on a failed jump and saves it before leaving on retry', async () => {
+  spots()
+  vi.stubGlobal('user', { wallet: '0xabc' })
+  const { feature } = startMop()
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb) => cb(new Blob(['ink'])))
+  vi.mocked(uploadMedia).mockResolvedValueOnce({ success: false, error: 'offline' }).mockResolvedValueOnce({ success: true, location: 'ugc://tag.png' })
+  parcel.createFeature = vi.fn(async () => feature)
+  build.tick()
+  pressure = 1
+  build.tick()
+  pressure = 0
+  expect(await build.tagRun(new Set())).toBeUndefined()
+  expect((build as any).mop.marked).toBe(true)
+  expect(await build.tagRun(new Set())).toMatchObject({ tab: 'mop' })
+  expect(feature.sendToServer).toHaveBeenCalledTimes(1)
+  expect((build as any).mop.marked).toBe(false)
+})
+
 function startMop() {
   const feature = artwork()
   const strokes: number[][] = []
@@ -215,6 +323,7 @@ function startMop() {
     drawImage() {},
     getImageData: () => ({ data: new Uint8ClampedArray(128 * 128 * 4).fill(255) }),
     fillRect() {},
+    strokeRect() {},
     fillText() {},
     clearRect: vi.fn(),
     beginPath() {},

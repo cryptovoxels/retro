@@ -1,5 +1,6 @@
 import { RBush3D } from 'rbush-3d'
 import { parcelIndex } from '../../common/utils'
+import { avatarWallet } from '../../common/messages/avatar-ref'
 import type { CachedParcelsMessage, ApiParcelMessage } from '../../common/messages/api-parcels'
 import { packIds } from '../../common/helpers/bloom'
 import { getBufferFromVoxels, getFieldShape } from '../../common/voxels/helpers'
@@ -40,6 +41,20 @@ export async function nearbyLots(position: number[], radius: number): Promise<Lo
   await loadIndex()
   const [x, y, z] = position
   return index.search({ minX: x - radius, minY: y - radius, minZ: z - radius, maxX: x + radius, maxY: y + radius, maxZ: z + radius }).map((box: any) => lots.get(box.id)!)
+}
+
+export async function tagSpot(wallet: string | null, current: number, visited: Set<number>) {
+  const { parcels } = await parcelIndex()
+  const spots = parcels.filter((p) => {
+    if (p.id === current || !(p.x2 > p.x1 && p.z2 > p.z1)) return false
+    if (p.sandbox) return true
+    return wallet && (avatarWallet(p.owner).toLowerCase() === wallet || p.parcel_users?.some((u) => (u.role === 'owner' || u.role === 'contributor') && u.owner.toLowerCase() === wallet))
+  })
+  if (!spots.length) return
+  const fresh = spots.filter((p) => !visited.has(p.id))
+  const choices = fresh.length ? fresh : spots
+  const p = choices[Math.floor(Math.random() * choices.length)]
+  return { id: p.id, x: (p.x1 + p.x2) / 2, y: p.y1, z: (p.z1 + p.z2) / 2, reset: !fresh.length }
 }
 
 // The caller owns residency. This worker only fetches and decodes the requested batch.
