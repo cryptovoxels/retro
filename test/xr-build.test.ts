@@ -590,6 +590,10 @@ it('restores a grab on cancel, stale state, loss of access or out-of-bounds rele
 
 it('creates one NFT with the selected permalink and undoes only unchanged art', async () => {
   const feature = artwork('nft-image')
+  const drawImage = vi.fn()
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue({ drawImage } as any)
+  feature.mesh = null
+  feature.renderImage = vi.fn()
   vi.stubGlobal('user', { wallet: '0xabc' })
   parcel.featuresList = []
   parcel.createFeature = vi.fn(async (description) => {
@@ -599,12 +603,16 @@ it('creates one NFT with the selected permalink and undoes only unchanged art', 
   for (const changed of [false, true]) {
     build.tray.tab = 'my NFTs'
     build.tray.selected = { nft: { owner: '0xabc', permalink: 'https://opensea.io/assets/base/0xabc/1' }, image: { src: '', naturalWidth: 300, naturalHeight: 200 } } as any
+    const image = build.tray.selected!.image
     build.menu(false)
+    const preview = (scene.getMeshByName('build-art')!.material as BABYLON.StandardMaterial).emissiveTexture
+    expect(drawImage).toHaveBeenLastCalledWith(image, 0, 0, 300, 200)
     build.trigger(true)
     build.trigger(false)
     await Promise.resolve()
     await Promise.resolve()
-    expect(feature.description).toMatchObject({ type: 'nft-image', scale: [1.5, 1, 0], url: 'https://opensea.io/assets/base/0xabc/1' })
+    expect(feature.renderImage).toHaveBeenLastCalledWith(preview)
+    expect(feature.description).toMatchObject({ type: 'nft-image', scale: [1.5, 1, 0], stretch: true, url: 'https://opensea.io/assets/base/0xabc/1' })
     expect(build.tray.tab).toBe('move art')
     if (changed) feature.description.link = 'changed'
     build.undo()
