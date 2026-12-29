@@ -6,7 +6,7 @@ import { imageUrlViaProxy } from '../utils/helpers'
 import { walletNfts } from '../utils/wallet-nfts'
 
 const [white, grey, black, , , mint] = defaultColors
-const tabs = ['blocks', 'move art', 'my NFTs', 'mop'] as const
+const tabs = ['blocks', 'move art', 'my NFTs', 'mop', 'roller'] as const
 const prev = 26 + tabs.length
 const pageSize = 8
 
@@ -27,8 +27,12 @@ export default class BuildTray {
   active = false
   tag = ''
 
+  get painting() {
+    return this.tab === 'mop' || this.tab === 'roller'
+  }
+
   get save() {
-    return this.tab === 'mop' && this.hover === prev + 2
+    return this.painting && this.hover === prev + 2
   }
 
   constructor(scene: BABYLON.Scene, parcel: Parcel) {
@@ -60,7 +64,7 @@ export default class BuildTray {
         else index = col < 4 ? 24 : 25
       } else if (this.tab === 'blocks') index = (row - 1) * 8 + col
       else if (this.tab === 'my NFTs') index = this.status ? -1 : (uv.y > 0.5 ? 0 : 4) + (col >> 1)
-      else if (this.tab === 'mop' && row === 3) index = this.tag ? prev + 2 : -1
+      else if (this.painting && row === 3) index = this.tag ? prev + 2 : -1
       else index = 24
     }
     if (this.hover !== index || this.dirty) {
@@ -176,9 +180,10 @@ export default class BuildTray {
     button('exit build', 25, gallery ? 768 : 512, 512, gallery ? 256 : 512)
     if (this.tab !== 'blocks') {
       ctx.fillStyle = white
-      if (this.tab === 'mop') {
-        ctx.fillText('touch a wall and squeeze', 512, 203)
-        ctx.fillText('hold for drips - X clears', 512, 278)
+      if (this.painting) {
+        const roller = this.tab === 'roller'
+        ctx.fillText(roller ? 'squeeze and roll to buff' : 'touch a wall and squeeze', 512, 203)
+        ctx.fillText(roller ? 'repeat for cover - X clears' : 'hold for drips - X clears', 512, 278)
         ctx.fillText('nearby visitors can watch', 512, 353)
         if (this.tag) button(this.tag, prev + 2, 0, 384, 1024, true)
         else ctx.fillText('exit discards unsaved ink', 512, 462)

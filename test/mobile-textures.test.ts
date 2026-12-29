@@ -73,6 +73,29 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
+test.each([true, false])('saved paint keeps its original PNG on mobile=%s', async (mobile) => {
+  vi.mocked(isMobile).mockReturnValue(mobile)
+  const png = new DataView(new ArrayBuffer(24))
+  png.setUint32(0, 0x89504e47)
+  png.setUint32(16, 1600)
+  png.setUint32(20, 720)
+  fetchMock.mockResolvedValueOnce({ ok: true, headers: new Headers(), arrayBuffer: async () => png.buffer })
+  const source = 'https://ugc.voxels.com/0xabcd/tag-1600x720_abcd.png'
+  textureSize = 1600
+  const texture = await fetchTexture(scene, source, new AbortController().signal, { tag: [1600, 720] })
+  expect(texture.url).toBe('data:' + source)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  texture.dispose()
+})
+
+test('paint falls back to the mobile cache when a full wall will not fit', async () => {
+  const signal = new AbortController().signal
+  for (let i = 0; i < 175; i++) await fetchTexture(scene, `ugc://parcel/1/${i}.png`, signal)
+  const source = 'https://ugc.voxels.com/0xabcd/tag-2048x1024_abcd.png'
+  await fetchTexture(scene, source, signal, { tag: [2048, 1024] })
+  expect(fetchMock).toHaveBeenLastCalledWith('https://compressed.voxels.com/0xabcd/tag-2048x1024_abcd.png', expect.anything())
+})
+
 test('UGC originals are replaced by the 256px endpoint', async () => {
   await fetchTexture(scene, 'ugc://parcel/1/large.png', new AbortController().signal)
   expect(fetchMock.mock.calls[0][0]).toBe('https://compressed.voxels.com/parcel/1/large.png')

@@ -27,6 +27,17 @@ it.each([
   expect(image.renderImage).toHaveBeenCalledWith(texture)
 })
 
+it('loads a saved roller patch at the original canvas dimensions', async () => {
+  const image = new (Image as any)()
+  const url = 'https://ugc.voxels.com/0xabcd/tag-1630x670_aa012345.png'
+  Object.assign(image, { parcel: {}, url, description: { transparent: true }, abortController: new AbortController(), generateDraft: vi.fn(), renderImage: vi.fn() })
+  vi.mocked(fetchTexture).mockResolvedValue({} as any)
+  await image.generate()
+  await image.loading
+  expect(fetchTexture).toHaveBeenLastCalledWith(undefined, url, expect.any(AbortSignal), expect.objectContaining({ tag: [1630, 670] }))
+  expect(image.nudge()).toBeNull()
+})
+
 it('uploads image drafts as opaque RGBA for WebGPU', () => {
   const engine = new BABYLON.NullEngine()
   const scene = new BABYLON.Scene(engine)

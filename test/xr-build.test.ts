@@ -279,6 +279,75 @@ it('writes only on contact, keeps ink running after lift and restores the contro
   expect(parcel.set).not.toHaveBeenCalled()
 })
 
+it.each([-1, 1])('extends a wet stroke across the wall in direction %i without moving earlier ink', (side) => {
+  const { strokes } = startMop()
+  build.tick()
+  pressure = 0.5
+  for (let i = 0; i < 40; i++) build.tick()
+  pressure = 0
+  strokes.length = 0
+  build.tick()
+  expect(strokes.length).toBeGreaterThan(0)
+  const run = strokes[strokes.length - 1][0]
+  pressure = 0.1
+  target.x = hand.x = side * 0.9
+  build.tick()
+  strokes.length = 0
+  target.x = hand.x = side * 1.1
+  build.tick()
+  const plane = scene.getMeshByName('mop-ink')!
+  expect(plane.scaling.x).toBe(4)
+  expect(plane.position.x).toBeCloseTo(side)
+  expect(strokes[0][0]).toBeCloseTo((2 - side * 0.1) * 512)
+  expect(strokes[0][3]).toBeCloseTo((2 + side * 0.1) * 512)
+  expect(strokes[strokes.length - 1][0]).toBeCloseTo(run + (side < 0 ? 1024 : 0), 0)
+  target.x = hand.x = side * 2.5
+  build.tick()
+  const { pose } = (build as any).mop.image()
+  expect(pose[0]).toBeCloseTo(side * 1.25 - 1)
+  expect(pose[4]).toBeCloseTo(2.5 + 48 / 512)
+  build.undo()
+  expect(plane.scaling.x).toBe(2)
+})
+
+it('rolls over a wall in coats, then writes on the same draft', () => {
+  const { strokes } = startMop()
+  build.tray.tab = 'roller'
+  hand.z = 1.7
+  build.tick()
+  const ctx = document.createElement('canvas').getContext('2d')!
+  const stamps = vi.spyOn(ctx, 'setTransform')
+  pressure = 1
+  build.tick()
+  const mop = (build as any).mop
+  expect(mop.marked).toBe(true)
+  expect(mop.image().pose[4]).toBeGreaterThanOrEqual(0.3)
+  stamps.mockClear()
+  build.tick()
+  expect(parcel.grid.patchParcelState.mock.calls[0][1].__mop.buff).toBe(true)
+  expect(stamps).not.toHaveBeenCalled()
+  target.y = hand.y = 1.8
+  build.tick()
+  expect(stamps).toHaveBeenCalled()
+  expect(strokes).toHaveLength(0)
+  const height = mop.image().pose[5]
+  build.menu(true)
+  expect(scene.getMeshByName('sleeve')!.isEnabled()).toBe(false)
+  build.tray.tab = 'mop'
+  build.menu(false)
+  pressure = 0
+  hand.z = 1.88
+  build.tick()
+  pressure = 1
+  build.tick()
+  expect(strokes.length).toBeGreaterThan(0)
+  expect(mop.image().pose[5]).toBe(height)
+  expect(mop.buff).toBe(true)
+  build.undo()
+  expect(mop.marked).toBe(false)
+  expect(mop.buff).toBe(false)
+})
+
 it('keeps the ink on upload failure, then saves one cropped transparent wall image and clears the preview', async () => {
   vi.stubGlobal('user', { wallet: '0xabc' })
   const { feature } = startMop()
@@ -297,6 +366,7 @@ it('keeps the ink on upload failure, then saves one cropped transparent wall ima
   vi.spyOn(build.tray, 'save', 'get').mockReturnValue(true)
   build.trigger(true)
   await vi.waitFor(() => expect(build.tray.tag).toContain('retry'))
+  expect(uploadMedia).toHaveBeenCalledWith(expect.objectContaining({ name: expect.stringMatching(/^tag-\d+x\d+\.png$/), type: 'image/png' }), 'parcel-content', true)
   expect(parcel.createFeature).not.toHaveBeenCalled()
   build.trigger(true)
   build.trigger(true)

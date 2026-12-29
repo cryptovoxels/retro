@@ -301,11 +301,11 @@ export default class GridShard {
       client.mopParcel = undefined
     } else {
       if (now - client.lastMop < 120 || typeof ink !== 'string' || ink.length !== 5464 || !/^[A-Za-z0-9+/]+==$/.test(ink)) return
-      if (!Array.isArray(pose) || pose.length !== 6 || !pose.every(Number.isFinite) || pose[4] <= 0 || pose[4] > 2 || pose[5] <= 0 || pose[5] > 2) return
+      if (!Array.isArray(pose) || pose.length !== 6 || !pose.every(Number.isFinite) || pose[4] <= 0 || pose[4] > 4 || pose[5] <= 0 || pose[5] > 2) return
       client.lastMop = now
       client.mopParcel = parcelId
     }
-    const preview = { sender: client.id, ink, pose: ink ? pose : null }
+    const preview = { sender: client.id, ink, pose: ink ? pose : null, buff: patch.__mop.buff === true }
     void this.publishShardMessage({ type: 'patchStateCreate', payload: { parcelId, sender: client.id, patch: { __mop: preview } } })
   }
 
