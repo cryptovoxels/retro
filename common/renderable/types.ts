@@ -11,7 +11,7 @@ export type Renderable = {
 
 export type RenderedImage = {
   bytes: ArrayBuffer
-  contentType: 'image/webp' | 'image/png'
+  contentType: 'image/webp' | 'image/png' | 'image/gif'
 }
 
 export type ThumbScene = {

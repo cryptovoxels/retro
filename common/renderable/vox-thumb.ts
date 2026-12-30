@@ -15,9 +15,10 @@ function parseBg(hex: string) {
 function zoomCamera(cam: BABYLON.ArcRotateCamera, scn: BABYLON.Scene, padding = 1.5) {
   const extents = scn.getWorldExtends()
   const bounds = new BABYLON.BoundingBox(extents.min, extents.max)
+  // Setting the target recalculates the angles from the last thumbnail.
+  cam.target = bounds.center.clone()
   cam.alpha = Math.PI / 4
   cam.beta = Math.acos(1 / Math.sqrt(3))
-  cam.target = bounds.center.clone()
   cam.mode = BABYLON.Camera.ORTHOGRAPHIC_CAMERA
   const orthoSize = bounds.extendSize.length() * padding
   cam.orthoLeft = -orthoSize
@@ -75,7 +76,7 @@ export async function createThumbScene(canvas: OffscreenCanvas | HTMLCanvasEleme
   return { engine, scene, camera, canvas }
 }
 
-export async function renderVoxThumb(ctx: ThumbScene, renderable: Renderable, contentType: RenderedImage['contentType'] = 'image/webp'): Promise<RenderedImage> {
+export async function renderVoxThumb(ctx: ThumbScene, renderable: Renderable, output: 'image/webp' | 'image/png' | ((ctx: ThumbScene) => RenderedImage) = 'image/webp'): Promise<RenderedImage> {
   const { scene, camera, canvas, engine } = ctx
   if (renderable.size > 0) {
     engine.setSize(renderable.size, renderable.size)
@@ -86,8 +87,9 @@ export async function renderVoxThumb(ctx: ThumbScene, renderable: Renderable, co
     mesh = await meshFromBuffer(scene, renderable.bytes)
     zoomCamera(camera, scene, 1.05)
     await renderFrame(scene)
-    const bytes = await blobFromCanvas(canvas, contentType)
-    return { bytes, contentType }
+    if (typeof output === 'function') return output(ctx)
+    const bytes = await blobFromCanvas(canvas, output)
+    return { bytes, contentType: output }
   } finally {
     mesh?.dispose(false, true)
   }

@@ -11,8 +11,8 @@ export function thumbUrl(type: string, uuid: string, ext = 'webp') {
   return `${CDN}/${thumbKey(type, uuid, ext)}`
 }
 
-export function wearableRendererUrl(uuid: string) {
-  return `https://www.voxels.com/renderer/v1/wearable/${uuid}.png`
+export function wearableRendererUrl(uuid: string, ext: 'png' | 'gif' = 'png') {
+  return `https://www.voxels.com/renderer/v1/wearable/${uuid}.${ext}`
 }
 
 /** ISO week key: 2026-W07 */

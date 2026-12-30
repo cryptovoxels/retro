@@ -7,7 +7,7 @@ vi.mock('../pg', () => ({ default: {} }))
 
 const id = 'eea90655-48e7-4f68-9eb0-ea7f416de616'
 const address = '0x' + 'ab'.repeat(20)
-const png = `https://www.voxels.com/renderer/v1/wearable/${id}.png`
+const gif = `https://www.voxels.com/renderer/v1/wearable/${id}.gif`
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -27,8 +27,8 @@ async function image(handler: typeof metadata, suppressed = false) {
 
 it('renders missing GIFs by wearable UUID on both metadata routes', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 404 })))
-  expect(await image(metadata)).toBe(png)
-  expect(await image(getCollectibleMetadataV2)).toBe(png)
+  expect(await image(metadata)).toBe(gif)
+  expect(await image(getCollectibleMetadataV2)).toBe(gif)
 })
 
 it('keeps existing animations and falls back when storage is down', async () => {
@@ -40,7 +40,7 @@ it('keeps existing animations and falls back when storage is down', async () => 
       .mockRejectedValueOnce(new Error('offline')),
   )
   expect(await image(metadata)).toBe(`https://wearables.crvox.com/${id}-hood-mask.gif`)
-  expect(await image(metadata)).toBe(png)
+  expect(await image(metadata)).toBe(gif)
 })
 
 it('does not request or expose a suppressed preview', async () => {

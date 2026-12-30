@@ -1,7 +1,8 @@
-// ABOUTME: Playwright page entry. Exposes window.renderVoxThumb(bytesB64, bg, size) and renderVrmThumb(url, bg, size) -> webp base64.
+// ABOUTME: Playwright page entry for wearable and avatar previews.
 
 import { createThumbScene, renderVoxThumb, renderVrmThumb } from '../../common/renderable/vox-thumb'
-import type { ThumbScene } from '../../common/renderable/types'
+import type { RenderedImage, ThumbScene } from '../../common/renderable/types'
+import { GIFEncoder, applyPalette, quantize } from 'gifenc'
 
 let ctx: ThumbScene | null = null
 
@@ -35,7 +36,27 @@ async function thumbScene(size: number): Promise<ThumbScene> {
   return ctx
 }
 
-async function render(bytesB64: string, background: string, size = 512, type: 'image/webp' | 'image/png' = 'image/webp'): Promise<string> {
+function spin({ scene, camera, canvas }: ThumbScene): RenderedImage {
+  const { width, height } = canvas
+  const pixels = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true })!
+  const gif = GIFEncoder()
+  const start = camera.alpha
+  const frames = 40
+  for (let i = 0; i < frames; i++) {
+    if (i) {
+      camera.alpha = start + (i * 2 * Math.PI) / frames
+      scene.render()
+    }
+    pixels.drawImage(canvas, 0, 0)
+    const rgba = pixels.getImageData(0, 0, width, height).data
+    const palette = quantize(rgba, 256)
+    gif.writeFrame(applyPalette(rgba, palette), width, height, { palette, delay: 80, repeat: 0 })
+  }
+  gif.finish()
+  return { bytes: gif.bytes().buffer, contentType: 'image/gif' }
+}
+
+async function render(bytesB64: string, background: string, size = 512, type: RenderedImage['contentType'] = 'image/webp'): Promise<string> {
   const out = await renderVoxThumb(
     await thumbScene(size),
     {
@@ -44,7 +65,7 @@ async function render(bytesB64: string, background: string, size = 512, type: 'i
       background,
       size,
     },
-    type,
+    type === 'image/gif' ? spin : type,
   )
   return bufToB64(out.bytes)
 }
