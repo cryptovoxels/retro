@@ -351,16 +351,6 @@ export default class DesktopControls extends Controls {
         this.jump()
       }
 
-      if (e.code === 'KeyT' && this.vehicleFeature) {
-        e.stopPropagation()
-        // quarter turns: 4 taps covers every megavox facing, not just front/back
-        this.nudgeDriveFacing(Math.PI / 2)
-      }
-      if (e.code === 'KeyG' && this.vehicleFeature) {
-        // stop bubble so document KeyG (emote pane) does not open over us
-        e.stopPropagation()
-        this.toggleSeatMode()
-      }
       if (e.code === 'Escape' && this.vehicleFeature) {
         e.stopPropagation()
         this.stopVehicle()
