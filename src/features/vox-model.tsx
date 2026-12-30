@@ -396,9 +396,19 @@ export class Ride extends VoxModel<RideRecord> {
   private driveGui: ActionGui | null = null
   private driveTrigger: FeatureTrigger | null = null
 
+  override update(props: Partial<RideRecord>) {
+    // Seat and facing edits must leave the live mesh at its driving position.
+    if (Object.keys(props).every((key) => key === 'driveSeatOffset' || key === 'driveYawOffset' || key === 'version')) {
+      Object.assign(this.description, props)
+      return
+    }
+    super.update(props)
+  }
+
   protected override afterGenerate() {
     ;(this.description as any).collidable = true
     super.afterGenerate()
+    this.setParkedVisible(this.parkedVisible)
     if (isDesktop() && !isTablet() && !wantsXR()) return this.connector?.controls?.trackHover(this)
     if (!this.driveTrigger) {
       this.driveTrigger = { proximityToTrigger: 7, onTrigger: () => this.showDriveGui(), onUnTrigger: () => this.hideDriveGui() }
@@ -589,21 +599,16 @@ export class Ride extends VoxModel<RideRecord> {
     if (state.driverUuid) this.lastDriveStateAt = Date.now()
     if ('driverUuid' in state) {
       const next = state.driverUuid || null
-      const wasUs = this.driverUuid === window.connector?.persona?.uuid
       this.driverUuid = next
-      this.emptySince = state.emptySince ?? (next ? null : this.emptySince)
+      this.emptySince = state.emptySince ?? null
+      this.clearEmptyRecall()
       this.setParkedVisible(!next)
       if (next) this.hideDriveGui()
       else if (this.driveTrigger?.triggered) this.showDriveGui()
-      if (wasUs && next && next !== window.connector?.persona?.uuid) {
-        ;(window.connector?.controls as any)?.stopVehicle?.()
-      }
-      if (next) {
-        this.clearEmptyRecall()
-        this.scheduleStaleDriverCheck()
-      } else if (state.emptySince) {
-        this.scheduleEmptyRecall(this.isAwayFromPark() ? 8_000 : EMPTY_RECALL_MS)
-      }
+      const controls = window.connector?.controls
+      if (controls?.vehicleFeature === this && next !== controls.persona.uuid) controls.stopVehicle()
+      if (next) this.scheduleStaleDriverCheck()
+      else this.clearStaleDriverCheck()
     }
     if (state.recall || (state.position && !this.driverUuid)) {
       if (Array.isArray(state.position) && Array.isArray(state.rotation)) {

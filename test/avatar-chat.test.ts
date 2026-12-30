@@ -115,6 +115,23 @@ function testAvatar() {
   return avatar
 }
 
+test('switching rides restores the previous parked mesh even if the exit packet was missed', () => {
+  const avatar = testAvatar()
+  const parked = vi.fn()
+  const ride = { type: 'ride', uuid: 'first', setParkedVisible: parked }
+  vi.stubGlobal('grid', { parcels: new Map([[1, { featuresList: [ride] }]]) })
+  try {
+    avatar.ensureVehicleMesh = vi.fn()
+    const payload = { featureUuid: 'first', homeParcelId: 1, scale: [1, 1, 1] }
+    avatar.vehicle = payload
+    expect(parked).toHaveBeenLastCalledWith(false)
+    avatar.vehicle = { ...payload, featureUuid: 'second' }
+    expect(parked).toHaveBeenLastCalledWith(true)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 test('new avatar chat immediately replaces the previous bubble', () => {
   const avatar = testAvatar()
   avatar.addChat('first')

@@ -236,8 +236,8 @@ export default class Avatar extends Entity {
     const prev = this._vehicle
     const prevKey = this._vehicleLoadKey
     this._vehicle = next
+    if (prev && (prev.featureUuid !== next?.featureUuid || prev.homeParcelId !== next?.homeParcelId)) this.restoreHomeParkedCar(prev)
     if (!next) {
-      if (prev) this.restoreHomeParkedCar(prev)
       this.clearVehicleMesh()
       return
     }
@@ -667,7 +667,7 @@ export default class Avatar extends Entity {
     this.footsteps?.dispose()
     this.footsteps = undefined
 
-    this.clearVehicleMesh()
+    this.vehicle = null
 
     this.womp?.root.dispose(false, true)
     this.womp = undefined

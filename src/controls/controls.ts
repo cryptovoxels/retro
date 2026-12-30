@@ -14,6 +14,7 @@ import { cameraPosition, cameraRotation } from '../utils/camera'
 import { hasPointerLock, isFastviewBlocking } from '../../common/helpers/ui-helpers'
 import { IControls } from './iControls'
 import { Animations } from '../avatar-animations'
+import { VOX_SCALE } from '../../common/vox-import/utils'
 
 export const CAMERA_DISTANCE = isMobile() ? 2.5 : 1.5
 export const MIN_CAMERA_DISTANCE = 0.5
@@ -141,8 +142,16 @@ export default abstract class Controls implements IControls {
   private vehicleSeatWorld = new BABYLON.Vector3()
   /** document-level WASD - Babylon camera keyboard often misses keys while speed is 0 / no canvas focus */
   private driveHeld = new Set<string>()
+  private clearDrive = () => this.driveHeld.clear()
   private onDriveKeyDown = (e: KeyboardEvent) => {
-    if (e.repeat) return
+    if (!this.vehicleFeature || e.repeat || e.ctrlKey || e.altKey || e.metaKey || (e.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable=true]')) return
+    if (e.code === 'KeyT' || e.code === 'KeyG' || e.code === 'KeyF') {
+      // Don't open emotes or toggle flight while adjusting a ride.
+      e.stopPropagation()
+      if (e.code === 'KeyT') return this.nudgeDriveFacing()
+      if (e.code === 'KeyG') return this.toggleSeatMode()
+    }
+    if (e.code === 'Space' || e.code === 'PageUp' || e.code === 'PageDown') e.preventDefault()
     this.driveHeld.add(e.code)
   }
   private onDriveKeyUp = (e: KeyboardEvent) => {
@@ -195,10 +204,17 @@ export default abstract class Controls implements IControls {
     this.scene.onDisposeObservable.addOnce(() => {
       blur.remove()
       this.canvas.removeEventListener('pointercancel', this.releaseButton)
+      document.removeEventListener('keydown', this.onDriveKeyDown, true)
+      document.removeEventListener('keyup', this.onDriveKeyUp, true)
+      document.removeEventListener('focusin', this.clearDrive)
+      window.removeEventListener('blur', this.clearDrive)
+      this.setVehicleHint(null)
     })
 
-    document.addEventListener('keydown', this.onDriveKeyDown)
-    document.addEventListener('keyup', this.onDriveKeyUp)
+    document.addEventListener('keydown', this.onDriveKeyDown, true)
+    document.addEventListener('keyup', this.onDriveKeyUp, true)
+    document.addEventListener('focusin', this.clearDrive)
+    window.addEventListener('blur', this.clearDrive)
 
     const reticule = generateReticule(scene)
     this.reticuleRoot = reticule.root
@@ -241,8 +257,8 @@ export default abstract class Controls implements IControls {
       this.move.setAll(0)
       this.updateConga()
       this.updateVehicle()
-      // let persona update its position from the body
-      this.persona.update(cameraPosition(this.scene), cameraRotation(this.scene), this)
+      // Remotes place the ride relative to the seat, even when the XR headset moves.
+      this.persona.update(this.vehicleFeature ? this.vehicleSeatWorld : cameraPosition(this.scene), cameraRotation(this.scene), this)
       this.swimming = this.persona.isSwimming(SWIM_LEVEL) ?? this.swimming
       this.firstOrThirdPersonAdjustment()
     })
@@ -791,7 +807,7 @@ export default abstract class Controls implements IControls {
       for (const f of parcel.featuresList || []) {
         if (f?.type !== 'ride') continue
         const m = f as import('../features/vox-model').Ride
-        if (!m.mesh) continue
+        if (m.driverUuid || m.disposed || !m.mesh?.isEnabled()) continue
         const bb = m.boundingBox
         let d: number
         if (bb) {
@@ -812,8 +828,9 @@ export default abstract class Controls implements IControls {
   }
 
   jump() {
+    if (this.vehicleFeature) return
     this.body.jump()
-    if (!this.flying && !this.vehicleFeature) this.persona.audio?.playSound('avatar.jump')
+    if (!this.flying) this.persona.audio?.playSound('avatar.jump')
   }
 
   tryEnterVehicle() {
@@ -827,11 +844,12 @@ export default abstract class Controls implements IControls {
 
   /** enter a specific ride (E key path and the floating Drive button both land here) */
   enterVehicle(car: import('../features/vox-model').Ride) {
-    if (this.vehicleFeature) return
+    if (this.vehicleFeature || car.disposed || !car.mesh?.isEnabled()) return
     if (this.congaTarget) this.stopConga()
     if (car.driverUuid && car.driverUuid !== this.persona.uuid) return
     if (!car.claimDriver(this.persona.uuid)) return
     this.vehicleFeature = car
+    this.vehicleLastStateAt = Date.now()
     this.vehicleHoverY = car.mesh?.position.y ?? 0
     this.vehicleLastDryPos = car.mesh?.position.clone() ?? null
     this.vehicleLastDryRot = car.mesh?.rotation.clone() ?? null
@@ -839,6 +857,7 @@ export default abstract class Controls implements IControls {
     this.vehicleFlyingRestore = this.flying
     this.vehicleSeatOffset = this.readDriveSeatOffset(car)
     this.vehicleSeatMode = false
+    this.body.resetMotion()
     this.setNoclip(true)
     this.disableMovement()
     if (car.mesh?.rotationQuaternion) car.mesh.rotationQuaternion = null
@@ -884,6 +903,8 @@ export default abstract class Controls implements IControls {
     const car = this.vehicleFeature
     if (!car?.parcel.canEdit) return
     const o = this.vehicleSeatOffset
+    const saved = this.readDriveSeatOffset(car)
+    if (o.every((v, i) => v === saved[i])) return
     car.set({ driveSeatOffset: [o[0], o[1], o[2]] } as any)
   }
 
@@ -917,9 +938,11 @@ export default abstract class Controls implements IControls {
   }
 
   stopVehicle() {
-    this.flushDriveSeatOffset()
-    this.setVehicleHint(null)
     const car = this.vehicleFeature
+    if (!car) return
+    const ours = !car.disposed && car.driverUuid === this.persona.uuid
+    if (ours && this.vehicleSeatMode) this.flushDriveSeatOffset()
+    this.setVehicleHint(null)
     this.vehicleFeature = null
     this.vehicleSeatMode = false
     this.vehicleSteer.forward = 0
@@ -927,7 +950,7 @@ export default abstract class Controls implements IControls {
     this.vehicleSteer.climb = 0
     this.driveHeld.clear()
     this.vehicleFacingNudge = 0
-    if (car) {
+    if (ours) {
       try {
         // left far from the lot: snap home now. unloading the parcel would kill the recall timer and strand it.
         if (car.isAwayFromPark()) car.recallToPark()
@@ -941,6 +964,7 @@ export default abstract class Controls implements IControls {
       this.vehicleFlyingRestore = null
     }
     if (this.vehicleWasFirstPerson) this.enterFirstPerson()
+    else if (this.firstPersonView) this.enterThirdPerson(this.targetCameraDistance)
     this.refreshMobileDriveChrome?.()
   }
 
@@ -992,24 +1016,6 @@ export default abstract class Controls implements IControls {
     if (this.vehicleHintEl.textContent !== text) this.vehicleHintEl.textContent = text
   }
 
-  private readDriveInput(): { forward: number; turn: number } {
-    let forward = this.vehicleSteer.forward
-    let turn = this.vehicleSteer.turn
-    const kb = (this as any).keyboardInput as { pressedCodes?: () => string[] } | undefined
-    const codes = kb?.pressedCodes?.() || []
-    const held = (code: string) => this.driveHeld.has(code) || codes.includes(code)
-    if (held('KeyW') || held('ArrowUp')) forward = 1
-    if (held('KeyS') || held('ArrowDown')) forward = -1
-    if (held('KeyA') || held('ArrowLeft')) turn = -1
-    if (held('KeyD') || held('ArrowRight')) turn = 1
-    // mobile dpad: controls.direction is set by dpad (x = strafe, z = forward in camera space) - while driving use as steer
-    if (this.direction && (Math.abs(this.direction.x) > 0.05 || Math.abs(this.direction.z) > 0.05)) {
-      forward = this.direction.z
-      turn = this.direction.x
-    }
-    return { forward, turn }
-  }
-
   private updateVehicle() {
     if (!this.vehicleFeature) {
       if (!this.refreshMobileDriveChrome) return
@@ -1023,37 +1029,29 @@ export default abstract class Controls implements IControls {
     }
 
     const car = this.vehicleFeature
-    // driver dropped / parcel unloaded
-    if (!car.mesh || car.disposed) {
-      this.stopVehicle()
-      return
-    }
-    // stale lock: if we think we drive but state says otherwise
-    if (car.driverUuid && car.driverUuid !== this.persona.uuid) {
-      this.vehicleFeature = null
-      this.setNoclip(false)
-      this.enableMovement()
-      this.refreshMobileDriveChrome?.()
-      return
-    }
-    // claim may have been lost - reassert periodically via broadcast
-    if (!car.driverUuid) car.claimDriver(this.persona.uuid)
+    if (!car.mesh || car.disposed || car.driverUuid !== this.persona.uuid) return this.stopVehicle()
 
     const dt = Math.min(0.05, this.scene.getEngine().getDeltaTime() / 1000)
-    const { forward, turn } = this.readDriveInput()
+    let { forward, turn } = this.vehicleSteer
+    const keys = this.driveHeld
+    if (keys.has('KeyW') || keys.has('ArrowUp')) forward = 1
+    if (keys.has('KeyS') || keys.has('ArrowDown')) forward = -1
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) turn = -1
+    if (keys.has('KeyD') || keys.has('ArrowRight')) turn = 1
+    if (Math.abs(this.direction.x) > 0.05 || Math.abs(this.direction.z) > 0.05) {
+      forward = this.direction.z
+      turn = this.direction.x
+    }
     const speed = this.running ? 8 : 4
     const turnSpeed = 1.6
-    const kb = (this as any).keyboardInput as { pressedCodes?: () => string[] } | undefined
-    const codes = kb?.pressedCodes?.() || []
-    const held = (code: string) => this.driveHeld.has(code) || codes.includes(code)
 
     if (this.vehicleSeatMode && car.parcel.canEdit) {
       // seat mode: car parks, drive keys slide the seat (local to car; -z is the nose)
       const step = 1.5 * dt
       if (Math.abs(forward) > 0.01) this.vehicleSeatOffset[2] -= forward * step
       if (Math.abs(turn) > 0.01) this.vehicleSeatOffset[0] += turn * step
-      if (held('KeyR')) this.vehicleSeatOffset[1] += step
-      if (held('KeyF')) this.vehicleSeatOffset[1] -= step
+      if (keys.has('KeyR')) this.vehicleSeatOffset[1] += step
+      if (keys.has('KeyF')) this.vehicleSeatOffset[1] -= step
     } else {
       // they know how to drive now - drop the teaching text
       if (this.vehicleHintEl && (Math.abs(forward) > 0.01 || Math.abs(turn) > 0.01)) this.setVehicleHint(null)
@@ -1077,8 +1075,8 @@ export default abstract class Controls implements IControls {
       // hovercraft: Space/PageUp climb, V/PageDown dive
       if (car.isFlyable) {
         let climb = this.vehicleSteer.climb
-        if (held('Space') || held('PageUp')) climb = 1
-        if (held('KeyV') || held('PageDown')) climb = -1
+        if (keys.has('Space') || keys.has('PageUp')) climb = 1
+        if (keys.has('KeyV') || keys.has('PageDown')) climb = -1
         if (climb) this.vehicleHoverY += climb * speed * dt
         // soft floor - water rescue still snaps if you go under
         if (this.vehicleHoverY < SWIM_LEVEL + 0.5) this.vehicleHoverY = SWIM_LEVEL + 0.5
@@ -1102,21 +1100,26 @@ export default abstract class Controls implements IControls {
         return
       }
     } else {
-      this.vehicleLastDryPos = car.mesh.position.clone()
-      this.vehicleLastDryRot = car.mesh.rotation.clone()
+      this.vehicleLastDryPos?.copyFrom(car.mesh.position)
+      this.vehicleLastDryRot?.copyFrom(car.mesh.rotation)
     }
 
     // seat: put camera on driveSeatOffset (local to mesh) so sendAvatar rides with the car
     if (car.mesh) {
       const [ox, oy, oz] = this.vehicleSeatOffset
       this.vehicleSeatLocal.copyFromFloats(ox, oy, oz)
+      // The importer scales voxel coordinates in the pivot. Seat offsets are already in metres.
+      if (car.mesh.isUsingPivotMatrix()) this.vehicleSeatLocal.scaleInPlace(1 / VOX_SCALE)
       BABYLON.Vector3.TransformCoordinatesToRef(this.vehicleSeatLocal, car.mesh.getWorldMatrix(), this.vehicleSeatWorld)
-      Object.assign(this.body.position, { x: this.vehicleSeatWorld.x, y: this.vehicleSeatWorld.y, z: this.vehicleSeatWorld.z })
+      this.body.position.x = this.vehicleSeatWorld.x
+      this.body.position.y = this.vehicleSeatWorld.y
+      this.body.position.z = this.vehicleSeatWorld.z
       // mouse owns look (pitch + yaw); car facing is separate via getVehicleDriveYaw
     }
 
     const now = Date.now()
-    if (now - this.vehicleLastStateAt > 120) {
+    // Avatar packets carry motion. The parcel only needs a heartbeat before the 15s timeout.
+    if (now - this.vehicleLastStateAt >= 3000) {
       this.vehicleLastStateAt = now
       car.broadcastDriveState()
     }

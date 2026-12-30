@@ -146,6 +146,7 @@ export default class Persona {
   }
 
   moveTo(coords: coords) {
+    if (this.controls.vehicleFeature) this.controls.stopVehicle()
     setCameraPosition(this.scene, coords.position)
 
     if (coords.rotation) {
