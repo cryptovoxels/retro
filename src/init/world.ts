@@ -96,7 +96,7 @@ function updateNavbarWithCoords(scene: BABYLON.Scene, connector: Connector) {
       const url = params ? `${path}?${params}` : path
       if (url !== oldUrl) {
         oldUrl = url
-        history.replaceState(coordsParam, 'Voxels', url)
+        history.replaceState(history.state?.lookClosed ? history.state : coordsParam, 'Voxels', url)
       }
     }
   }, 200)

@@ -96,8 +96,10 @@ const Main = () => {
 
     // A fresh visit or shared place opens the world. Home still opens Explore.
     if (mobile && !fallback && path === '/') setClosed(!e.previous || !!new URL(e.url, location.href).searchParams.get('coords'))
-    else if (!fallback && isPlayPath(path)) setClosed(collection || isLookPath(currentPath) || fanLink(e.url))
-    else if (path !== currentPath) setClosed(false)
+    else if (!fallback && isPlayPath(path)) {
+      if (isLookPath(currentPath)) history.replaceState({ lookClosed: true }, '')
+      setClosed(collection || !!history.state?.lookClosed || fanLink(e.url))
+    } else if (path !== currentPath) setClosed(false)
     setCurrentPath(path)
 
     app.send({ type: 'navigate', data: e.url })
@@ -107,7 +109,7 @@ const Main = () => {
   const collection = currentPath.startsWith('/collections/')
   const quest = isOculusQuest() && currentPath !== '/pair'
   const mobile = isMobile() && !quest
-  const [closed, setClosed] = useState(() => (mobile && currentPath === '/') || fanLink(location.href))
+  const [closed, setClosed] = useState(() => (mobile && currentPath === '/') || (isPlayPath(currentPath) && !!history.state?.lookClosed) || fanLink(location.href))
   const [engaged, setEngaged] = useState(false)
   const [failed, setFailed] = useState(false)
   const noUI = isPlayPath(currentPath) && wantsNoUI()
