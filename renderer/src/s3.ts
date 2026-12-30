@@ -1,7 +1,7 @@
 // ABOUTME: UGC Spaces upload/head for rendered thumbs. Same bucket as radio UGC.
 
 import { HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
-import { parcelThumbKey, parcelThumbUrl, thumbKey, wearableThumbUrl } from '../../common/renderable/thumb-url'
+import { parcelThumbKey, parcelThumbUrl } from '../../common/renderable/thumb-url'
 
 const BUCKET = 'voxels-ugc'
 const REGION = 'syd1'
@@ -24,35 +24,8 @@ export function ugcConfigured() {
   return !!(process.env.UGC_ACCESS && process.env.UGC_SECRET)
 }
 
-export function wearableCdnUrl(uuid: string) {
-  return wearableThumbUrl(uuid)
-}
-
 export function parcelCdnUrl(id: number, ext = 'webp') {
   return parcelThumbUrl(id, ext)
-}
-
-export async function hasWearableThumb(uuid: string): Promise<boolean> {
-  try {
-    await client().send(new HeadObjectCommand({ Bucket: BUCKET, Key: thumbKey('wearable', uuid) }))
-    return true
-  } catch {
-    return false
-  }
-}
-
-export async function uploadWearableThumb(uuid: string, body: Buffer): Promise<string> {
-  const key = thumbKey('wearable', uuid)
-  await client().send(
-    new PutObjectCommand({
-      Bucket: BUCKET,
-      Key: key,
-      Body: body,
-      ContentType: 'image/webp',
-      ACL: 'public-read',
-    }),
-  )
-  return wearableThumbUrl(uuid)
 }
 
 export async function hasParcelThumb(id: number, ext = 'webp'): Promise<boolean> {
@@ -79,7 +52,7 @@ export async function uploadParcelThumb(id: number, body: Buffer, ext = 'webp'):
   return parcelThumbUrl(id, ext)
 }
 
-export async function hasAvatarThumb(key: string): Promise<boolean> {
+export async function hasThumb(key: string): Promise<boolean> {
   try {
     await client().send(new HeadObjectCommand({ Bucket: BUCKET, Key: key }))
     return true
@@ -88,6 +61,6 @@ export async function hasAvatarThumb(key: string): Promise<boolean> {
   }
 }
 
-export async function uploadAvatarThumb(key: string, body: Buffer) {
-  await client().send(new PutObjectCommand({ Bucket: BUCKET, Key: key, Body: body, ContentType: 'image/webp', ACL: 'public-read' }))
+export async function uploadThumb(key: string, body: Buffer, type = 'image/webp') {
+  await client().send(new PutObjectCommand({ Bucket: BUCKET, Key: key, Body: body, ContentType: type, ACL: 'public-read' }))
 }

@@ -27,14 +27,14 @@ function zoomCamera(cam: BABYLON.ArcRotateCamera, scn: BABYLON.Scene, padding = 
   cam.radius = orthoSize * 6
 }
 
-async function blobFromCanvas(canvas: OffscreenCanvas | HTMLCanvasElement): Promise<ArrayBuffer> {
+async function blobFromCanvas(canvas: OffscreenCanvas | HTMLCanvasElement, type: RenderedImage['contentType'] = 'image/webp'): Promise<ArrayBuffer> {
   if ('convertToBlob' in canvas && typeof (canvas as OffscreenCanvas).convertToBlob === 'function') {
-    const blob = await (canvas as OffscreenCanvas).convertToBlob({ type: 'image/webp', quality: 0.9 })
+    const blob = await (canvas as OffscreenCanvas).convertToBlob({ type, quality: 0.9 })
     return blob.arrayBuffer()
   }
   const el = canvas as HTMLCanvasElement
   const blob = await new Promise<Blob>((resolve, reject) => {
-    el.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob failed'))), 'image/webp', 0.9)
+    el.toBlob((b) => (b ? resolve(b) : reject(new Error('toBlob failed'))), type, 0.9)
   })
   return blob.arrayBuffer()
 }
@@ -59,8 +59,8 @@ async function meshFromBuffer(scene: BABYLON.Scene, buf: ArrayBuffer): Promise<B
   return mesh
 }
 
-export async function createThumbScene(canvas: OffscreenCanvas | HTMLCanvasElement): Promise<ThumbScene> {
-  const engine = await createEngine(canvas)
+export async function createThumbScene(canvas: OffscreenCanvas | HTMLCanvasElement, engine?: BABYLON.Engine): Promise<ThumbScene> {
+  engine ??= await createEngine(canvas)
   const scene = new BABYLON.Scene(engine)
   scene.clearColor = new BABYLON.Color4(1, 0, 0.667, 1)
   const camera = new BABYLON.ArcRotateCamera('thumb', Math.PI / 4, Math.acos(1 / Math.sqrt(3)), 8, BABYLON.Vector3.Zero(), scene)
@@ -75,7 +75,7 @@ export async function createThumbScene(canvas: OffscreenCanvas | HTMLCanvasEleme
   return { engine, scene, camera, canvas }
 }
 
-export async function renderVoxThumb(ctx: ThumbScene, renderable: Renderable): Promise<RenderedImage> {
+export async function renderVoxThumb(ctx: ThumbScene, renderable: Renderable, contentType: RenderedImage['contentType'] = 'image/webp'): Promise<RenderedImage> {
   const { scene, camera, canvas, engine } = ctx
   if (renderable.size > 0) {
     engine.setSize(renderable.size, renderable.size)
@@ -86,8 +86,8 @@ export async function renderVoxThumb(ctx: ThumbScene, renderable: Renderable): P
     mesh = await meshFromBuffer(scene, renderable.bytes)
     zoomCamera(camera, scene, 1.05)
     await renderFrame(scene)
-    const bytes = await blobFromCanvas(canvas)
-    return { bytes, contentType: 'image/webp' }
+    const bytes = await blobFromCanvas(canvas, contentType)
+    return { bytes, contentType }
   } finally {
     mesh?.dispose(false, true)
   }

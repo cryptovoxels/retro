@@ -6,6 +6,18 @@ import { ethers } from 'ethers'
 import { SUPPORTED_CHAINS, SUPPORTED_CHAINS_BY_ID, SUPPORTED_CHAINS_KEYS } from '../../common/helpers/chain-helpers'
 import { Request, Response } from 'express'
 import config from '../../common/config'
+import { wearableRendererUrl } from '../../common/renderable/thumb-url'
+
+async function preview(wearable: Wearable) {
+  if (wearable.suppressed || !wearable.id) return ''
+  // Keep the animated GIFs that exist. New mints only have a VOX model.
+  const gif = config.wearablePreviewURL(wearable.id, wearable.name)
+  if (gif) {
+    const res = await fetch(gif, { method: 'HEAD', signal: AbortSignal.timeout(1500) }).catch(() => null)
+    if (res?.ok && res.headers.get('content-type')?.startsWith('image/')) return gif
+  }
+  return wearableRendererUrl(wearable.id)
+}
 
 /*
 collectible.id IS THE UUID, NOT TOKEN ID - courtesy of ben
@@ -23,8 +35,6 @@ async function construct(wearable: Wearable): Promise<
       success?: undefined
     }
 > {
-  const imageSrc = config.wearablePreviewURL(wearable.id ?? null, wearable.name)
-
   // THis is to allow voting using those erc1155; Is needed for the scarcity votes.
   const isScarcityVotingTool = wearable.collection_id == 698 && (wearable.token_id == 5 || wearable.token_id == 6 || wearable.token_id == 170)
 
@@ -54,7 +64,7 @@ async function construct(wearable: Wearable): Promise<
 
   return {
     name: wearable.name,
-    image: !!wearable.suppressed ? '' : imageSrc,
+    image: await preview(wearable),
     // "animation_url": `https://jumbo.cryptovoxels.com/orbits/parcel-${parcel.id}.mp4`,
     description: !wearable.suppressed ? wearable.description : 'This Collectible has been suppressed and is not supported in Voxels.',
     attributes: attributes,

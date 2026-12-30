@@ -11,7 +11,7 @@ import { thumbKey, thumbUrl } from '../../common/renderable/thumb-url'
 import { fileURLToPath } from 'url'
 import { loadFreeAvatarSrc, loadGhosts, loadIslands, loadLots, loadParcelRecord, loadWearableVox } from './db'
 import { embedUrls, parcelPreviewUrls } from './embed'
-import { hasAvatarThumb, hasParcelThumb, hasWearableThumb, parcelCdnUrl, ugcConfigured, uploadAvatarThumb, uploadParcelThumb, uploadWearableThumb, wearableCdnUrl } from './s3'
+import { hasThumb, hasParcelThumb, parcelCdnUrl, ugcConfigured, uploadThumb, uploadParcelThumb } from './s3'
 import { closeBrowser, renderAvatar, renderParcel, renderWearable, setPageBase, warmBrowser } from './browser'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -48,18 +48,21 @@ function mountRoutes(r: express.Router | express.Express) {
     }
   })
 
-  r.get('/v1/wearable/:id.webp', async (req, res) => {
+  r.get('/v1/wearable/:id.:ext(png|webp)', async (req, res) => {
     const id = String(req.params.id || '')
     if (!UUID_RE.test(id)) {
       res.status(400).end('bad id')
       return
     }
 
-    const cdn = wearableCdnUrl(id)
+    const ext = req.params.ext
+    const type = 'image/' + ext
+    const key = thumbKey('wearable', id, ext)
+    const cdn = thumbUrl('wearable', id, ext)
     const ugc = ugcConfigured()
 
     try {
-      if (ugc && (await hasWearableThumb(id))) {
+      if (ugc && (await hasThumb(key))) {
         res.redirect(302, cdn)
         return
       }
@@ -70,13 +73,9 @@ function mountRoutes(r: express.Router | express.Express) {
         return
       }
 
-      const webp = await renderWearable(id, vox)
-      if (!ugc) {
-        res.type('image/webp').status(200).send(webp)
-        return
-      }
-      await uploadWearableThumb(id, webp)
-      res.redirect(302, cdn)
+      const image = await renderWearable(key, vox, type)
+      if (ugc) await uploadThumb(key, image, type).catch((e) => console.error('[renderer] upload', id, e.message))
+      res.type(type).send(image)
     } catch (e: any) {
       const code = e?.code
       if (code === 'BUSY' || code === 'TIMEOUT') {
@@ -109,7 +108,7 @@ function mountRoutes(r: express.Router | express.Express) {
       const cdn = thumbUrl('avatar', name)
       const ugc = ugcConfigured()
 
-      if (ugc && (await hasAvatarThumb(key))) {
+      if (ugc && (await hasThumb(key))) {
         res.redirect(302, cdn)
         return
       }
@@ -119,7 +118,7 @@ function mountRoutes(r: express.Router | express.Express) {
         res.type('image/webp').status(200).send(webp)
         return
       }
-      await uploadAvatarThumb(key, webp)
+      await uploadThumb(key, webp)
       res.redirect(302, cdn)
     } catch (e: any) {
       const code = e?.code

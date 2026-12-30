@@ -29,18 +29,23 @@ async function thumbScene(size: number): Promise<ThumbScene> {
     if (!canvas) throw new Error('no canvas')
     canvas.width = size
     canvas.height = size
-    ctx = await createThumbScene(canvas)
+    // The renderer runs Chromium with --disable-gpu. SwiftShader provides WebGL but no WebGPU adapter.
+    ctx = await createThumbScene(canvas, new BABYLON.Engine(canvas, false, { preserveDrawingBuffer: true }))
   }
   return ctx
 }
 
-async function render(bytesB64: string, background: string, size = 512): Promise<string> {
-  const out = await renderVoxThumb(await thumbScene(size), {
-    kind: 'vox',
-    bytes: b64ToBuf(bytesB64),
-    background,
-    size,
-  })
+async function render(bytesB64: string, background: string, size = 512, type: 'image/webp' | 'image/png' = 'image/webp'): Promise<string> {
+  const out = await renderVoxThumb(
+    await thumbScene(size),
+    {
+      kind: 'vox',
+      bytes: b64ToBuf(bytesB64),
+      background,
+      size,
+    },
+    type,
+  )
   return bufToB64(out.bytes)
 }
 
