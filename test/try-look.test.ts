@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { act } from 'preact/test-utils'
-import showCollectible from '../src/ui/html-ui/collectible-ui'
+import { isLookPath, playUrl } from '../common/helpers/ui-helpers'
+import showCollectible, { tryShortcut } from '../src/ui/html-ui/collectible-ui'
 
 vi.mock('../web/src/state', () => ({ app: {} }))
 vi.mock('../web/src/helpers/voxel-thumb', () => ({ requestThumb: async (src: string) => 'blob:' + src }))
@@ -41,16 +42,22 @@ it('keeps wearable actions clickable and restores the previous fit after trying 
   }
   const engine = { setBlur: vi.fn() }
   const canvas = document.createElement('canvas')
+  canvas.id = 'renderCanvas'
+  canvas.tabIndex = 0
+  document.body.appendChild(canvas)
   const rotation = { x: 0.4, y: 0.3, clone: () => ({ x: rotation.x, y: rotation.y }), set: (x: number, y: number) => Object.assign(rotation, { x, y }), copyFrom: (v: object) => Object.assign(rotation, v) }
   const controls = {
     persona: { rotation: { y: 0.3 } },
     targetCameraDistance: 1.5,
     cameraDistance: 1.5,
     camera: { fov: 1.2, rotation, orbitHeight: 0, getScene: () => ({ getEngine: () => ({ getRenderingCanvas: () => canvas }) }), cameraRotation: { set: vi.fn() }, inputs: { attached: {} } },
+    autoPerspective: true,
+    enterThirdPerson: vi.fn().mockReturnValueOnce(true).mockReturnValue(false),
+    enterFirstPerson: vi.fn(),
     disableMovement: vi.fn(),
     move: { setAll: vi.fn() },
   }
-  const exit = vi.fn()
+  const exit = vi.fn(() => Object.defineProperty(document, 'pointerLockElement', { configurable: true, value: null }))
   const button = (label: string) => Array.from(document.querySelectorAll('button')).find((el) => el.textContent === label)
   Object.defineProperty(document, 'pointerLockElement', { configurable: true, value: document.body })
   document.exitPointerLock = exit
@@ -71,9 +78,14 @@ it('keeps wearable actions clickable and restores the previous fit after trying 
     act(() => button('Try full look')!.click())
     await vi.waitFor(() => expect(button('Item only')).toBeTruthy())
     expect(button('Full look')?.getAttribute('aria-pressed')).toBe('true')
-    expect(rotation.y).toBeCloseTo(0.3 + Math.PI)
-    expect(controls.camera.orbitHeight).toBeLessThan(0)
-    expect(controls.targetCameraDistance).toBeGreaterThan(2)
+    expect(controls.enterThirdPerson).toHaveBeenCalledTimes(1)
+    expect(controls.autoPerspective).toBe(false)
+    expect(controls.disableMovement).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(canvas)
+    expect(document.querySelector('.try-look')?.classList.contains('pointer-lock-close')).toBe(false)
+    expect(rotation.y).toBeCloseTo(0.3)
+    expect(controls.camera.orbitHeight).toBe(0)
+    expect(controls.targetCameraDistance).toBe(1.5)
     expect(engine.setBlur).toHaveBeenLastCalledWith(false)
     expect(manager.costume.attachments).toHaveLength(2)
     act(() => button('Item only')!.click())
@@ -86,6 +98,8 @@ it('keeps wearable actions clickable and restores the previous fit after trying 
     expect(manager.costume.attachments.map((a) => a.wid)).toEqual(['hood', 'jacket'])
     act(() => button('Take off')!.click())
     expect(manager.costume).toBe(original)
+    expect(controls.autoPerspective).toBe(true)
+    expect(controls.enterFirstPerson).toHaveBeenCalledTimes(1)
     expect(rotation.clone()).toEqual({ x: 0.4, y: 0.3 })
     expect(controls.camera.orbitHeight).toBe(0)
     expect(controls.targetCameraDistance).toBe(1.5)
@@ -148,11 +162,56 @@ it('keeps wearable actions clickable and restores the previous fit after trying 
     act(() => button('Take off')!.click())
     await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
     expect(manager.costume).toBe(original)
+    expect(controls.enterFirstPerson).toHaveBeenCalledTimes(1)
   } finally {
+    canvas.remove()
     delete (document as any).pointerLockElement
     delete (document as any).exitPointerLock
     delete (HTMLDialogElement.prototype as any).show
     delete (HTMLDialogElement.prototype as any).close
     vi.unstubAllGlobals()
   }
+})
+
+it('returns from a look to the current world coordinates, including before the player loads', () => {
+  const previous = location.href
+  try {
+    history.replaceState(null, '', '/shop/looks/gone?coords=SE@689W,105N')
+    expect(isLookPath()).toBe(true)
+    expect(playUrl()).toBe('/play?coords=SE%40689W%2C105N')
+    vi.stubGlobal('connector', { persona: {}, controls: { getCoords: () => 'S@682W,131N,4U' } })
+    expect(playUrl()).toBe('/play?coords=S%40682W%2C131N%2C4U')
+    expect(isLookPath('/shop/looks')).toBe(true)
+    expect(isLookPath('/shop/sell/1')).toBe(false)
+  } finally {
+    vi.unstubAllGlobals()
+    history.replaceState(null, '', previous)
+  }
+})
+
+it('shows one nearby shortcut and removes it when the wearer leaves', () => {
+  const after = new BABYLON.Observable<BABYLON.Scene>()
+  const scene = { onAfterRenderObservable: after, getFrameId: () => 6, activeCamera: { isInFrustum: () => true } }
+  const parcel = {}
+  vi.stubGlobal('connector', { persona: { avatar: { absolutePosition: BABYLON.Vector3.Zero() } }, enteredParcel: parcel })
+  vi.stubGlobal('scene', scene)
+  const item = (name: string, x: number) => ({ parcel, mesh: { absolutePosition: new BABYLON.Vector3(x, 0, 0) }, collectible: { name } })
+  const cap = item('Cap', 1)
+  const leave = [tryShortcut(cap as any), tryShortcut(item('Jacket', 2) as any)]
+  const tick = () => after.notifyObservers(scene as any)
+  const buttons = () => [...document.querySelectorAll('button')].map((b) => b.textContent)
+  try {
+    tick()
+    expect(buttons()).toEqual(['Try on Cap'])
+    cap.mesh.absolutePosition.x = 3
+    tick()
+    expect(buttons()).toEqual(['Try on Jacket'])
+    leave.pop()!()
+    tick()
+    expect(buttons()).toEqual(['Try on Cap'])
+  } finally {
+    leave.forEach((remove) => remove())
+    vi.unstubAllGlobals()
+  }
+  expect(buttons()).toEqual([])
 })

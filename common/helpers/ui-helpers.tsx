@@ -157,6 +157,15 @@ export const extendTabIndexOnClick = () => {
   )
 }
 
+export function isLookPath(path = location.pathname) {
+  return /^\/shop\/looks(?:\/[^/]+)?\/?$/.test(path)
+}
+
+export function playUrl() {
+  const coords = (window.connector?.persona && window.connector.controls.getCoords?.()) || new URLSearchParams(location.search).get('coords')
+  return coords ? '/play?coords=' + encodeURIComponent(coords) : '/play'
+}
+
 export const requestPointerLock = () => {
   const canvas = document.querySelector('canvas#renderCanvas') as HTMLCanvasElement | null
   if (canvas) {
@@ -166,7 +175,7 @@ export const requestPointerLock = () => {
 }
 
 export const requestPointerLockIfNoOverlays = () => {
-  if (!document.querySelector('.pointer-lock-close,.overlay')) {
+  if (!document.querySelector('.pointer-lock-close,.overlay,.try-look')) {
     if (isMobileMedia()) return // don't request pointer lock on mobile
     requestPointerLock()
   }

@@ -2,7 +2,7 @@ import { voxImporter } from '../../common/vox-import/vox-import'
 import type { FeatureTrigger } from './feature'
 import { Feature3D } from './feature'
 import { Advanced, Animation, CollectibleTryBone, CollectibleTryPosition, CollectibleTryRotation, CollectibleTryScale, FeatureEditor, FeatureEditorProps, FeatureID, Toolbar, SourceInput } from '../ui/features'
-import showCollectibleHTMLUi from '../ui/html-ui/collectible-ui'
+import showCollectibleHTMLUi, { tryShortcut } from '../ui/html-ui/collectible-ui'
 import { app } from '../../web/src/state'
 import { CollectibleInfoRecord, CollectibleModelRecord } from '../../common/messages/feature'
 import { defaultBone } from '../../web/types'
@@ -37,6 +37,7 @@ export default class CollectibleModel extends Feature3D<CollectibleModelRecord> 
   proximityTrigger: FeatureTrigger | null = null
   refreshAvatarsIntervalHandle: NodeJS.Timeout | null = null
   ActionGui: ActionGui | null = null
+  private dismissTry?: () => void
 
   get collectible(): CollectibleInfoRecord | undefined {
     // collectible props is set via SourceInput in Editor.
@@ -143,9 +144,9 @@ export default class CollectibleModel extends Feature3D<CollectibleModelRecord> 
   }
 
   onTrigger = () => {
-    if (this.collectible) {
-      this.showGUI()
-    }
+    if (!this.collectible) return
+    if (this.connector.controls.xr?.active) this.showGUI()
+    else this.dismissTry ??= tryShortcut(this)
   }
 
   onUnTrigger = () => {
@@ -173,6 +174,8 @@ export default class CollectibleModel extends Feature3D<CollectibleModelRecord> 
   }
 
   hideGUI = () => {
+    this.dismissTry?.()
+    this.dismissTry = undefined
     if (!this.ActionGui) return
     this.ActionGui.dispose()
     this.ActionGui = null
@@ -337,7 +340,7 @@ class Editor extends FeatureEditor<CollectibleModel> {
                   <label>Pop up</label>
                   <label>
                     <input checked={!!this.state.showTryOnPopUp} onInput={(e) => this.setState({ showTryOnPopUp: e.currentTarget.checked })} type="checkbox" />
-                    <small>Shows a 'Try on' popup when nearby</small>
+                    <small>Show a try-on shortcut for the nearest wearable</small>
                   </label>
                 </div>
                 <CollectibleTryBone feature={this.props.feature} scene={this.props.parcel.scene} />

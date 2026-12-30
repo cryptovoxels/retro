@@ -6,9 +6,8 @@ import { requestThumb } from '../../../web/src/helpers/voxel-thumb'
 import { wearableBackground } from '../../../web/src/components/wearable-icon'
 import { route } from 'preact-router'
 import type CollectibleModel from '../../features/collectible-model'
-import { openDialog } from '../../../common/helpers/ui-helpers'
+import { isLookPath, openDialog, playUrl } from '../../../common/helpers/ui-helpers'
 import { HTMLUi } from './html-ui'
-import Orbit from '../../controls/orbit'
 import { SUPPORTED_CHAINS_BY_ID } from '../../../common/helpers/chain-helpers'
 import { avatarName } from '../../../common/messages/avatar-ref'
 
@@ -67,6 +66,52 @@ async function matching(wid: string): Promise<Match[] | null> {
     return Array.isArray(looks) ? looks : null
   } catch {
     return null
+  }
+}
+
+const nearby = new Set<CollectibleModel>()
+let shortcut: HTMLButtonElement | undefined
+let watcher: BABYLON.Observer<BABYLON.Scene> | undefined
+
+// One screen-space action for opted-in items. A separate plane per model obscures the shelf.
+export function tryShortcut(feature: CollectibleModel) {
+  nearby.add(feature)
+  if (!shortcut) {
+    const button = (shortcut = document.createElement('button'))
+    button.style.cssText = 'position:fixed;bottom:5rem;left:50%;transform:translateX(-50%);max-width:90vw'
+    let target: CollectibleModel | undefined
+    button.onclick = () => {
+      if (target && nearby.has(target)) void previewLook(target, matching(target.collectibleWid))
+    }
+    watcher = window.scene.onAfterRenderObservable.add((scene) => {
+      if (scene.getFrameId() % 6) return
+      const connector = window.connector
+      const pos = connector?.persona?.avatar?.absolutePosition
+      let closest: CollectibleModel | undefined
+      if (pos && !document.pointerLockElement && !window.ui?.activeTool && !document.querySelector('.pointer-lock-close,.try-look,.overlay')) {
+        let best = 3.5 ** 2
+        for (const item of nearby) {
+          if (item.parcel !== connector?.enteredParcel || !item.mesh || item.currentAvatar || !scene.activeCamera?.isInFrustum(item.mesh)) continue
+          const d = BABYLON.Vector3.DistanceSquared(pos, item.mesh.absolutePosition)
+          if (d < best) {
+            closest = item
+            best = d
+          }
+        }
+      }
+      if (closest === target && (!target || button.isConnected)) return
+      target = closest
+      if (!target) return button.remove()
+      button.textContent = 'Try on ' + (target.collectible?.name || 'wearable')
+      if (!button.isConnected) (document.querySelector('.client') || document.body).appendChild(button)
+    })
+  }
+  return () => {
+    nearby.delete(feature)
+    if (nearby.size) return
+    watcher?.remove()
+    shortcut?.remove()
+    shortcut = undefined
   }
 }
 
@@ -142,27 +187,28 @@ async function previewLook(feature: CollectibleModel, match: string | Promise<Ma
   const fullLook = !!hash
   const name = feature.description.collectible?.name || 'Wearable'
   const panel = document.createElement('dialog')
-  panel.className = 'pointer-lock-close'
-  panel.style.cssText = 'position:fixed;top:auto;bottom:1rem;max-width:95vw;transform:translateX(-50%)'
+  panel.className = 'try-look'
+  panel.style.cssText = 'position:fixed;top:auto;bottom:5rem;min-width:0;max-width:95vw;transform:translateX(-50%)'
   const parent = document.querySelector('.client') || document.body
   parent.appendChild(panel)
-  // The preview keeps an overlay open, so the collectible dialog leaves the world blurred.
+  shortcut?.remove()
+  if (isLookPath()) route(playUrl(), true)
   ;(window as any).engine?.setBlur?.(false)
   const original = manager.costume
   const attached = manager.attachments.slice()
   const vrm = avatar.src
   const controls = connector.controls
-  const orbit = new Orbit(controls, () => false)
-  controls.camera.orbitHeight = -0.9
-  controls.camera.rotation.set(0.08, controls.persona.rotation.y + Math.PI, 0)
-  controls.targetCameraDistance = 1.6 / Math.tan(controls.camera.fov / 2)
-  const parcel = connector.enteredParcel
+  const auto = controls.autoPerspective
+  // Reacquiring the pointer normally forces first person.
+  controls.autoPerspective = false
+  const changedView = controls.enterThirdPerson()
+  const canvas = document.getElementById('renderCanvas')
   const scene = window.scene
   const check = scene?.onBeforeRenderObservable.add(() => {
-    if (connector.enteredParcel !== parcel || !panel.isConnected || avatar !== connector.persona?.avatar) done()
+    if (!panel.isConnected || connector !== window.connector || avatar !== connector.persona?.avatar) done()
   })
   function escape(e: KeyboardEvent) {
-    if (e.key === 'Escape') done()
+    if (e.key === 'Escape' && !document.pointerLockElement) done()
   }
   let closed = false
   function done() {
@@ -181,15 +227,17 @@ async function previewLook(feature: CollectibleModel, match: string | Promise<Ma
       for (const temp of attached.slice(original?.attachments?.length ?? 0)) avatar.attachmentManager.wear(temp)
     }
     if (vrm) avatar?.clearPreview()
-    orbit.dispose()
+    if (changedView) controls.enterFirstPerson()
+    controls.autoPerspective = auto
+    if (!document.querySelector('.pointer-lock-close,.overlay')) canvas?.focus({ preventScroll: true })
   }
   let preview: Costume | undefined
   scene?.onDisposeObservable.addOnce(done)
   panel.onclose = done
   window.addEventListener('dialogopen', done)
-  // Keep the canvas available for orbit and zoom.
   window.addEventListener('keydown', escape)
   panel.show()
+  canvas?.focus({ preventScroll: true })
   render(<button onClick={done}>Loading look... Cancel</button>, panel)
   try {
     if (typeof match !== 'string') {
@@ -213,6 +261,7 @@ async function previewLook(feature: CollectibleModel, match: string | Promise<Ma
     const single: Costume = { id: 0, name, wallet: original?.wallet, default_color: original?.default_color, skin: original?.skin || '', attachments: [...rest, ...item] }
     const selected = { fontWeight: 'bold', textDecoration: 'underline' }
     function change(full: boolean) {
+      if (panel.contains(document.activeElement)) canvas?.focus({ preventScroll: true })
       const next = full && costume ? costume : single
       if (preview === next) return
       preview = next
@@ -220,7 +269,7 @@ async function previewLook(feature: CollectibleModel, match: string | Promise<Ma
       render(
         <div style={{ display: 'grid', gap: '0.5rem' }}>
           <div aria-live="polite">
-            <strong>{next.name}</strong> / Drag to turn
+            <strong>{next.name}</strong>
           </div>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             {costume && (
