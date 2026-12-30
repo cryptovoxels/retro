@@ -168,19 +168,19 @@ async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   }
 }
 
-async function renderWearableOnce(vox: Buffer): Promise<Buffer> {
+async function renderWearableOnce(vox: Buffer, type: string): Promise<Buffer> {
   const p = await ensurePage('wearable')
   const b64 = vox.toString('base64')
-  const webpB64 = await p.evaluate(
-    async ({ b64, bg, size }) => {
+  const image = await p.evaluate(
+    async ({ b64, bg, size, type }) => {
       const fn = (window as any).renderVoxThumb
       if (typeof fn !== 'function') throw new Error('renderVoxThumb missing')
-      return fn(b64, bg, size)
+      return fn(b64, bg, size, type)
     },
-    { b64, bg: BG, size: SIZE },
+    { b64, bg: BG, size: SIZE, type },
   )
-  if (typeof webpB64 !== 'string' || !webpB64) throw new Error('empty render')
-  return Buffer.from(webpB64, 'base64')
+  if (typeof image !== 'string' || !image) throw new Error('empty render')
+  return Buffer.from(image, 'base64')
 }
 
 async function renderAvatarOnce(url: string): Promise<Buffer> {
@@ -220,13 +220,11 @@ async function renderParcelOnce(record: Record<string, unknown>, type: string): 
   return Buffer.from(imgB64, 'base64')
 }
 
-/** Render vox bytes to webp. Dedupes by uuid. Throws err.code BUSY | TIMEOUT. */
-export function renderWearable(uuid: string, vox: Buffer): Promise<Buffer> {
-  const key = `w:${uuid}`
+export function renderWearable(key: string, vox: Buffer, type: string): Promise<Buffer> {
   const existing = inflight.get(key)
   if (existing) return existing
 
-  const p = enqueue(async () => withTimeout(renderWearableOnce(vox), HOLD_MS)).finally(() => {
+  const p = enqueue(async () => withTimeout(renderWearableOnce(vox, type), HOLD_MS)).finally(() => {
     inflight.delete(key)
   })
 
