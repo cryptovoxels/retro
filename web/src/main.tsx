@@ -18,6 +18,7 @@ import Home from './home'
 import Explore from './explore'
 import Grant from './account-grant'
 import { Client } from './client'
+import { isLookPath, playUrl } from '../../common/helpers/ui-helpers'
 import { isPlayPath, isSpacePlayPath, naviportHere, notifyUrlChange } from './helpers/coords-nav'
 import { track, trackPage } from './helpers/umami'
 import WebHeader from './web-header'
@@ -95,7 +96,7 @@ const Main = () => {
 
     // A fresh visit or shared place opens the world. Home still opens Explore.
     if (mobile && !fallback && path === '/') setClosed(!e.previous || !!new URL(e.url, location.href).searchParams.get('coords'))
-    else if (!fallback && isPlayPath(path)) setClosed(collection || fanLink(e.url))
+    else if (!fallback && isPlayPath(path)) setClosed(collection || isLookPath(currentPath) || fanLink(e.url))
     else if (path !== currentPath) setClosed(false)
     setCurrentPath(path)
 
@@ -129,7 +130,10 @@ const Main = () => {
 
   useEffect(() => {
     ensureRadio()
-    const playWorld = () => setEngaged(true)
+    const playWorld = () => {
+      setEngaged(true)
+      if (isLookPath()) route(playUrl(), true)
+    }
     const explore = () => setClosed(false)
     app.on(AppEvent.CanvasEngaged, playWorld)
     if (mobile) app.on(AppEvent.Exploring, explore)
@@ -190,9 +194,9 @@ const Main = () => {
               <button
                 class="closer"
                 onClick={() => {
-                  if (collection || (mobile && /^\/(chat|map|shop|settings|parcels\/\d+)\/?$/.test(currentPath))) {
-                    const coords = window.connector?.controls.getCoords()
-                    route(coords ? '/play?coords=' + encodeURIComponent(coords) : '/play')
+                  if (isLookPath(currentPath)) route(playUrl(), true)
+                  else if (collection || (mobile && /^\/(chat|map|shop|settings|parcels\/\d+)\/?$/.test(currentPath))) {
+                    route(playUrl())
                   } else setClosed(true)
                 }}
               >
