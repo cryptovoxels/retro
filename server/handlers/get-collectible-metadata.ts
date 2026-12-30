@@ -16,7 +16,7 @@ async function preview(wearable: Wearable) {
     const res = await fetch(gif, { method: 'HEAD', signal: AbortSignal.timeout(1500) }).catch(() => null)
     if (res?.ok && res.headers.get('content-type')?.startsWith('image/')) return gif
   }
-  return wearableRendererUrl(wearable.id)
+  return wearableRendererUrl(wearable.id, 'gif')
 }
 
 /*

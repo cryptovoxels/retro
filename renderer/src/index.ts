@@ -48,7 +48,7 @@ function mountRoutes(r: express.Router | express.Express) {
     }
   })
 
-  r.get('/v1/wearable/:id.:ext(png|webp)', async (req, res) => {
+  r.get('/v1/wearable/:id.:ext(gif|png|webp)', async (req, res) => {
     const id = String(req.params.id || '')
     if (!UUID_RE.test(id)) {
       res.status(400).end('bad id')
