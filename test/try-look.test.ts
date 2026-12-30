@@ -1,10 +1,11 @@
 import { expect, it, vi } from 'vitest'
 import { act } from 'preact/test-utils'
+import { requestThumb } from '../web/src/helpers/voxel-thumb'
 import { isLookPath, playUrl } from '../common/helpers/ui-helpers'
 import showCollectible, { tryShortcut } from '../src/ui/html-ui/collectible-ui'
 
 vi.mock('../web/src/state', () => ({ app: {} }))
-vi.mock('../web/src/helpers/voxel-thumb', () => ({ requestThumb: async (src: string) => 'blob:' + src }))
+vi.mock('../web/src/helpers/voxel-thumb', () => ({ requestThumb: vi.fn(async (src: string) => 'blob:' + src) }))
 const fetchLook = async (url: string) => ({
   ok: true,
   json: async () =>
@@ -21,6 +22,31 @@ const fetchLook = async (url: string) => ({
             },
           },
         },
+})
+
+it('falls back to the wearable PNG before asking for a retry', async () => {
+  const feature = { description: { collectible: { name: 'Puffer', token_id: 24 } }, collectibleWid: 'coat' }
+  const image = () => document.querySelector<HTMLImageElement>('img[alt="Puffer"]')
+  const png = 'https://www.voxels.com/renderer/v1/wearable/coat.png'
+  HTMLDialogElement.prototype.show = vi.fn()
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  try {
+    vi.mocked(requestThumb).mockRejectedValueOnce(Error('worker unavailable'))
+    await act(async () => showCollectible(feature as any))
+    await vi.waitFor(() => expect(image()?.src).toBe(png))
+    act(() => void image()!.dispatchEvent(new Event('error')))
+    const retry = document.querySelector<HTMLButtonElement>('.wearable-view section button')
+    expect(retry?.textContent).toBe('Retry artwork')
+    act(() => retry!.click())
+    await vi.waitFor(() => expect(image()?.src).toBe('blob:/api/collectibles/coat/vox'))
+    act(() => void image()!.dispatchEvent(new Event('error')))
+    expect(image()?.src).toBe(png)
+  } finally {
+    document.querySelector<HTMLButtonElement>('.wearable-view .close')?.click()
+    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+    delete (HTMLDialogElement.prototype as any).show
+    vi.unstubAllGlobals()
+  }
 })
 
 it('keeps wearable actions clickable and restores the previous fit after trying a full look', async () => {

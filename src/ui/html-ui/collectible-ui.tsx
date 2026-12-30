@@ -4,6 +4,7 @@ import cachedFetch from '../../../web/src/helpers/cached-fetch'
 import { costumeLimit, type Costume } from '../../../common/messages/costumes'
 import { requestThumb } from '../../../web/src/helpers/voxel-thumb'
 import { wearableBackground } from '../../../web/src/components/wearable-icon'
+import { wearableRendererUrl } from '../../../common/renderable/thumb-url'
 import { route } from 'preact-router'
 import type CollectibleModel from '../../features/collectible-model'
 import { isLookPath, openDialog, playUrl } from '../../../common/helpers/ui-helpers'
@@ -16,6 +17,7 @@ function artwork(id: string) {
 }
 
 function WearableArt({ id, name }: { id: string; name: string }) {
+  const fallback = wearableRendererUrl(id)
   const [src, show] = useState<string>()
   const [attempt, retry] = useState(0)
   useEffect(() => {
@@ -25,7 +27,7 @@ function WearableArt({ id, name }: { id: string; name: string }) {
         if (active) show(url)
       },
       () => {
-        if (active) show('')
+        if (active) show(fallback)
       },
     )
     return () => {
@@ -35,7 +37,7 @@ function WearableArt({ id, name }: { id: string; name: string }) {
   return (
     <div style={{ display: 'grid', placeItems: 'center', aspectRatio: '1', minWidth: 0 }}>
       {src ? (
-        <img style={{ display: 'block', width: '100%' }} src={src} alt={name} onError={() => show('')} />
+        <img style={{ display: 'block', width: '100%' }} src={src} alt={name} onError={() => show(src === fallback ? '' : fallback)} />
       ) : src === '' ? (
         <button
           onClick={() => {
