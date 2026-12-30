@@ -65,7 +65,7 @@ export default class Button extends Feature3D<ButtonRecord> {
     }
     this.setCommon()
     this.addEvents()
-    this.connector?.controls?.trackButton(this)
+    this.connector?.controls?.trackHover(this)
   }
 
   private drawLabel(texture: BABYLON.DynamicTexture, text: string, aspect: number) {
