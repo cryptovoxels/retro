@@ -8,6 +8,7 @@ import PlayerBody, { WALK, RUN } from './utils/player-body'
 import { isLoaded } from '../utils/loading-done'
 import Feature, { MeshExtended } from '../features/feature'
 import type Button from '../features/button'
+import type { Ride } from '../features/vox-model'
 import Avatar from '../avatar'
 import { cameraPosition, cameraRotation } from '../utils/camera'
 import { hasPointerLock, isFastviewBlocking } from '../../common/helpers/ui-helpers'
@@ -18,6 +19,7 @@ export const CAMERA_DISTANCE = isMobile() ? 2.5 : 1.5
 export const MIN_CAMERA_DISTANCE = 0.5
 export const MAX_CAMERA_DISTANCE = 10
 const ISO_DISTANCE = 2
+const RIDE_REACH = 2.5
 const CAMERA_EASE_OUT = 1.4
 const SWIM_LEVEL = -2
 const MIN_COORD_Y = -10
@@ -150,7 +152,7 @@ export default abstract class Controls implements IControls {
   MAX_PICK_DISTANCE = 20
   xr?: import('./webxr').default
   private xrPicks = new Map<number, BABYLON.AbstractMesh>()
-  private buttons = new Map<BABYLON.AbstractMesh, Button>()
+  private targets = new Map<BABYLON.AbstractMesh, Button | Ride>()
   private hovered?: Button
   private pressed?: Button
   private pressId?: number
@@ -340,30 +342,38 @@ export default abstract class Controls implements IControls {
     if (handler) handler(pickInfo)
   }
 
-  trackButton(button: Button) {
-    const mesh = button.mesh!
-    this.buttons.set(mesh, button)
+  trackHover(target: Button | Ride) {
+    const mesh = target.mesh!
+    this.targets.set(mesh, target)
     mesh.onDisposeObservable.addOnce(() => {
-      this.buttons.delete(mesh)
-      if (this.hovered === button) this.hovered = undefined
-      if (this.pressed === button) this.pressed = undefined
+      this.targets.delete(mesh)
+      if (this.hovered === target) this.hovered = undefined
+      if (this.pressed === target) this.pressed = undefined
     })
   }
 
   private buttonAt(pick?: BABYLON.PickingInfo | null) {
-    if (pick?.pickedMesh && this.canClick(pick)) return this.buttons.get(pick.pickedMesh)
+    const target = pick?.pickedMesh && this.targets.get(pick.pickedMesh)
+    if (target?.type === 'button' && this.canClick(pick)) return target
   }
 
-  private hoverButton(locked: boolean) {
+  rideAt(pick?: BABYLON.PickingInfo | null) {
+    const ride = pick?.pickedMesh && this.targets.get(pick.pickedMesh)
+    if (ride?.type !== 'ride' || ride.driverUuid || ride.disposed || this.orbitControl) return
+    const box = ride.boundingBox
+    if (box && BABYLON.BoundingBox.IntersectsSphere(box.minimumWorld, box.maximumWorld, this.persona.position, RIDE_REACH)) return ride
+  }
+
+  hoverPick(locked: boolean) {
     if (this.orbitControl || window.ui?.activeTool || isFastviewBlocking() || (!locked && !this.canvas.matches(':hover'))) return
     const x = locked ? undefined : this.scene.pointerX
     const y = locked ? undefined : this.scene.pointerY
     if (locked) this.camera.getForwardRayToRef(this.hoverRay)
     else this.scene.createPickingRayToRef(x!, y!, null, this.hoverRay, this.camera)
-    // Only pick the whole scene for occlusion when the ray could hit a button.
-    for (const mesh of this.buttons.keys()) {
+    // Only pick the whole scene for occlusion when the ray could hit a target.
+    for (const mesh of this.targets.keys()) {
       const box = mesh.getBoundingInfo().boundingBox
-      if (this.hoverRay.intersectsBoxMinMax(box.minimumWorld, box.maximumWorld)) return this.buttonAt(this.pickAtView(x, y))
+      if (this.hoverRay.intersectsBoxMinMax(box.minimumWorld, box.maximumWorld)) return this.pickAtView(x, y)
     }
   }
 
@@ -390,7 +400,7 @@ export default abstract class Controls implements IControls {
       }
       return
     }
-    if (this.buttons.size && event.button === 0 && eventData.type === BABYLON.PointerEventTypes.POINTERDOWN && !event.shiftKey && !isFastviewBlocking()) {
+    if (this.targets.size && event.button === 0 && eventData.type === BABYLON.PointerEventTypes.POINTERDOWN && !event.shiftKey && !isFastviewBlocking()) {
       const button = this.buttonAt(hasPointerLock() ? this.pickAtReticule() : eventData.pickInfo)
       if (button && !this.pressed) {
         this.pressed = button
@@ -505,9 +515,11 @@ export default abstract class Controls implements IControls {
     const locked = hasPointerLock()
     this.reticule.visibility = this.firstPersonView && locked ? 1 : 0
     ;(this.reticule.material as BABYLON.StandardMaterial).emissiveColor.setAll(this.reticuleActive ? 0 : 1)
-    if (!this.buttons.size || performance.now() < this.nextHover) return
+    if ((!this.targets.size && !this.vehicleHintEl) || performance.now() < this.nextHover) return
     this.nextHover = performance.now() + 60
-    const button = this.hoverButton(locked)
+    const pick = this.hoverPick(locked)
+    if (!this.vehicleFeature) this.setVehicleHint(this.rideAt(pick) ? 'E drive' : null)
+    const button = this.buttonAt(pick)
     if (button === this.hovered) return
     this.hovered?.feedback(false, this.hovered === this.pressed)
     this.hovered = button
@@ -772,7 +784,7 @@ export default abstract class Controls implements IControls {
     let best: import('../features/vox-model').Ride | null = null
     let bestD = Infinity
     // distance to the mesh surface (not the pivot) - rides are often wider than 4m
-    const reachSq = 2.5 * 2.5
+    const reachSq = RIDE_REACH * RIDE_REACH
     const parcels = this.grid.parcels
     if (!parcels) return null
     for (const parcel of parcels.values()) {
@@ -906,6 +918,7 @@ export default abstract class Controls implements IControls {
 
   stopVehicle() {
     this.flushDriveSeatOffset()
+    this.setVehicleHint(null)
     const car = this.vehicleFeature
     this.vehicleFeature = null
     this.vehicleSeatMode = false
@@ -976,7 +989,7 @@ export default abstract class Controls implements IControls {
       document.body.appendChild(el)
       this.vehicleHintEl = el
     }
-    this.vehicleHintEl.textContent = text
+    if (this.vehicleHintEl.textContent !== text) this.vehicleHintEl.textContent = text
   }
 
   private readDriveInput(): { forward: number; turn: number } {
@@ -998,19 +1011,13 @@ export default abstract class Controls implements IControls {
   }
 
   private updateVehicle() {
-    // proximity hint when not driving
     if (!this.vehicleFeature) {
+      if (!this.refreshMobileDriveChrome) return
       const now = Date.now()
       if (now - this.vehicleNearbyAt > 250) {
         this.vehicleNearbyAt = now
         this.vehicleNearby = this.findNearbyDriveable()
-        this.refreshMobileDriveChrome?.()
-      }
-      const near = this.vehicleNearby
-      if (near && !near.driverUuid) {
-        this.setVehicleHint(isMobile() ? null : 'E drive')
-      } else {
-        this.setVehicleHint(null)
+        this.refreshMobileDriveChrome()
       }
       return
     }

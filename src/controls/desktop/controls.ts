@@ -351,13 +351,6 @@ export default class DesktopControls extends Controls {
         this.jump()
       }
 
-      if (e.code === 'KeyE') {
-        // stop bubble so document KeyE (edit feature) does not toggle us straight back out / open the editor
-        if (this.vehicleFeature || this.findNearbyDriveable()) {
-          e.stopPropagation()
-          this.tryEnterVehicle()
-        }
-      }
       if (e.code === 'KeyT' && this.vehicleFeature) {
         e.stopPropagation()
         // quarter turns: 4 taps covers every megavox facing, not just front/back

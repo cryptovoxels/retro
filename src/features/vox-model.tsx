@@ -1,4 +1,5 @@
 import Config from '../../common/config'
+import { isDesktop, isTablet, wantsXR } from '../../common/helpers/detector'
 import { MegavoxRecord, RideRecord, VoxModelRecord } from '../../common/messages/feature'
 import { Options as VoxImportOptions, voxImporter } from '../../common/vox-import/vox-import'
 import { Position, Rotation, Scale, Behaviours, EditorProps } from '../../web/src/components/editor'
@@ -398,6 +399,7 @@ export class Ride extends VoxModel<RideRecord> {
   protected override afterGenerate() {
     ;(this.description as any).collidable = true
     super.afterGenerate()
+    if (isDesktop() && !isTablet() && !wantsXR()) return this.connector?.controls?.trackHover(this)
     if (!this.driveTrigger) {
       this.driveTrigger = { proximityToTrigger: 7, onTrigger: () => this.showDriveGui(), onUnTrigger: () => this.hideDriveGui() }
       this.addTrigger(this.driveTrigger)

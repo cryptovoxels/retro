@@ -462,18 +462,7 @@ export default class UserInterface extends Component<UserInterfaceProps, UserInt
     // (excludes events fired from input elements and repeat events by held keys)
     this.keyboardHandler = new KeyboardHandler(this.props.scene, {
       keyDown: [
-        {
-          code: 'KeyE',
-          handleEvent: () => {
-            // canvas may not have focus (no pointer lock) - still allow hop-in / exit here
-            const c = this.connector.controls
-            if (c.vehicleFeature || c.findNearbyDriveable()) {
-              c.tryEnterVehicle()
-              return
-            }
-            this.editFeatureIfHasLock()
-          },
-        },
+        { code: 'KeyE', handleEvent: () => this.editFeatureIfHasLock() },
         { code: 'KeyX', handleEvent: () => this.deleteFeature() },
         { code: 'Backspace', handleEvent: () => this.deleteFeature() },
         { code: 'KeyP', handleEvent: () => this.takeWomp(this.props.scene) },

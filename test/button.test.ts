@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import Button from '../src/features/button'
 import Controls from '../src/controls/controls'
+import { InteractionHint } from '../src/controls/interaction-hint'
 import Dpad from '../src/controls/mobile/dpad'
 import PlayerCamera from '../src/controls/utils/player-camera'
 
@@ -96,6 +97,55 @@ it('highlights under the cursor, clears behind a wall and skips picks off target
   scene.pointerX = 1
   hover(300)
   expect(pick).toHaveBeenCalledTimes(2)
+})
+
+it('only offers and enters the visible ride under the cursor within reach', () => {
+  button.mesh!.dispose()
+  const mesh = BABYLON.MeshBuilder.CreateBox('ride', {}, scene)
+  mesh.position.z = 2
+  mesh.computeWorldMatrix(true)
+  const ride = { type: 'ride', mesh, boundingBox: mesh.getBoundingInfo().boundingBox, driverUuid: '' }
+  controls.trackHover(ride as any)
+  vi.stubGlobal('persona', { position: BABYLON.Vector3.Zero() })
+  vi.spyOn(canvas, 'matches').mockReturnValue(true)
+  controls.camera.position.setAll(0)
+  controls.camera.minZ = 0.1
+  scene.pointerY = scene.getEngine().getRenderHeight() / 2
+  const center = scene.getEngine().getRenderWidth() / 2
+  const clock = vi.spyOn(performance, 'now')
+  const hover = (time: number) => {
+    clock.mockReturnValue(time)
+    ;(controls as any).updateReticule()
+    return document.querySelector('.vehicle-drive-hint')?.textContent
+  }
+  const hint = new InteractionHint(controls as any, scene)
+  const enter = vi.spyOn(controls, 'enterVehicle').mockImplementation(() => {})
+  const press = () => document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE' }))
+  try {
+    scene.pointerX = center
+    expect(hover(100)).toBe('E drive')
+    scene.pointerX = 1
+    press()
+    expect(enter).not.toHaveBeenCalled()
+    expect(hover(200)).toBeUndefined()
+    scene.pointerX = center
+    const wall = BABYLON.MeshBuilder.CreateBox('wall', {}, scene)
+    wall.position.z = 1
+    wall.computeWorldMatrix(true)
+    expect(hover(300)).toBeUndefined()
+    wall.dispose()
+    ride.driverUuid = 'someone'
+    expect(hover(400)).toBeUndefined()
+    ride.driverUuid = ''
+    controls.persona.position.z = -2
+    expect(hover(500)).toBeUndefined()
+    controls.persona.position.z = 0
+    press()
+    expect(enter).toHaveBeenCalledWith(ride)
+  } finally {
+    hint.dispose()
+    document.querySelector('.vehicle-drive-hint')?.remove()
+  }
 })
 
 it('releases on pointer cancellation without a click', () => {
