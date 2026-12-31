@@ -518,8 +518,8 @@ export class Ride extends VoxModel<RideRecord> {
     this.clearStaleDriverCheck()
     this.driverUuid = null
     this.emptySince = null
-    const pos = (this.description.position as [number, number, number]) || [0, 0, 0]
-    const rot = (this.description.rotation as [number, number, number]) || [0, 0, 0]
+    const pos = this.tidyPosition
+    const rot = this.tidyRotation
     this.applyDrivePose(pos, rot)
     this.setParkedVisible(true)
     this.broadcastDriveState({ recall: true, position: pos, rotation: rot, driverUuid: null, emptySince: null })
@@ -529,7 +529,7 @@ export class Ride extends VoxModel<RideRecord> {
 
   private distanceFromParkSq() {
     if (!this.mesh) return 0
-    const park = (this.description.position as [number, number, number]) || [0, 0, 0]
+    const park = this.tidyPosition
     const dx = this.mesh.position.x - park[0]
     const dy = this.mesh.position.y - park[1]
     const dz = this.mesh.position.z - park[2]
@@ -610,10 +610,10 @@ export class Ride extends VoxModel<RideRecord> {
       if (next) this.scheduleStaleDriverCheck()
       else this.clearStaleDriverCheck()
     }
-    if (state.recall || (state.position && !this.driverUuid)) {
-      if (Array.isArray(state.position) && Array.isArray(state.rotation)) {
-        this.applyDrivePose(state.position as [number, number, number], state.rotation as [number, number, number])
-      }
+    // A visitor with an older parcel can send a recall from the previous parking spot.
+    if (state.recall) this.applyDrivePose(this.tidyPosition, this.tidyRotation)
+    else if (!this.driverUuid && Array.isArray(state.position) && Array.isArray(state.rotation)) {
+      this.applyDrivePose(state.position as [number, number, number], state.rotation as [number, number, number])
     }
     this.maybeRecoverAbandoned()
   }
@@ -621,8 +621,8 @@ export class Ride extends VoxModel<RideRecord> {
   override dispose() {
     if (this.mesh && (!this.driverUuid || !this.isDriverPresent(this.driverUuid!)) && this.isAwayFromPark()) {
       try {
-        const pos = (this.description.position as [number, number, number]) || [0, 0, 0]
-        const rot = (this.description.rotation as [number, number, number]) || [0, 0, 0]
+        const pos = this.tidyPosition
+        const rot = this.tidyRotation
         this.driverUuid = null
         this.emptySince = null
         this.broadcastDriveState({ recall: true, position: pos, rotation: rot, driverUuid: null, emptySince: null })

@@ -112,6 +112,26 @@ it('ignores typing and releases the throttle on focus loss', () => {
   expect(save).not.toHaveBeenCalled()
 })
 
+it('returns to the current parking spot when another visitor recalls an old layout', () => {
+  car.description.position = [3, 1, -2]
+  car.description.rotation = [0, Math.PI, 0]
+  car.receiveState({ driverUuid: null, recall: true, position: [3, 1, 4], rotation: [0, 0, 0] })
+  expect(mesh.position.asArray()).toEqual([3, 1, -2])
+  expect(mesh.rotation.y).toBe(Math.PI)
+  vi.advanceTimersByTime(31000)
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('keeps a nearby drop until its normal return time', () => {
+  car.receiveState({ driverUuid: null, emptySince: Date.now(), position: [1, 0, 0], rotation: [0, 1, 0] })
+  vi.advanceTimersByTime(29999)
+  expect(mesh.position.x).toBe(1)
+  expect(mesh.rotation.y).toBe(1)
+  vi.advanceTimersByTime(1)
+  expect(mesh.position.x).toBe(0)
+  expect(send).toHaveBeenCalledOnce()
+})
+
 it('cancels the empty timer on recall', () => {
   car.receiveState({ driverUuid: null, emptySince: Date.now() })
   car.receiveState({ driverUuid: null, emptySince: null, recall: true, position: [0, 0, 0], rotation: [0, 0, 0] })
