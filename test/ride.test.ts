@@ -40,7 +40,7 @@ beforeEach(() => {
   const persona = { uuid: 'me', position: BABYLON.Vector3.Zero() }
   vi.stubGlobal('persona', persona)
   vi.stubGlobal('connector', { controls, persona })
-  car = new Ride(scene, { canEdit: true, sendPatch: save, sendStatePatch: send } as any, 'car', { type: 'ride', position: [0, 0, 0], flyable: true } as any)
+  car = new Ride(scene, { canEdit: true, parkedRides: 0, sendPatch: save, sendStatePatch: send } as any, 'car', { type: 'ride', position: [0, 0, 0], flyable: true } as any)
   mesh = BABYLON.MeshBuilder.CreateBox('ride', {}, scene)
   mesh.setPreTransformMatrix(BABYLON.Matrix.Scaling(VOX_SCALE, VOX_SCALE, VOX_SCALE))
   car.mesh = mesh as any
@@ -118,24 +118,48 @@ it('returns to the current parking spot when another visitor recalls an old layo
   car.receiveState({ driverUuid: null, recall: true, position: [3, 1, 4], rotation: [0, 0, 0] })
   expect(mesh.position.asArray()).toEqual([3, 1, -2])
   expect(mesh.rotation.y).toBe(Math.PI)
-  vi.advanceTimersByTime(31000)
+  vi.advanceTimersByTime(120000)
   expect(send).not.toHaveBeenCalled()
 })
 
-it('keeps a nearby drop until its normal return time', () => {
-  car.receiveState({ driverUuid: null, emptySince: Date.now(), position: [1, 0, 0], rotation: [0, 1, 0] })
-  vi.advanceTimersByTime(29999)
-  expect(mesh.position.x).toBe(1)
+it.each([1, 500])('parks for two minutes after exiting %i metres from home', (distance) => {
+  controls.enterVehicle(car)
+  mesh.position.x = distance
+  mesh.rotation.y = 1
+  controls.stopVehicle()
+  expect(car.driverUuid).toBeNull()
+  expect(car.parcel.parkedRides).toBe(1)
+  vi.advanceTimersByTime(119999)
+  expect(mesh.position.x).toBe(distance)
   expect(mesh.rotation.y).toBe(1)
+  vi.advanceTimersByTime(1)
+  expect(mesh.position.x).toBe(0)
+  expect(car.parcel.parkedRides).toBe(0)
+})
+
+it('uses the original exit time when receiving a parked ride', () => {
+  car.receiveState({ driverUuid: null, emptySince: Date.now() - 90000, position: [500, 0, 0], rotation: [0, 1, 0] })
+  vi.advanceTimersByTime(29999)
+  expect(mesh.position.x).toBe(500)
   vi.advanceTimersByTime(1)
   expect(mesh.position.x).toBe(0)
   expect(send).toHaveBeenCalledOnce()
 })
 
+it('cancels recall when someone takes the parked ride', () => {
+  car.receiveState({ driverUuid: null, emptySince: Date.now() - 119000, position: [500, 0, 0], rotation: [0, 1, 0] })
+  controls.enterVehicle(car)
+  vi.advanceTimersByTime(1000)
+  expect(mesh.position.x).toBe(500)
+  expect(car.driverUuid).toBe('me')
+  expect(car.parcel.parkedRides).toBe(0)
+})
+
 it('cancels the empty timer on recall', () => {
   car.receiveState({ driverUuid: null, emptySince: Date.now() })
   car.receiveState({ driverUuid: null, emptySince: null, recall: true, position: [0, 0, 0], rotation: [0, 0, 0] })
-  vi.advanceTimersByTime(31000)
+  vi.advanceTimersByTime(120000)
+  expect(car.parcel.parkedRides).toBe(0)
   expect(send).not.toHaveBeenCalled()
 })
 

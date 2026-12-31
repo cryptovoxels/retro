@@ -62,6 +62,7 @@ export default class Parcel extends TypedEventTarget<ParcelEventMap> {
   voxels: string | undefined
   features: FeatureRecord[]
   featuresList: Feature[] = []
+  parkedRides = 0
   field: NdArray<Uint16Array> | undefined
   voxelMesh: BABYLON.Mesh | undefined
   glassMesh: BABYLON.Mesh | undefined

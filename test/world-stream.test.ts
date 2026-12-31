@@ -128,6 +128,12 @@ describe('WorldStream residency', () => {
     frame()
     expect(p.stop).not.toHaveBeenCalled()
     ;(window as any).connector.controls.vehicleFeature = null
+    p.parkedRides = 1
+    frame()
+    time += 119999
+    frame()
+    expect(p.stop).not.toHaveBeenCalled()
+    p.parkedRides = 0
     frame()
     time += 10001
     frame()

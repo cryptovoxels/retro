@@ -108,6 +108,7 @@ export class WorldStream {
   private pinned(entry: Resident) {
     const parcel = entry.parcel
     if (!parcel) return false
+    if (parcel.parkedRides) return true
     const vehicle = window.connector?.controls?.vehicleFeature
     return this.grid?.currentParcel() === parcel || this.grid?.preview?.ids.has(parcel.id) || (vehicle && !vehicle.disposed && vehicle.parcel === parcel) || (this.grid?.currentW !== 0 && this.grid?.mountedParcel === parcel)
   }
