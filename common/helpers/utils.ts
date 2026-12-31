@@ -475,7 +475,14 @@ export function applySkin(material: BABYLON.StandardMaterial, svg?: string) {
 
 export async function createEngine(canvas: any, options: BABYLON.WebGPUEngineOptions = {}): Promise<BABYLON.Engine> {
   const engine = new BABYLON.WebGPUEngine(canvas, { stencil: true, antialias: false, enableAllFeatures: true, ...options })
-  await engine.initAsync()
+  try {
+    await engine.initAsync()
+  } catch (error) {
+    // A missing adapter leaves the engine without a device. Retry before boot caches the rejection.
+    if (!String(error).includes('Could not retrieve a WebGPU adapter')) throw error
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    await engine.initAsync()
+  }
   return engine as any
 }
 

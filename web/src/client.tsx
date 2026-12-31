@@ -34,15 +34,31 @@ export class Client extends Component<FrameProps, FrameState> {
 
   componentDidMount() {
     if (!canUseDom) return
+    // "Try again" reloads the page and clears the original console error.
+    try {
+      const previous = sessionStorage.getItem('bootError')
+      if (previous) {
+        console.warn('[previous boot]', previous)
+        sessionStorage.removeItem('bootError')
+      }
+    } catch {}
+    let stage = 'engine'
     window.addEventListener('popstate', this.restore)
     void boot()
       .then((ui) => {
         this.setState({ ui })
+        stage = 'world'
         return this.syncRealm(this.props.path)
       })
-      .then(() => this.adopt())
+      .then(() => {
+        stage = 'canvas'
+        this.adopt()
+      })
       .catch((e) => {
-        console.error('[boot]', e)
+        console.error('[boot]', stage, e)
+        try {
+          sessionStorage.setItem('bootError', `${stage}: ${e?.stack || e}`)
+        } catch {}
         this.setState({ error: true })
         this.props.onBootError?.()
       })

@@ -1,3 +1,4 @@
+import { retryOnce } from './helpers/utils'
 import { avatarName, type AvatarRef } from './messages/avatar-ref'
 import type { IslandRecord } from './messages/api-islands'
 import type { CachedParcelsMessage } from './messages/api-parcels'
@@ -13,14 +14,13 @@ export function ethTrunc(wallet: string | null | undefined) {
 let islandRequest: Promise<{ islands: IslandRecord[] }> | undefined
 
 export function fetchIslands() {
-  return (islandRequest ??= fetch('/api/world/islands.json', { cache: 'no-store' })
-    .then((response) => {
-      if (!response.ok) throw new Error(`Island list: ${response.status}`)
-      return response.json()
-    })
-    .finally(() => {
-      islandRequest = undefined
-    }))
+  return (islandRequest ??= retryOnce(async () => {
+    const response = await fetch('/api/world/islands.json', { cache: 'no-store' })
+    if (!response.ok) throw new Error(`Island list: ${response.status}`)
+    return response.json()
+  }).finally(() => {
+    islandRequest = undefined
+  }))
 }
 
 let parcelRequest: Promise<CachedParcelsMessage> | undefined

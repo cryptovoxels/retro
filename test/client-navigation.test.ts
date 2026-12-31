@@ -24,15 +24,22 @@ beforeEach(() => {
 test('a failed world boot hands navigation back to the site', async () => {
   const fail = vi.fn()
   const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.mocked(bootEngine).mockRejectedValueOnce(new Error('No GPU adapter'))
   const client = new Client({ path: '/play', floor: true, onBootError: fail })
+  const retry = new Client({ path: '/play' })
   try {
     client.componentDidMount()
     await vi.waitFor(() => expect(fail).toHaveBeenCalledOnce())
     expect(window.grid!.switchWorld).not.toHaveBeenCalled()
+    retry.componentDidMount()
+    expect(warn).toHaveBeenCalledWith('[previous boot]', expect.stringContaining('engine: Error: No GPU adapter'))
+    expect(sessionStorage.getItem('bootError')).toBeNull()
   } finally {
     client.componentWillUnmount()
+    retry.componentWillUnmount()
     error.mockRestore()
+    warn.mockRestore()
   }
 })
 

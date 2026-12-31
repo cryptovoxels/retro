@@ -43,6 +43,19 @@ test('engine waits for WebGPU initialization', async () => {
   expect(await pending).toBe(engine)
 })
 
+test('a missing WebGPU adapter gets one retry on the same engine', async () => {
+  const missing = 'Could not retrieve a WebGPU adapter (adapter is null or undefined).'
+  const initAsync = vi.fn().mockRejectedValue(missing).mockRejectedValueOnce(missing).mockResolvedValueOnce(undefined)
+  const engine = { initAsync }
+  vi.spyOn(BABYLON, 'WebGPUEngine').mockImplementation(function () {
+    return engine as any
+  })
+  await expect(createEngine({})).resolves.toBe(engine)
+  expect(initAsync).toHaveBeenCalledTimes(2)
+  await expect(createEngine({})).rejects.toBe(missing)
+  expect(initAsync).toHaveBeenCalledTimes(4)
+})
+
 test('WebGPU failure never creates a fallback engine', async () => {
   vi.spyOn(BABYLON, 'WebGPUEngine').mockImplementation(function () {
     return { initAsync: () => Promise.reject(new Error('WebGPU unavailable')) } as any

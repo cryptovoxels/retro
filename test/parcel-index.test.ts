@@ -38,6 +38,22 @@ it('recovers after repeated HTTP errors, network errors and invalid JSON without
   expect(fetcher).toHaveBeenCalledTimes(6)
 })
 
+it('shares one retry when the island list fails during startup', async () => {
+  const islands = { islands: [{ id: 57 }] }
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: false, status: 503 })
+    .mockResolvedValue({ ok: true, json: async () => islands })
+  vi.stubGlobal('fetch', fetcher)
+  const { fetchIslands } = await import('../common/utils')
+  const pending = fetchIslands()
+  await vi.advanceTimersByTimeAsync(500)
+  expect(fetchIslands()).toBe(pending)
+  await vi.advanceTimersByTimeAsync(500)
+  await expect(pending).resolves.toEqual(islands)
+  expect(fetcher).toHaveBeenCalledTimes(2)
+})
+
 it('shares an in-flight island list, then fetches the current world on the next visit', async () => {
   const json = vi
     .fn()
