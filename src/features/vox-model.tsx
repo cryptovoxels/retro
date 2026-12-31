@@ -506,7 +506,7 @@ export class Ride extends VoxModel<RideRecord> {
     this.setParkedVisible(true)
     if (this.driveTrigger?.triggered) this.showDriveGui()
     this.broadcastDriveState()
-    this.scheduleEmptyRecall(this.distanceFromParkSq() > 16 * 16 ? 8_000 : EMPTY_RECALL_MS)
+    this.scheduleEmptyRecall()
   }
 
   isAwayFromPark() {
@@ -544,13 +544,15 @@ export class Ride extends VoxModel<RideRecord> {
     return c.avatarsByUuid?.has(uuid) ?? false
   }
 
-  private scheduleEmptyRecall(waitMs = EMPTY_RECALL_MS) {
+  private scheduleEmptyRecall() {
     this.clearEmptyRecall()
-    const emptySince = this.emptySince || Date.now()
-    const remaining = Math.max(0, waitMs - (Date.now() - emptySince))
+    this.emptySince ??= Date.now()
+    const remaining = EMPTY_RECALL_MS - (Date.now() - this.emptySince)
+    if (remaining <= 0) return this.recallToPark()
+    // Unloading the home parcel would dispose the ride and its timer.
+    this.parcel.parkedRides++
     this.emptyRecallTimer = setTimeout(() => {
-      this.emptyRecallTimer = null
-      if (this.driverUuid) return
+      if (this.driverUuid) return this.clearEmptyRecall()
       this.recallToPark()
     }, remaining)
   }
@@ -559,6 +561,7 @@ export class Ride extends VoxModel<RideRecord> {
     if (this.emptyRecallTimer) {
       clearTimeout(this.emptyRecallTimer)
       this.emptyRecallTimer = null
+      this.parcel.parkedRides--
     }
   }
 
@@ -586,12 +589,7 @@ export class Ride extends VoxModel<RideRecord> {
       return
     }
     if (!this.emptySince && !this.isAwayFromPark()) return
-    const wait = this.isAwayFromPark() ? 8_000 : EMPTY_RECALL_MS
-    if (this.emptySince && Date.now() - this.emptySince >= wait) this.recallToPark()
-    else if (this.emptySince || this.isAwayFromPark()) {
-      if (!this.emptySince) this.emptySince = Date.now()
-      this.scheduleEmptyRecall(wait)
-    }
+    this.scheduleEmptyRecall()
   }
 
   override receiveState(state: Record<string, any>) {
@@ -619,7 +617,7 @@ export class Ride extends VoxModel<RideRecord> {
   }
 
   override dispose() {
-    if (this.mesh && (!this.driverUuid || !this.isDriverPresent(this.driverUuid!)) && this.isAwayFromPark()) {
+    if (this.mesh && !this.emptySince && (!this.driverUuid || !this.isDriverPresent(this.driverUuid)) && this.isAwayFromPark()) {
       try {
         const pos = this.tidyPosition
         const rot = this.tidyRotation
@@ -635,7 +633,7 @@ export class Ride extends VoxModel<RideRecord> {
   }
 }
 
-const EMPTY_RECALL_MS = 30_000
+const EMPTY_RECALL_MS = 120_000
 const STALE_DRIVER_MS = 15_000
 
 Ride.Editor = class RideEditor extends Editor {
