@@ -63,7 +63,8 @@ export abstract class SocketClient {
       failureHistory: createRecentConnectionFailureHistory(RETRY_HISTORY_TTL),
     }
 
-    this._connect()
+    // Login can start the grid socket before the world connects.
+    if (!this.wsSingleton.ws) this._connect()
   }
 
   reconnect() {
