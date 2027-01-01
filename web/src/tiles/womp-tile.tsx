@@ -62,13 +62,20 @@ export function Visit({ womp }: { womp: Womp }) {
   )
 }
 
-export function WompLightbox({ womps, start, onClose }: { womps: Womp[]; start: number; onClose: () => void }) {
+export function WompLightbox({ womps, start, onClose, swipe }: { womps: Womp[]; start: number; onClose: () => void; swipe?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const reel = useRef<HTMLDivElement>(null)
   const [index, setIndex] = useState(start)
   const womp = womps[index] || womps[start]
-  const step = (dir: number) => setIndex((i) => (i + dir + womps.length) % womps.length)
+  const step = (dir: number) => {
+    const next = (index + dir + womps.length) % womps.length
+    const el = reel.current
+    if (el) el.scrollTop = next * el.clientHeight
+    setIndex(next)
+  }
   useLayoutEffect(() => {
     dialog.current?.showModal()
+    if (swipe) step(0)
   }, [])
 
   return (
@@ -89,8 +96,25 @@ export function WompLightbox({ womps, start, onClose }: { womps: Womp[]; start: 
         &times;
       </button>
       <div class="photo">
-        <img key={womp.id} src={womp.image_url} alt={womp.content || place(womp)} />
-        {womps.length > 1 &&
+        {swipe ? (
+          <div
+            class="womp-reel"
+            ref={reel}
+            onClick={() => dialog.current?.classList.toggle('clean')}
+            onScroll={({ currentTarget: el }) => {
+              const next = Math.round(el.scrollTop / el.clientHeight)
+              if (womps[next]) setIndex(next)
+            }}
+          >
+            {womps.map((w) => (
+              <img key={w.id} src={w.image_url} loading="lazy" alt={w.content || place(w)} />
+            ))}
+          </div>
+        ) : (
+          <img key={womp.id} src={womp.image_url} alt={womp.content || place(womp)} />
+        )}
+        {!swipe &&
+          womps.length > 1 &&
           [-1, 1].map((dir) => (
             <button key={dir} aria-label={dir < 0 ? 'Previous womp' : 'Next womp'} onClick={() => step(dir)}>
               <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">

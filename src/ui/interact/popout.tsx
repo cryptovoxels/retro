@@ -8,6 +8,8 @@ import { currentOrNearestParcel } from '../../store'
 import { lazy, Suspense } from 'preact/compat'
 import { exitPointerLock } from '../../../common/helpers/ui-helpers'
 import Icon from '../../../web/src/components/icons/interact'
+import cachedFetch from '../../../web/src/helpers/cached-fetch'
+import { Womp, WompLightbox } from '../../../web/src/tiles/womp-tile'
 import { DancePane } from './dance-pane'
 import { EmotePane } from './emote-pane'
 import { CostumePane } from './costume-pane'
@@ -85,6 +87,15 @@ function DanceActions({ children }: { children: ComponentChildren }) {
 function WorldMenu({ children }: { children: ComponentChildren }) {
   const parcel = currentOrNearestParcel.value
   const [people, setPeople] = useState(false)
+  const [womps, setWomps] = useState<Womp[]>([])
+  const [photo, setPhoto] = useState<number | null>(null)
+  useEffect(() => {
+    cachedFetch('/api/womps.json?limit=12')
+      .then((r) => r.json())
+      .then((r) => setWomps(r.womps?.filter((w: Womp) => w.image_url) || []))
+      .catch(() => {})
+  }, [])
+  if (photo !== null) return <WompLightbox womps={womps} start={photo} swipe onClose={() => (pane.value = null)} />
   return (
     <section>
       <strong>{parcel?.name || parcel?.address || 'Voxels'}</strong>
@@ -105,6 +116,18 @@ function WorldMenu({ children }: { children: ComponentChildren }) {
         <Suspense fallback="Loading people...">
           <Radar />
         </Suspense>
+      )}
+      {!!womps.length && (
+        <>
+          <strong>latest womps</strong>
+          <div class="womp-strip">
+            {womps.map((w, i) => (
+              <button key={w.id} type="button" onClick={() => setPhoto(i)}>
+                <img loading="lazy" src={w.image_url} alt={w.content || w.parcel_name || w.space_name || 'Womp'} />
+              </button>
+            ))}
+          </div>
+        </>
       )}
     </section>
   )
