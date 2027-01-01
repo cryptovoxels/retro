@@ -6017,6 +6017,58 @@ main.floor {
           display: none;
         }
       }
+
+      .womp-strip {
+        display: flex;
+        gap: 0.25rem;
+        margin-top: 0.5rem;
+        overflow-x: auto;
+        scroll-snap-type: x mandatory;
+        scrollbar-width: none;
+
+        button {
+          flex: 0 0 29%;
+          padding: 0;
+          scroll-snap-align: start;
+        }
+
+        img {
+          width: 100%;
+          aspect-ratio: 1;
+          object-fit: cover;
+        }
+      }
+
+      dialog.womp-lightbox {
+        grid-template-rows: 100%;
+        .womp-reel {
+          height: 100%;
+          overflow-y: auto;
+          overscroll-behavior: contain;
+          scroll-snap-type: y mandatory;
+          scrollbar-width: none;
+          img {
+            object-fit: cover;
+            scroll-snap-align: start;
+            scroll-snap-stop: always;
+          }
+        }
+
+        .close {
+          top: auto;
+          bottom: max(1rem, env(safe-area-inset-bottom));
+        }
+        .caption {
+          position: absolute;
+          inset: auto 0 0;
+          padding-right: 5rem;
+          padding-bottom: max(1rem, env(safe-area-inset-bottom));
+          background: var(--glass);
+        }
+        &.clean .caption {
+          display: none;
+        }
+      }
     }
   }
 
