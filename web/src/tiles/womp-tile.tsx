@@ -48,21 +48,21 @@ export function WompGrid({ womps, className, rich }: { womps: Womp[]; className:
   )
 }
 
-export function Visit({ womp }: { womp: Womp }) {
+export function Visit({ womp, label = 'Visit location' }: { womp: Womp; label?: string }) {
   if (!womp.coords) return null
   return (
     <button
       onClick={(e) => {
-        e.currentTarget.closest('dialog')?.close()
+        e.currentTarget.closest('dialog')?.close('visit')
         void naviportHere(womp.coords, womp.space_id)
       }}
     >
-      Visit location
+      {label}
     </button>
   )
 }
 
-export function WompLightbox({ womps, start, onClose, swipe }: { womps: Womp[]; start: number; onClose: () => void; swipe?: boolean }) {
+export function WompLightbox({ womps, start, onClose, swipe }: { womps: Womp[]; start: number; onClose: (visit: boolean) => void; swipe?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const reel = useRef<HTMLDivElement>(null)
   const [index, setIndex] = useState(start)
@@ -70,7 +70,7 @@ export function WompLightbox({ womps, start, onClose, swipe }: { womps: Womp[]; 
   const step = (dir: number) => {
     const next = (index + dir + womps.length) % womps.length
     const el = reel.current
-    if (el) el.scrollTop = next * el.clientHeight
+    if (el) el.scrollLeft = next * el.clientWidth
     setIndex(next)
   }
   useLayoutEffect(() => {
@@ -83,7 +83,7 @@ export function WompLightbox({ womps, start, onClose, swipe }: { womps: Womp[]; 
       ref={dialog}
       class="womp-lightbox"
       aria-label="Womp viewer"
-      onClose={onClose}
+      onClose={(e) => onClose(e.currentTarget.returnValue === 'visit')}
       onKeyDown={(e) => {
         e.stopPropagation()
         if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -92,8 +92,8 @@ export function WompLightbox({ womps, start, onClose, swipe }: { womps: Womp[]; 
         }
       }}
     >
-      <button class="close" aria-label="Close" onClick={() => dialog.current?.close()}>
-        &times;
+      <button class="close" aria-label={swipe ? 'Back to grid' : 'Close'} onClick={() => dialog.current?.close()}>
+        {swipe ? 'Grid' : <>&times;</>}
       </button>
       <div class="photo">
         {swipe ? (
@@ -102,7 +102,7 @@ export function WompLightbox({ womps, start, onClose, swipe }: { womps: Womp[]; 
             ref={reel}
             onClick={() => dialog.current?.classList.toggle('clean')}
             onScroll={({ currentTarget: el }) => {
-              const next = Math.round(el.scrollTop / el.clientHeight)
+              const next = Math.round(el.scrollLeft / el.clientWidth)
               if (womps[next]) setIndex(next)
             }}
           >
@@ -127,15 +127,20 @@ export function WompLightbox({ womps, start, onClose, swipe }: { womps: Womp[]; 
         <div aria-live="polite">
           {womp.content && <div>{womp.content}</div>}
           <a href={`/womps/${womp.id}`}>{place(womp)}</a> &middot; {avatarName(womp.author)}
-          {womp.created_at && <> &middot; {new Date(womp.created_at).toLocaleDateString()}</>}
-          {womps.length > 1 && (
+          {!swipe && womp.created_at && <> &middot; {new Date(womp.created_at).toLocaleDateString()}</>}
+          {!swipe && womps.length > 1 && (
             <>
               {' '}
               &middot; {index + 1} / {womps.length}
             </>
           )}
         </div>
-        <Visit womp={womp} />
+        {swipe && (
+          <span>
+            {index + 1} / {womps.length}
+          </span>
+        )}
+        <Visit womp={womp} label={swipe ? 'Visit' : undefined} />
       </div>
     </dialog>
   )

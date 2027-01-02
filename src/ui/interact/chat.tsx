@@ -234,7 +234,8 @@ export function ChatPanel({ cap, variant = 'page', enabled = true, floor, class:
           route('/')
         }}
       >
-        {floor ? 'Home' : <Icon name="home" />}
+        <Icon name="home" />
+        {floor && 'Home'}
       </button>
     )
     const quest = isOculusQuest()
