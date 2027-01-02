@@ -89,25 +89,41 @@ function WorldMenu({ children }: { children: ComponentChildren }) {
   const [people, setPeople] = useState(false)
   const [womps, setWomps] = useState<Womp[]>([])
   const [photo, setPhoto] = useState<number | null>(null)
+  const closePhoto = (visit: boolean) => {
+    if (visit) pane.value = null
+    else setPhoto(null)
+  }
   useEffect(() => {
-    cachedFetch('/api/womps.json?limit=12')
+    cachedFetch('/api/womps.json')
       .then((r) => r.json())
       .then((r) => setWomps(r.womps?.filter((w: Womp) => w.image_url) || []))
       .catch(() => {})
   }, [])
-  if (photo !== null) return <WompLightbox womps={womps} start={photo} swipe onClose={() => (pane.value = null)} />
   return (
     <section>
-      <strong>{parcel?.name || parcel?.address || 'Voxels'}</strong>
-      <small>{window.connector?.controls.getCoords()}</small>
+      <div class="world-heading">
+        <img src="/images/Voxels_logo_128.png" width="20" height="20" alt="" />
+        <div>
+          <strong>{parcel?.name || parcel?.address || 'Voxels'}</strong>
+          <small>{window.connector?.controls.getCoords()}</small>
+        </div>
+        {!app.signedIn && (
+          <button type="button" onClick={() => window.ui?.setPane('login')}>
+            Sign in
+          </button>
+        )}
+      </div>
       <div class="world-links">
         <button type="button" aria-expanded={people} onClick={() => setPeople(!people)}>
+          <Icon name="people" />
           People
         </button>
         <button type="button" onClick={() => route('/chat')}>
+          <Icon name="chat" />
           Chat history
         </button>
         <button type="button" onClick={() => route('/map')}>
+          <Icon name="map" />
           Map
         </button>
         {children}
@@ -120,13 +136,14 @@ function WorldMenu({ children }: { children: ComponentChildren }) {
       {!!womps.length && (
         <>
           <strong>latest womps</strong>
-          <div class="womp-strip">
+          <div class="womp-grid">
             {womps.map((w, i) => (
               <button key={w.id} type="button" onClick={() => setPhoto(i)}>
                 <img loading="lazy" src={w.image_url} alt={w.content || w.parcel_name || w.space_name || 'Womp'} />
               </button>
             ))}
           </div>
+          {photo !== null && <WompLightbox womps={womps} start={photo} swipe onClose={closePhoto} />}
         </>
       )}
     </section>
@@ -152,7 +169,7 @@ export function InteractPopout({ tools, insert, children }: { tools?: ComponentC
       if (!dialog.current?.contains(target) && !dance.current?.contains(target) && !emote.current?.contains(target) && !costumes.current?.contains(target) && !menu.current?.contains(target)) pane.value = null
     }
     const escape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || dialog.current?.querySelector('dialog[open]')) return
       e.preventDefault()
       e.stopPropagation()
       close()
@@ -229,7 +246,7 @@ export function InteractPopout({ tools, insert, children }: { tools?: ComponentC
           aria-label={{ dance: 'Dance', emote: 'Emote', costumes: 'Costumes', menu: 'Voxels menu' }[active]}
           onMouseDown={(e) => insert && e.preventDefault()}
           onClick={(e) => {
-            if (tools && (e.target as Element).closest('.emote li, a, .world-links button:not([aria-expanded])')) close()
+            if (tools && (e.target as Element).closest('.emote li, a, .world-heading button, .world-links button:not([aria-expanded])')) close()
           }}
         >
           <button type="button" class="popout-close" aria-label="Close popout" onClick={close}>

@@ -204,9 +204,7 @@ export default class UserInterface extends Component<UserInterfaceProps, UserInt
       wallet: state.wallet,
     })
 
-    if (signedIn && this.state.pane === 'login') {
-      this.setState({ pane: undefined })
-    }
+    if (signedIn && uiPane.value === 'login') uiPane.value = undefined
   }
 
   setDragging = (v: boolean) => this.setState({ dragging: v })
@@ -828,7 +826,14 @@ export default class UserInterface extends Component<UserInterfaceProps, UserInt
       case 'parcelSnapshots':
         return <ParcelSnapshots parcel={nearestEditableParcel || undefined} scene={this.props.scene} />
       case 'login':
-        return <Login />
+        return (
+          <>
+            <button type="button" class="closer" onClick={() => this.hide()}>
+              close
+            </button>
+            <Login />
+          </>
+        )
       case 'debugTool':
         return <DebugTools parcel={currentOrNearestParcel} scene={this.props.scene} />
       case 'settings':
