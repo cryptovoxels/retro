@@ -86,8 +86,10 @@ export default class PlayerBody {
 
   private stuck = 0
   private rise = 0
+  private spawnCheck = 0
 
-  resetMotion() {
+  resetMotion(spawn = false) {
+    this.spawnCheck = spawn ? 0.1 : 0
     this.grounded = false
     this.vel.x = this.vel.y = this.vel.z = this.rise = 0
   }
@@ -114,6 +116,17 @@ export default class PlayerBody {
       this.position.z += d.z
       this.writeMotion(Math.hypot(d.x, d.z) / dt, 0)
       return
+    }
+
+    // Old seated Womps can put the feet through a floor. New colliders need a physics step before raycasts see them.
+    if (this.spawnCheck > 0 && this.gravity && !this.flying) {
+      this.spawnCheck -= dt
+      Object.assign(this.floorRay.origin, this.position)
+      const hit = physics()!.castRayAndGetNormal(this.floorRay, EYE, true, RAPIER.QueryFilterFlags.ONLY_FIXED, PLAYER_QUERY)
+      if (hit && hit.timeOfImpact > 0 && hit.normal.y > 0.7) {
+        this.position.y += EYE - hit.timeOfImpact
+        this.spawnCheck = 0
+      }
     }
 
     // Rapier only syncs the collider on world.step(), which can lag behind player updates.
