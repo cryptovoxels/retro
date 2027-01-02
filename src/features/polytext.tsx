@@ -69,12 +69,11 @@ export default class Polytext extends Feature3D<PolytextRecord> {
           return
         }
 
-        // Bake scale, rotation, centerline, and letter spacing into vertices
+        // MergeMeshes applies the voxel pre-transform. Baking first applies it twice.
         mesh.rotation.y = Math.PI / 2
         mesh.scaling.set(SCALE, SCALE, SCALE)
         mesh.position.y = (LETTER_SPACING * SCALE) / 2
         mesh.position.z = x
-        mesh.bakeCurrentTransformIntoVertices()
         letters.push(mesh)
       } catch (e) {
         if (e instanceof Error && e.message === 'Aborted') {
